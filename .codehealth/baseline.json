@@ -1,31 +1,39 @@
 {
  "meta": {
   "tool": "cce-code-health",
-  "version": "0.4.0",
+  "version": "0.4.1.dev51+g5c15fd946",
   "backends": {
    "complexipy": "8.3.0",
    "lizard": "1.26.0"
   },
   "profile": "python@0",
   "profiles": {
-   "cpp": "cpp@1"
+   "cpp": "cpp@2"
   },
-  "config": "e6d4627738c30b2a20ba74435c51361b95107f6f:.codehealth/config.toml",
-  "repo": "flow-health-split",
-  "ref": "e6d4627738c30b2a20ba74435c51361b95107f6f",
+  "config": "0d6328f171cb574c6b33f25b339d35f3e63445d8:.codehealth/config.toml",
+  "repo": "flow-cpp2",
+  "ref": "0d6328f171cb574c6b33f25b339d35f3e63445d8",
   "schema": 1
  },
  "totals": {
   "files": 124,
   "functions": 3136,
   "nloc": 48857,
-  "debt": 4290.6,
-  "debt_per_kloc": 87.82,
-  "health": 6.12,
-  "functions_with_debt": 706,
+  "debt": 3940.6,
+  "debt_per_kloc": 80.66,
+  "health": 6.1,
+  "functions_with_debt": 723,
   "brain_functions": 10,
   "file_smells": 39,
-  "errors": 0
+  "errors": 0,
+  "headline": {
+   "score": 7.06,
+   "debt": 3723.3,
+   "fn_nloc": 41083,
+   "debt_per_kloc": 90.63,
+   "k": 260.0,
+   "exclude_zones": []
+  }
  },
  "files": {
   "cfd_utils/__init__.py": {
@@ -3378,7 +3386,7 @@
    "path": "src/collocated_varrho.hpp",
    "nloc": 74,
    "error": null,
-   "debt": 26.5,
+   "debt": 21.25,
    "file_smells": [],
    "dup_fraction": 0.0,
    "dup_lines": 0,
@@ -3394,9 +3402,9 @@
      "nesting": 0,
      "params": 14,
      "captures": 0,
-     "debt": 9.0,
+     "debt": 6.0,
      "debt_parts": {
-      "params": 9.0
+      "params": 6.0
      },
      "brain": false,
      "zone": "host"
@@ -3429,9 +3437,9 @@
      "nesting": 0,
      "params": 13,
      "captures": 0,
-     "debt": 8.0,
+     "debt": 5.75,
      "debt_parts": {
-      "params": 8.0
+      "params": 5.75
      },
      "brain": false,
      "zone": "host"
@@ -3589,7 +3597,7 @@
    "path": "src/colocated_advection.hpp",
    "nloc": 84,
    "error": null,
-   "debt": 27.0,
+   "debt": 22.5,
    "file_smells": [
     "duplication"
    ],
@@ -3658,9 +3666,9 @@
      "nesting": 2,
      "params": 16,
      "captures": 0,
-     "debt": 11.0,
+     "debt": 6.5,
      "debt_parts": {
-      "params": 11.0
+      "params": 6.5
      },
      "brain": false,
      "zone": "device"
@@ -3692,11 +3700,11 @@
    "path": "src/cut_cell_ibm.hpp",
    "nloc": 329,
    "error": null,
-   "debt": 87.5,
+   "debt": 78.0,
    "file_smells": [],
    "dup_fraction": 0.0,
    "dup_lines": 0,
-   "health": 6.5,
+   "health": 6.3,
    "functions": [
     {
      "name": "peclet::flow::poly_D",
@@ -4030,9 +4038,9 @@
      "nesting": 0,
      "params": 14,
      "captures": 0,
-     "debt": 9.0,
+     "debt": 6.0,
      "debt_parts": {
-      "params": 9.0
+      "params": 6.0
      },
      "brain": false,
      "zone": "host"
@@ -4063,9 +4071,9 @@
      "nesting": 0,
      "params": 12,
      "captures": 0,
-     "debt": 7.0,
+     "debt": 5.5,
      "debt_parts": {
-      "params": 7.0
+      "params": 5.5
      },
      "brain": false,
      "zone": "host"
@@ -4080,9 +4088,9 @@
      "nesting": 0,
      "params": 15,
      "captures": 0,
-     "debt": 10.0,
+     "debt": 6.25,
      "debt_parts": {
-      "params": 10.0
+      "params": 6.25
      },
      "brain": false,
      "zone": "host"
@@ -4115,9 +4123,9 @@
      "nesting": 0,
      "params": 13,
      "captures": 0,
-     "debt": 8.0,
+     "debt": 5.75,
      "debt_parts": {
-      "params": 8.0
+      "params": 5.75
      },
      "brain": false,
      "zone": "host"
@@ -4131,9 +4139,11 @@
      "ccn": 5,
      "nesting": 1,
      "params": 1,
-     "captures": 12,
-     "debt": 0,
-     "debt_parts": {},
+     "captures": 14,
+     "debt": 1.0,
+     "debt_parts": {
+      "captures": 1.0
+     },
      "brain": false,
      "introducer": "KOKKOS_LAMBDA",
      "zone": "device"
@@ -6843,7 +6853,7 @@
      "ccn": 2,
      "nesting": 0,
      "params": 1,
-     "captures": 3,
+     "captures": 2,
      "debt": 0,
      "debt_parts": {},
      "brain": false,
@@ -13905,7 +13915,7 @@
      "ccn": 1,
      "nesting": 0,
      "params": 1,
-     "captures": 2,
+     "captures": 1,
      "debt": 0,
      "debt_parts": {},
      "brain": false,
@@ -14245,7 +14255,7 @@
      "ccn": 1,
      "nesting": 0,
      "params": 1,
-     "captures": 4,
+     "captures": 3,
      "debt": 0,
      "debt_parts": {},
      "brain": false,
@@ -14261,7 +14271,7 @@
      "ccn": 14,
      "nesting": 1,
      "params": 1,
-     "captures": 6,
+     "captures": 5,
      "debt": 4.0,
      "debt_parts": {
       "ccn": 4.0
@@ -14279,7 +14289,7 @@
      "ccn": 1,
      "nesting": 0,
      "params": 1,
-     "captures": 3,
+     "captures": 2,
      "debt": 0,
      "debt_parts": {},
      "brain": false,
@@ -14597,13 +14607,13 @@
    "path": "src/flow_ibm_scalars_cutcell.hpp",
    "nloc": 1889,
    "error": null,
-   "debt": 85.6,
+   "debt": 87.6,
    "file_smells": [
     "large_file"
    ],
    "dup_fraction": 0.0,
    "dup_lines": 0,
-   "health": 5.0,
+   "health": 4.8,
    "functions": [
     {
      "name": "peclet::flow::Solver<Grid>::invalidateScalarCutGeometry",
@@ -14957,7 +14967,7 @@
      "nloc": 13,
      "ccn": 2,
      "nesting": 1,
-     "params": 0,
+     "params": 1,
      "captures": 0,
      "debt": 0,
      "debt_parts": {},
@@ -15172,10 +15182,12 @@
      "nloc": 25,
      "ccn": 5,
      "nesting": 2,
-     "params": 4,
+     "params": 6,
      "captures": 0,
-     "debt": 0,
-     "debt_parts": {},
+     "debt": 1.0,
+     "debt_parts": {
+      "params": 1.0
+     },
      "brain": false,
      "zone": "host"
     },
@@ -15187,10 +15199,12 @@
      "nloc": 16,
      "ccn": 3,
      "nesting": 2,
-     "params": 5,
+     "params": 6,
      "captures": 0,
-     "debt": 0,
-     "debt_parts": {},
+     "debt": 1.0,
+     "debt_parts": {
+      "params": 1.0
+     },
      "brain": false,
      "zone": "host"
     },
@@ -15202,7 +15216,7 @@
      "nloc": 21,
      "ccn": 7,
      "nesting": 1,
-     "params": 4,
+     "params": 5,
      "captures": 0,
      "debt": 0,
      "debt_parts": {},
@@ -15262,7 +15276,7 @@
      "nloc": 32,
      "ccn": 6,
      "nesting": 2,
-     "params": 4,
+     "params": 5,
      "captures": 0,
      "debt": 0,
      "debt_parts": {},
@@ -15354,7 +15368,7 @@
      "nloc": 36,
      "ccn": 12,
      "nesting": 3,
-     "params": 4,
+     "params": 5,
      "captures": 0,
      "debt": 2.0,
      "debt_parts": {
@@ -15405,7 +15419,7 @@
      "nloc": 16,
      "ccn": 10,
      "nesting": 1,
-     "params": 4,
+     "params": 5,
      "captures": 0,
      "debt": 0,
      "debt_parts": {},
@@ -15587,7 +15601,7 @@
      "nloc": 11,
      "ccn": 1,
      "nesting": 0,
-     "params": 3,
+     "params": 4,
      "captures": 0,
      "debt": 0,
      "debt_parts": {},
@@ -15903,7 +15917,7 @@
      "nloc": 15,
      "ccn": 5,
      "nesting": 2,
-     "params": 0,
+     "params": 1,
      "captures": 0,
      "debt": 0,
      "debt_parts": {},
@@ -19764,7 +19778,7 @@
    "path": "src/full_stress.hpp",
    "nloc": 68,
    "error": null,
-   "debt": 13.0,
+   "debt": 13.25,
    "file_smells": [],
    "dup_fraction": 0.0,
    "dup_lines": 0,
@@ -19778,11 +19792,11 @@
      "nloc": 13,
      "ccn": 9,
      "nesting": 0,
-     "params": 10,
+     "params": 11,
      "captures": 0,
-     "debt": 5.0,
+     "debt": 5.25,
      "debt_parts": {
-      "params": 5.0
+      "params": 5.25
      },
      "brain": false,
      "zone": "host"
@@ -19895,11 +19909,11 @@
    "path": "src/ghost_projection.hpp",
    "nloc": 230,
    "error": null,
-   "debt": 48.0,
+   "debt": 46.75,
    "file_smells": [],
    "dup_fraction": 0.0,
    "dup_lines": 0,
-   "health": 7.4,
+   "health": 7.2,
    "functions": [
     {
      "name": "peclet::flow::gpMakeOverlay",
@@ -19941,9 +19955,9 @@
      "nesting": 0,
      "params": 13,
      "captures": 0,
-     "debt": 8.0,
+     "debt": 5.75,
      "debt_parts": {
-      "params": 8.0
+      "params": 5.75
      },
      "brain": false,
      "zone": "host"
@@ -19957,10 +19971,11 @@
      "ccn": 23,
      "nesting": 2,
      "params": 3,
-     "captures": 12,
-     "debt": 13.0,
+     "captures": 14,
+     "debt": 14.0,
      "debt_parts": {
-      "ccn": 13.0
+      "ccn": 13.0,
+      "captures": 1.0
      },
      "brain": false,
      "introducer": "KOKKOS_LAMBDA",
@@ -20234,7 +20249,7 @@
    "path": "src/grid_layout.hpp",
    "nloc": 71,
    "error": null,
-   "debt": 46.0,
+   "debt": 37.0,
    "file_smells": [],
    "dup_fraction": 0.0,
    "dup_lines": 0,
@@ -20331,9 +20346,9 @@
      "nesting": 0,
      "params": 16,
      "captures": 0,
-     "debt": 11.0,
+     "debt": 6.5,
      "debt_parts": {
-      "params": 11.0
+      "params": 6.5
      },
      "brain": false,
      "zone": "device"
@@ -20429,9 +20444,9 @@
      "nesting": 0,
      "params": 16,
      "captures": 0,
-     "debt": 11.0,
+     "debt": 6.5,
      "debt_parts": {
-      "params": 11.0
+      "params": 6.5
      },
      "brain": false,
      "zone": "device"
@@ -20446,7 +20461,7 @@
    "path": "src/mac_approx_projection.hpp",
    "nloc": 412,
    "error": null,
-   "debt": 101.1,
+   "debt": 90.35,
    "file_smells": [],
    "dup_fraction": 0.0,
    "dup_lines": 0,
@@ -20493,12 +20508,12 @@
      "nloc": 48,
      "ccn": 22,
      "nesting": 1,
-     "params": 6,
+     "params": 8,
      "captures": 0,
-     "debt": 13.0,
+     "debt": 15.0,
      "debt_parts": {
       "ccn": 12.0,
-      "params": 1.0
+      "params": 3.0
      },
      "brain": false,
      "zone": "device"
@@ -20563,9 +20578,9 @@
      "nesting": 0,
      "params": 13,
      "captures": 0,
-     "debt": 8.0,
+     "debt": 5.75,
      "debt_parts": {
-      "params": 8.0
+      "params": 5.75
      },
      "brain": false,
      "zone": "host"
@@ -20679,11 +20694,11 @@
      "nesting": 2,
      "params": 12,
      "captures": 0,
-     "debt": 27.1,
+     "debt": 25.6,
      "debt_parts": {
       "ccn": 19.0,
       "nloc": 1.1,
-      "params": 7.0
+      "params": 5.5
      },
      "brain": true,
      "zone": "device"
@@ -20698,9 +20713,9 @@
      "nesting": 0,
      "params": 17,
      "captures": 0,
-     "debt": 12.0,
+     "debt": 6.75,
      "debt_parts": {
-      "params": 12.0
+      "params": 6.75
      },
      "brain": false,
      "zone": "host"
@@ -20733,9 +20748,9 @@
      "nesting": 0,
      "params": 11,
      "captures": 0,
-     "debt": 6.0,
+     "debt": 5.25,
      "debt_parts": {
-      "params": 6.0
+      "params": 5.25
      },
      "brain": false,
      "zone": "host"
@@ -20830,9 +20845,9 @@
      "nesting": 0,
      "params": 12,
      "captures": 0,
-     "debt": 7.0,
+     "debt": 5.5,
      "debt_parts": {
-      "params": 7.0
+      "params": 5.5
      },
      "brain": false,
      "zone": "host"
@@ -20863,9 +20878,9 @@
      "nesting": 0,
      "params": 12,
      "captures": 0,
-     "debt": 7.0,
+     "debt": 5.5,
      "debt_parts": {
-      "params": 7.0
+      "params": 5.5
      },
      "brain": false,
      "zone": "host"
@@ -20912,7 +20927,7 @@
      "nloc": 8,
      "ccn": 1,
      "nesting": 0,
-     "params": 1,
+     "params": 3,
      "captures": 0,
      "debt": 0,
      "debt_parts": {},
@@ -21521,7 +21536,7 @@
    "path": "src/mac_cheb_momentum.hpp",
    "nloc": 87,
    "error": null,
-   "debt": 11.0,
+   "debt": 9.5,
    "file_smells": [
     "duplication"
    ],
@@ -21539,9 +21554,9 @@
      "nesting": 0,
      "params": 12,
      "captures": 0,
-     "debt": 7.0,
+     "debt": 5.5,
      "debt_parts": {
-      "params": 7.0
+      "params": 5.5
      },
      "brain": false,
      "zone": "host"
@@ -21651,7 +21666,7 @@
    "path": "src/mac_cutcell.hpp",
    "nloc": 460,
    "error": null,
-   "debt": 54.0,
+   "debt": 53.25,
    "file_smells": [],
    "dup_fraction": 0.052,
    "dup_lines": 24,
@@ -21667,9 +21682,9 @@
      "nesting": 1,
      "params": 11,
      "captures": 0,
-     "debt": 6.0,
+     "debt": 5.25,
      "debt_parts": {
-      "params": 6.0
+      "params": 5.25
      },
      "brain": false,
      "zone": "device"
@@ -22083,7 +22098,7 @@
    "path": "src/mac_cutcell_mg.hpp",
    "nloc": 6213,
    "error": null,
-   "debt": 568.7,
+   "debt": 517.45,
    "file_smells": [
     "huge_file"
    ],
@@ -22101,9 +22116,9 @@
      "nesting": 1,
      "params": 14,
      "captures": 0,
-     "debt": 9.0,
+     "debt": 6.0,
      "debt_parts": {
-      "params": 9.0
+      "params": 6.0
      },
      "brain": false,
      "zone": "device"
@@ -22118,9 +22133,9 @@
      "nesting": 0,
      "params": 12,
      "captures": 0,
-     "debt": 7.0,
+     "debt": 5.5,
      "debt_parts": {
-      "params": 7.0
+      "params": 5.5
      },
      "brain": false,
      "zone": "host"
@@ -22250,9 +22265,9 @@
      "nesting": 0,
      "params": 17,
      "captures": 0,
-     "debt": 12.0,
+     "debt": 6.75,
      "debt_parts": {
-      "params": 12.0
+      "params": 6.75
      },
      "brain": false,
      "zone": "device"
@@ -22267,9 +22282,9 @@
      "nesting": 0,
      "params": 12,
      "captures": 0,
-     "debt": 7.0,
+     "debt": 5.5,
      "debt_parts": {
-      "params": 7.0
+      "params": 5.5
      },
      "brain": false,
      "zone": "host"
@@ -22300,9 +22315,9 @@
      "nesting": 1,
      "params": 15,
      "captures": 0,
-     "debt": 10.0,
+     "debt": 6.25,
      "debt_parts": {
-      "params": 10.0
+      "params": 6.25
      },
      "brain": false,
      "zone": "host"
@@ -22368,9 +22383,9 @@
      "nesting": 1,
      "params": 14,
      "captures": 0,
-     "debt": 9.0,
+     "debt": 6.0,
      "debt_parts": {
-      "params": 9.0
+      "params": 6.0
      },
      "brain": false,
      "zone": "host"
@@ -22469,9 +22484,9 @@
      "nesting": 2,
      "params": 11,
      "captures": 0,
-     "debt": 6.0,
+     "debt": 5.25,
      "debt_parts": {
-      "params": 6.0
+      "params": 5.25
      },
      "brain": false,
      "zone": "host"
@@ -22584,9 +22599,9 @@
      "nesting": 0,
      "params": 11,
      "captures": 0,
-     "debt": 6.0,
+     "debt": 5.25,
      "debt_parts": {
-      "params": 6.0
+      "params": 5.25
      },
      "brain": false,
      "zone": "host"
@@ -22749,9 +22764,9 @@
      "nesting": 0,
      "params": 17,
      "captures": 0,
-     "debt": 12.0,
+     "debt": 6.75,
      "debt_parts": {
-      "params": 12.0
+      "params": 6.75
      },
      "brain": false,
      "zone": "host"
@@ -22880,7 +22895,7 @@
      "ccn": 7,
      "nesting": 3,
      "params": 2,
-     "captures": 1,
+     "captures": 3,
      "debt": 0,
      "debt_parts": {},
      "brain": false,
@@ -23258,7 +23273,7 @@
      "nloc": 29,
      "ccn": 16,
      "nesting": 2,
-     "params": 2,
+     "params": 4,
      "captures": 0,
      "debt": 6.0,
      "debt_parts": {
@@ -23275,10 +23290,12 @@
      "nloc": 17,
      "ccn": 10,
      "nesting": 2,
-     "params": 5,
+     "params": 7,
      "captures": 0,
-     "debt": 0,
-     "debt_parts": {},
+     "debt": 2.0,
+     "debt_parts": {
+      "params": 2.0
+     },
      "brain": false,
      "zone": "host"
     },
@@ -23305,7 +23322,7 @@
      "nloc": 5,
      "ccn": 4,
      "nesting": 1,
-     "params": 0,
+     "params": 1,
      "captures": 0,
      "debt": 0,
      "debt_parts": {},
@@ -23586,7 +23603,7 @@
      "nloc": 11,
      "ccn": 4,
      "nesting": 1,
-     "params": 3,
+     "params": 4,
      "captures": 0,
      "debt": 0,
      "debt_parts": {},
@@ -23806,7 +23823,7 @@
      "nloc": 13,
      "ccn": 4,
      "nesting": 2,
-     "params": 0,
+     "params": 1,
      "captures": 0,
      "debt": 0,
      "debt_parts": {},
@@ -24071,9 +24088,9 @@
      "nesting": 0,
      "params": 15,
      "captures": 0,
-     "debt": 10.0,
+     "debt": 6.25,
      "debt_parts": {
-      "params": 10.0
+      "params": 6.25
      },
      "brain": false,
      "zone": "host"
@@ -24278,10 +24295,10 @@
      "nesting": 3,
      "params": 14,
      "captures": 0,
-     "debt": 13.0,
+     "debt": 10.0,
      "debt_parts": {
       "ccn": 4.0,
-      "params": 9.0
+      "params": 6.0
      },
      "brain": false,
      "zone": "host"
@@ -24704,11 +24721,11 @@
      "nesting": 2,
      "params": 11,
      "captures": 0,
-     "debt": 15.1,
+     "debt": 14.35,
      "debt_parts": {
       "ccn": 8.0,
       "nloc": 1.1,
-      "params": 6.0
+      "params": 5.25
      },
      "brain": false,
      "zone": "host"
@@ -25050,10 +25067,10 @@
      "nesting": 3,
      "params": 14,
      "captures": 0,
-     "debt": 13.0,
+     "debt": 10.0,
      "debt_parts": {
       "ccn": 4.0,
-      "params": 9.0
+      "params": 6.0
      },
      "brain": false,
      "zone": "host"
@@ -25068,9 +25085,9 @@
      "nesting": 0,
      "params": 16,
      "captures": 0,
-     "debt": 11.0,
+     "debt": 6.5,
      "debt_parts": {
-      "params": 11.0
+      "params": 6.5
      },
      "brain": false,
      "zone": "host"
@@ -25117,10 +25134,10 @@
      "nesting": 3,
      "params": 15,
      "captures": 0,
-     "debt": 17.0,
+     "debt": 13.25,
      "debt_parts": {
       "ccn": 7.0,
-      "params": 10.0
+      "params": 6.25
      },
      "brain": false,
      "zone": "host"
@@ -25184,11 +25201,11 @@
      "nesting": 3,
      "params": 21,
      "captures": 0,
-     "debt": 29.9,
+     "debt": 21.65,
      "debt_parts": {
       "ccn": 10.0,
       "nloc": 3.9,
-      "params": 16.0
+      "params": 7.75
      },
      "brain": false,
      "zone": "host"
@@ -26297,7 +26314,7 @@
      "nloc": 11,
      "ccn": 8,
      "nesting": 1,
-     "params": 4,
+     "params": 5,
      "captures": 0,
      "debt": 0,
      "debt_parts": {},
@@ -26845,7 +26862,7 @@
      "nloc": 21,
      "ccn": 13,
      "nesting": 2,
-     "params": 4,
+     "params": 5,
      "captures": 0,
      "debt": 3.0,
      "debt_parts": {
@@ -27693,12 +27710,12 @@
      "nesting": 4,
      "params": 11,
      "captures": 0,
-     "debt": 20.6,
+     "debt": 19.85,
      "debt_parts": {
       "ccn": 10.0,
       "nloc": 1.6,
       "nesting": 3.0,
-      "params": 6.0
+      "params": 5.25
      },
      "brain": false,
      "zone": "host"
@@ -28893,10 +28910,10 @@
      "nesting": 3,
      "params": 11,
      "captures": 0,
-     "debt": 7.0,
+     "debt": 6.25,
      "debt_parts": {
       "ccn": 1.0,
-      "params": 6.0
+      "params": 5.25
      },
      "brain": false,
      "zone": "host"
@@ -29243,7 +29260,7 @@
    "path": "src/mac_ibm.hpp",
    "nloc": 362,
    "error": null,
-   "debt": 92.5,
+   "debt": 66.75,
    "file_smells": [
     "duplication"
    ],
@@ -29259,7 +29276,7 @@
      "nloc": 8,
      "ccn": 4,
      "nesting": 2,
-     "params": 1,
+     "params": 2,
      "captures": 0,
      "debt": 0,
      "debt_parts": {},
@@ -29276,9 +29293,9 @@
      "nesting": 1,
      "params": 19,
      "captures": 0,
-     "debt": 14.0,
+     "debt": 7.25,
      "debt_parts": {
-      "params": 14.0
+      "params": 7.25
      },
      "brain": false,
      "zone": "host"
@@ -29292,11 +29309,11 @@
      "ccn": 16,
      "nesting": 3,
      "params": 3,
-     "captures": 19,
-     "debt": 9.5,
+     "captures": 20,
+     "debt": 10.0,
      "debt_parts": {
       "ccn": 6.0,
-      "captures": 3.5
+      "captures": 4.0
      },
      "brain": false,
      "introducer": "KOKKOS_LAMBDA",
@@ -29312,9 +29329,9 @@
      "nesting": 1,
      "params": 11,
      "captures": 0,
-     "debt": 6.0,
+     "debt": 5.25,
      "debt_parts": {
-      "params": 6.0
+      "params": 5.25
      },
      "brain": false,
      "zone": "host"
@@ -29423,9 +29440,9 @@
      "nesting": 0,
      "params": 14,
      "captures": 0,
-     "debt": 9.0,
+     "debt": 6.0,
      "debt_parts": {
-      "params": 9.0
+      "params": 6.0
      },
      "brain": false,
      "zone": "host"
@@ -29476,9 +29493,9 @@
      "nesting": 0,
      "params": 14,
      "captures": 0,
-     "debt": 9.0,
+     "debt": 6.0,
      "debt_parts": {
-      "params": 9.0
+      "params": 6.0
      },
      "brain": false,
      "zone": "host"
@@ -29529,9 +29546,9 @@
      "nesting": 1,
      "params": 17,
      "captures": 0,
-     "debt": 12.0,
+     "debt": 6.75,
      "debt_parts": {
-      "params": 12.0
+      "params": 6.75
      },
      "brain": false,
      "zone": "host"
@@ -29565,9 +29582,9 @@
      "nesting": 1,
      "params": 17,
      "captures": 0,
-     "debt": 12.0,
+     "debt": 6.75,
      "debt_parts": {
-      "params": 12.0
+      "params": 6.75
      },
      "brain": false,
      "zone": "host"
@@ -29601,9 +29618,9 @@
      "nesting": 0,
      "params": 13,
      "captures": 0,
-     "debt": 8.0,
+     "debt": 5.75,
      "debt_parts": {
-      "params": 8.0
+      "params": 5.75
      },
      "brain": false,
      "zone": "host"
@@ -29911,7 +29928,7 @@
    "path": "src/mac_pressure.hpp",
    "nloc": 654,
    "error": null,
-   "debt": 256.5,
+   "debt": 188.25,
    "file_smells": [
     "duplication"
    ],
@@ -29929,9 +29946,9 @@
      "nesting": 0,
      "params": 17,
      "captures": 0,
-     "debt": 12.0,
+     "debt": 6.75,
      "debt_parts": {
-      "params": 12.0
+      "params": 6.75
      },
      "brain": false,
      "zone": "device"
@@ -29946,9 +29963,9 @@
      "nesting": 1,
      "params": 16,
      "captures": 0,
-     "debt": 11.0,
+     "debt": 6.5,
      "debt_parts": {
-      "params": 11.0
+      "params": 6.5
      },
      "brain": false,
      "zone": "device"
@@ -29963,9 +29980,9 @@
      "nesting": 0,
      "params": 15,
      "captures": 0,
-     "debt": 10.0,
+     "debt": 6.25,
      "debt_parts": {
-      "params": 10.0
+      "params": 6.25
      },
      "brain": false,
      "zone": "device"
@@ -29980,9 +29997,9 @@
      "nesting": 0,
      "params": 17,
      "captures": 0,
-     "debt": 12.0,
+     "debt": 6.75,
      "debt_parts": {
-      "params": 12.0
+      "params": 6.75
      },
      "brain": false,
      "zone": "device"
@@ -29997,9 +30014,9 @@
      "nesting": 0,
      "params": 15,
      "captures": 0,
-     "debt": 10.0,
+     "debt": 6.25,
      "debt_parts": {
-      "params": 10.0
+      "params": 6.25
      },
      "brain": false,
      "zone": "host"
@@ -30032,9 +30049,9 @@
      "nesting": 1,
      "params": 15,
      "captures": 0,
-     "debt": 10.0,
+     "debt": 6.25,
      "debt_parts": {
-      "params": 10.0
+      "params": 6.25
      },
      "brain": false,
      "zone": "device"
@@ -30049,9 +30066,9 @@
      "nesting": 1,
      "params": 16,
      "captures": 0,
-     "debt": 11.0,
+     "debt": 6.5,
      "debt_parts": {
-      "params": 11.0
+      "params": 6.5
      },
      "brain": false,
      "zone": "device"
@@ -30066,9 +30083,9 @@
      "nesting": 0,
      "params": 15,
      "captures": 0,
-     "debt": 10.0,
+     "debt": 6.25,
      "debt_parts": {
-      "params": 10.0
+      "params": 6.25
      },
      "brain": false,
      "zone": "device"
@@ -30083,9 +30100,9 @@
      "nesting": 0,
      "params": 17,
      "captures": 0,
-     "debt": 12.0,
+     "debt": 6.75,
      "debt_parts": {
-      "params": 12.0
+      "params": 6.75
      },
      "brain": false,
      "zone": "device"
@@ -30100,9 +30117,9 @@
      "nesting": 0,
      "params": 12,
      "captures": 0,
-     "debt": 7.0,
+     "debt": 5.5,
      "debt_parts": {
-      "params": 7.0
+      "params": 5.5
      },
      "brain": false,
      "zone": "host"
@@ -30182,9 +30199,9 @@
      "nesting": 1,
      "params": 15,
      "captures": 0,
-     "debt": 10.0,
+     "debt": 6.25,
      "debt_parts": {
-      "params": 10.0
+      "params": 6.25
      },
      "brain": false,
      "zone": "host"
@@ -30266,9 +30283,9 @@
      "nesting": 1,
      "params": 13,
      "captures": 0,
-     "debt": 8.0,
+     "debt": 5.75,
      "debt_parts": {
-      "params": 8.0
+      "params": 5.75
      },
      "brain": false,
      "zone": "host"
@@ -30348,9 +30365,9 @@
      "nesting": 2,
      "params": 13,
      "captures": 0,
-     "debt": 8.0,
+     "debt": 5.75,
      "debt_parts": {
-      "params": 8.0
+      "params": 5.75
      },
      "brain": false,
      "zone": "host"
@@ -30399,9 +30416,9 @@
      "nesting": 2,
      "params": 16,
      "captures": 0,
-     "debt": 11.0,
+     "debt": 6.5,
      "debt_parts": {
-      "params": 11.0
+      "params": 6.5
      },
      "brain": false,
      "zone": "host"
@@ -30452,9 +30469,9 @@
      "nesting": 0,
      "params": 11,
      "captures": 0,
-     "debt": 6.0,
+     "debt": 5.25,
      "debt_parts": {
-      "params": 6.0
+      "params": 5.25
      },
      "brain": false,
      "zone": "host"
@@ -30485,9 +30502,9 @@
      "nesting": 1,
      "params": 14,
      "captures": 0,
-     "debt": 9.0,
+     "debt": 6.0,
      "debt_parts": {
-      "params": 9.0
+      "params": 6.0
      },
      "brain": false,
      "zone": "host"
@@ -30551,9 +30568,9 @@
      "nesting": 1,
      "params": 15,
      "captures": 0,
-     "debt": 10.0,
+     "debt": 6.25,
      "debt_parts": {
-      "params": 10.0
+      "params": 6.25
      },
      "brain": false,
      "zone": "host"
@@ -30635,9 +30652,9 @@
      "nesting": 0,
      "params": 11,
      "captures": 0,
-     "debt": 6.0,
+     "debt": 5.25,
      "debt_parts": {
-      "params": 6.0
+      "params": 5.25
      },
      "brain": false,
      "zone": "host"
@@ -30767,9 +30784,9 @@
      "nesting": 0,
      "params": 11,
      "captures": 0,
-     "debt": 6.0,
+     "debt": 5.25,
      "debt_parts": {
-      "params": 6.0
+      "params": 5.25
      },
      "brain": false,
      "zone": "host"
@@ -30866,9 +30883,9 @@
      "nesting": 0,
      "params": 11,
      "captures": 0,
-     "debt": 6.0,
+     "debt": 5.25,
      "debt_parts": {
-      "params": 6.0
+      "params": 5.25
      },
      "brain": false,
      "zone": "host"
@@ -30899,9 +30916,9 @@
      "nesting": 0,
      "params": 12,
      "captures": 0,
-     "debt": 7.0,
+     "debt": 5.5,
      "debt_parts": {
-      "params": 7.0
+      "params": 5.5
      },
      "brain": false,
      "zone": "host"
@@ -30932,9 +30949,9 @@
      "nesting": 0,
      "params": 13,
      "captures": 0,
-     "debt": 8.0,
+     "debt": 5.75,
      "debt_parts": {
-      "params": 8.0
+      "params": 5.75
      },
      "brain": false,
      "zone": "host"
@@ -30965,9 +30982,9 @@
      "nesting": 0,
      "params": 11,
      "captures": 0,
-     "debt": 6.0,
+     "debt": 5.25,
      "debt_parts": {
-      "params": 6.0
+      "params": 5.25
      },
      "brain": false,
      "zone": "host"
@@ -31137,7 +31154,7 @@
    "path": "src/mac_stencils.hpp",
    "nloc": 243,
    "error": null,
-   "debt": 71.0,
+   "debt": 59.0,
    "file_smells": [
     "duplication"
    ],
@@ -31170,9 +31187,9 @@
      "nesting": 0,
      "params": 11,
      "captures": 0,
-     "debt": 6.0,
+     "debt": 5.25,
      "debt_parts": {
-      "params": 6.0
+      "params": 5.25
      },
      "brain": false,
      "zone": "host"
@@ -31221,9 +31238,9 @@
      "nesting": 1,
      "params": 12,
      "captures": 0,
-     "debt": 7.0,
+     "debt": 5.5,
      "debt_parts": {
-      "params": 7.0
+      "params": 5.5
      },
      "brain": false,
      "zone": "host"
@@ -31288,9 +31305,9 @@
      "nesting": 0,
      "params": 14,
      "captures": 0,
-     "debt": 9.0,
+     "debt": 6.0,
      "debt_parts": {
-      "params": 9.0
+      "params": 6.0
      },
      "brain": false,
      "zone": "host"
@@ -31323,9 +31340,9 @@
      "nesting": 1,
      "params": 15,
      "captures": 0,
-     "debt": 10.0,
+     "debt": 6.25,
      "debt_parts": {
-      "params": 10.0
+      "params": 6.25
      },
      "brain": false,
      "zone": "host"
@@ -31340,9 +31357,9 @@
      "nesting": 1,
      "params": 11,
      "captures": 0,
-     "debt": 6.0,
+     "debt": 5.25,
      "debt_parts": {
-      "params": 6.0
+      "params": 5.25
      },
      "brain": false,
      "zone": "host"
@@ -31374,9 +31391,9 @@
      "nesting": 0,
      "params": 11,
      "captures": 0,
-     "debt": 6.0,
+     "debt": 5.25,
      "debt_parts": {
-      "params": 6.0
+      "params": 5.25
      },
      "brain": false,
      "zone": "host"
@@ -31425,9 +31442,9 @@
      "nesting": 0,
      "params": 12,
      "captures": 0,
-     "debt": 7.0,
+     "debt": 5.5,
      "debt_parts": {
-      "params": 7.0
+      "params": 5.5
      },
      "brain": false,
      "zone": "host"
@@ -31670,7 +31687,7 @@
    "path": "src/mac_velocity_mg.hpp",
    "nloc": 841,
    "error": null,
-   "debt": 128.0,
+   "debt": 106.25,
    "file_smells": [],
    "dup_fraction": 0.083,
    "dup_lines": 70,
@@ -31686,9 +31703,9 @@
      "nesting": 0,
      "params": 13,
      "captures": 0,
-     "debt": 8.0,
+     "debt": 5.75,
      "debt_parts": {
-      "params": 8.0
+      "params": 5.75
      },
      "brain": false,
      "zone": "host"
@@ -31721,9 +31738,9 @@
      "nesting": 0,
      "params": 17,
      "captures": 0,
-     "debt": 12.0,
+     "debt": 6.75,
      "debt_parts": {
-      "params": 12.0
+      "params": 6.75
      },
      "brain": false,
      "zone": "host"
@@ -31790,9 +31807,9 @@
      "nesting": 0,
      "params": 15,
      "captures": 0,
-     "debt": 10.0,
+     "debt": 6.25,
      "debt_parts": {
-      "params": 10.0
+      "params": 6.25
      },
      "brain": false,
      "zone": "host"
@@ -31825,9 +31842,9 @@
      "nesting": 0,
      "params": 11,
      "captures": 0,
-     "debt": 6.0,
+     "debt": 5.25,
      "debt_parts": {
-      "params": 6.0
+      "params": 5.25
      },
      "brain": false,
      "zone": "host"
@@ -31858,9 +31875,9 @@
      "nesting": 0,
      "params": 21,
      "captures": 0,
-     "debt": 16.0,
+     "debt": 7.75,
      "debt_parts": {
-      "params": 16.0
+      "params": 7.75
      },
      "brain": false,
      "zone": "host"
@@ -31893,9 +31910,9 @@
      "nesting": 0,
      "params": 12,
      "captures": 0,
-     "debt": 7.0,
+     "debt": 5.5,
      "debt_parts": {
-      "params": 7.0
+      "params": 5.5
      },
      "brain": false,
      "zone": "host"
@@ -32160,7 +32177,7 @@
      "nloc": 7,
      "ccn": 4,
      "nesting": 1,
-     "params": 0,
+     "params": 2,
      "captures": 0,
      "debt": 0,
      "debt_parts": {},
@@ -32382,7 +32399,7 @@
      "nloc": 8,
      "ccn": 3,
      "nesting": 2,
-     "params": 0,
+     "params": 1,
      "captures": 0,
      "debt": 0,
      "debt_parts": {},
@@ -32677,7 +32694,7 @@
    "path": "src/mg_bottom_direct.hpp",
    "nloc": 861,
    "error": null,
-   "debt": 74.4,
+   "debt": 76.4,
    "file_smells": [],
    "dup_fraction": 0.0,
    "dup_lines": 0,
@@ -32721,7 +32738,7 @@
      "nloc": 45,
      "ccn": 28,
      "nesting": 3,
-     "params": 1,
+     "params": 2,
      "captures": 0,
      "debt": 18.0,
      "debt_parts": {
@@ -32768,7 +32785,7 @@
      "nloc": 7,
      "ccn": 1,
      "nesting": 0,
-     "params": 1,
+     "params": 2,
      "captures": 0,
      "debt": 0,
      "debt_parts": {},
@@ -32783,7 +32800,7 @@
      "nloc": 3,
      "ccn": 1,
      "nesting": 0,
-     "params": 0,
+     "params": 1,
      "captures": 0,
      "debt": 0,
      "debt_parts": {},
@@ -32813,7 +32830,7 @@
      "nloc": 3,
      "ccn": 1,
      "nesting": 0,
-     "params": 0,
+     "params": 1,
      "captures": 0,
      "debt": 0,
      "debt_parts": {},
@@ -32828,12 +32845,12 @@
      "nloc": 18,
      "ccn": 11,
      "nesting": 2,
-     "params": 6,
+     "params": 8,
      "captures": 0,
-     "debt": 2.0,
+     "debt": 4.0,
      "debt_parts": {
       "ccn": 1.0,
-      "params": 1.0
+      "params": 3.0
      },
      "brain": false,
      "zone": "device"
@@ -33409,7 +33426,7 @@
    "path": "src/mg_fp32_vcycle.hpp",
    "nloc": 364,
    "error": null,
-   "debt": 88.5,
+   "debt": 70.5,
    "file_smells": [
     "duplication"
    ],
@@ -33444,9 +33461,9 @@
      "nesting": 0,
      "params": 14,
      "captures": 0,
-     "debt": 9.0,
+     "debt": 6.0,
      "debt_parts": {
-      "params": 9.0
+      "params": 6.0
      },
      "brain": false,
      "zone": "device"
@@ -33461,9 +33478,9 @@
      "nesting": 1,
      "params": 15,
      "captures": 0,
-     "debt": 10.0,
+     "debt": 6.25,
      "debt_parts": {
-      "params": 10.0
+      "params": 6.25
      },
      "brain": false,
      "zone": "device"
@@ -33478,9 +33495,9 @@
      "nesting": 0,
      "params": 16,
      "captures": 0,
-     "debt": 11.0,
+     "debt": 6.5,
      "debt_parts": {
-      "params": 11.0
+      "params": 6.5
      },
      "brain": false,
      "zone": "device"
@@ -33577,9 +33594,9 @@
      "nesting": 0,
      "params": 12,
      "captures": 0,
-     "debt": 7.0,
+     "debt": 5.5,
      "debt_parts": {
-      "params": 7.0
+      "params": 5.5
      },
      "brain": false,
      "zone": "host"
@@ -33838,9 +33855,9 @@
      "nesting": 3,
      "params": 14,
      "captures": 0,
-     "debt": 9.0,
+     "debt": 6.0,
      "debt_parts": {
-      "params": 9.0
+      "params": 6.0
      },
      "brain": false,
      "zone": "host"
@@ -33925,9 +33942,9 @@
      "nesting": 1,
      "params": 13,
      "captures": 0,
-     "debt": 8.0,
+     "debt": 5.75,
      "debt_parts": {
-      "params": 8.0
+      "params": 5.75
      },
      "brain": false,
      "zone": "host"
@@ -34036,7 +34053,7 @@
    "path": "src/mg_line_relax.hpp",
    "nloc": 232,
    "error": null,
-   "debt": 50.2,
+   "debt": 41.45,
    "file_smells": [],
    "dup_fraction": 0.0,
    "dup_lines": 0,
@@ -34245,13 +34262,13 @@
      "nloc": 82,
      "ccn": 23,
      "nesting": 3,
-     "params": 8,
+     "params": 9,
      "captures": 0,
-     "debt": 17.2,
+     "debt": 18.2,
      "debt_parts": {
       "ccn": 13.0,
       "nloc": 1.2,
-      "params": 3.0
+      "params": 4.0
      },
      "brain": false,
      "zone": "device"
@@ -34283,9 +34300,9 @@
      "nesting": 2,
      "params": 12,
      "captures": 0,
-     "debt": 7.0,
+     "debt": 5.5,
      "debt_parts": {
-      "params": 7.0
+      "params": 5.5
      },
      "brain": false,
      "zone": "host"
@@ -34332,9 +34349,9 @@
      "nesting": 0,
      "params": 16,
      "captures": 0,
-     "debt": 11.0,
+     "debt": 6.5,
      "debt_parts": {
-      "params": 11.0
+      "params": 6.5
      },
      "brain": false,
      "zone": "host"
@@ -34349,9 +34366,9 @@
      "nesting": 0,
      "params": 15,
      "captures": 0,
-     "debt": 10.0,
+     "debt": 6.25,
      "debt_parts": {
-      "params": 10.0
+      "params": 6.25
      },
      "brain": false,
      "zone": "host"
@@ -34464,7 +34481,7 @@
    "path": "src/scalar_cutcell_geometry.hpp",
    "nloc": 363,
    "error": null,
-   "debt": 22.0,
+   "debt": 27.0,
    "file_smells": [],
    "dup_fraction": 0.0,
    "dup_lines": 0,
@@ -34493,10 +34510,12 @@
      "nloc": 14,
      "ccn": 3,
      "nesting": 1,
-     "params": 5,
+     "params": 7,
      "captures": 0,
-     "debt": 0,
-     "debt_parts": {},
+     "debt": 2.0,
+     "debt_parts": {
+      "params": 2.0
+     },
      "brain": false,
      "zone": "device"
     },
@@ -34556,11 +34575,11 @@
      "nloc": 9,
      "ccn": 1,
      "nesting": 0,
-     "params": 6,
+     "params": 7,
      "captures": 0,
-     "debt": 1.0,
+     "debt": 2.0,
      "debt_parts": {
-      "params": 1.0
+      "params": 2.0
      },
      "brain": false,
      "zone": "device"
@@ -34573,7 +34592,7 @@
      "nloc": 33,
      "ccn": 12,
      "nesting": 2,
-     "params": 1,
+     "params": 5,
      "captures": 0,
      "debt": 2.0,
      "debt_parts": {
@@ -34590,11 +34609,11 @@
      "nloc": 12,
      "ccn": 1,
      "nesting": 0,
-     "params": 9,
+     "params": 10,
      "captures": 0,
-     "debt": 4.0,
+     "debt": 5.0,
      "debt_parts": {
-      "params": 4.0
+      "params": 5.0
      },
      "brain": false,
      "zone": "host"
@@ -34623,11 +34642,11 @@
      "nloc": 42,
      "ccn": 1,
      "nesting": 0,
-     "params": 8,
+     "params": 9,
      "captures": 0,
-     "debt": 3.0,
+     "debt": 4.0,
      "debt_parts": {
-      "params": 3.0
+      "params": 4.0
      },
      "brain": false,
      "zone": "host"
@@ -34705,7 +34724,7 @@
      "nloc": 10,
      "ccn": 2,
      "nesting": 1,
-     "params": 0,
+     "params": 1,
      "captures": 0,
      "debt": 0,
      "debt_parts": {},
@@ -34720,7 +34739,7 @@
      "nloc": 16,
      "ccn": 1,
      "nesting": 0,
-     "params": 4,
+     "params": 5,
      "captures": 0,
      "debt": 0,
      "debt_parts": {},
@@ -34851,7 +34870,7 @@
    "path": "src/scalar_cutcell_operator.hpp",
    "nloc": 1513,
    "error": null,
-   "debt": 234.0,
+   "debt": 224.25,
    "file_smells": [
     "large_file"
    ],
@@ -34913,11 +34932,11 @@
      "nloc": 7,
      "ccn": 1,
      "nesting": 0,
-     "params": 16,
+     "params": 17,
      "captures": 0,
-     "debt": 11.0,
+     "debt": 6.75,
      "debt_parts": {
-      "params": 11.0
+      "params": 6.75
      },
      "brain": false,
      "zone": "host"
@@ -34950,9 +34969,9 @@
      "nesting": 0,
      "params": 11,
      "captures": 0,
-     "debt": 6.0,
+     "debt": 5.25,
      "debt_parts": {
-      "params": 6.0
+      "params": 5.25
      },
      "brain": false,
      "zone": "host"
@@ -35014,7 +35033,7 @@
      "ccn": 3,
      "nesting": 1,
      "params": 2,
-     "captures": 10,
+     "captures": 11,
      "debt": 0,
      "debt_parts": {},
      "brain": false,
@@ -35047,7 +35066,7 @@
      "ccn": 3,
      "nesting": 1,
      "params": 2,
-     "captures": 11,
+     "captures": 12,
      "debt": 0,
      "debt_parts": {},
      "brain": false,
@@ -35062,11 +35081,11 @@
      "nloc": 7,
      "ccn": 1,
      "nesting": 0,
-     "params": 12,
+     "params": 13,
      "captures": 0,
-     "debt": 7.0,
+     "debt": 5.75,
      "debt_parts": {
-      "params": 7.0
+      "params": 5.75
      },
      "brain": false,
      "zone": "host"
@@ -35146,9 +35165,11 @@
      "ccn": 7,
      "nesting": 1,
      "params": 1,
-     "captures": 12,
-     "debt": 0,
-     "debt_parts": {},
+     "captures": 14,
+     "debt": 1.0,
+     "debt_parts": {
+      "captures": 1.0
+     },
      "brain": false,
      "introducer": "KOKKOS_LAMBDA",
      "zone": "device"
@@ -35177,7 +35198,7 @@
      "ccn": 4,
      "nesting": 1,
      "params": 1,
-     "captures": 7,
+     "captures": 8,
      "debt": 0,
      "debt_parts": {},
      "brain": false,
@@ -35208,7 +35229,7 @@
      "ccn": 2,
      "nesting": 1,
      "params": 1,
-     "captures": 3,
+     "captures": 4,
      "debt": 0,
      "debt_parts": {},
      "brain": false,
@@ -35239,7 +35260,7 @@
      "ccn": 2,
      "nesting": 1,
      "params": 1,
-     "captures": 3,
+     "captures": 4,
      "debt": 0,
      "debt_parts": {},
      "brain": false,
@@ -35272,7 +35293,7 @@
      "ccn": 2,
      "nesting": 1,
      "params": 1,
-     "captures": 4,
+     "captures": 8,
      "debt": 0,
      "debt_parts": {},
      "brain": false,
@@ -35656,11 +35677,11 @@
      "nloc": 9,
      "ccn": 2,
      "nesting": 0,
-     "params": 7,
+     "params": 8,
      "captures": 0,
-     "debt": 2.0,
+     "debt": 3.0,
      "debt_parts": {
-      "params": 2.0
+      "params": 3.0
      },
      "brain": false,
      "zone": "host"
@@ -35739,9 +35760,9 @@
      "nesting": 0,
      "params": 11,
      "captures": 0,
-     "debt": 6.0,
+     "debt": 5.25,
      "debt_parts": {
-      "params": 6.0
+      "params": 5.25
      },
      "brain": false,
      "zone": "host"
@@ -35869,9 +35890,9 @@
      "nesting": 0,
      "params": 16,
      "captures": 0,
-     "debt": 11.0,
+     "debt": 6.5,
      "debt_parts": {
-      "params": 11.0
+      "params": 6.5
      },
      "brain": false,
      "zone": "host"
@@ -36021,7 +36042,7 @@
      "ccn": 3,
      "nesting": 0,
      "params": 2,
-     "captures": 6,
+     "captures": 7,
      "debt": 0,
      "debt_parts": {},
      "brain": false,
@@ -36038,9 +36059,9 @@
      "nesting": 0,
      "params": 16,
      "captures": 0,
-     "debt": 11.0,
+     "debt": 6.5,
      "debt_parts": {
-      "params": 11.0
+      "params": 6.5
      },
      "brain": false,
      "zone": "host"
@@ -36054,10 +36075,10 @@
      "ccn": 7,
      "nesting": 2,
      "params": 2,
-     "captures": 16,
-     "debt": 2.0,
+     "captures": 17,
+     "debt": 2.5,
      "debt_parts": {
-      "captures": 2.0
+      "captures": 2.5
      },
      "brain": false,
      "introducer": "KOKKOS_LAMBDA",
@@ -36073,9 +36094,9 @@
      "nesting": 1,
      "params": 11,
      "captures": 0,
-     "debt": 6.0,
+     "debt": 5.25,
      "debt_parts": {
-      "params": 6.0
+      "params": 5.25
      },
      "brain": false,
      "zone": "host"
@@ -36106,9 +36127,9 @@
      "nesting": 1,
      "params": 13,
      "captures": 0,
-     "debt": 8.0,
+     "debt": 5.75,
      "debt_parts": {
-      "params": 8.0
+      "params": 5.75
      },
      "brain": false,
      "zone": "host"
@@ -36122,10 +36143,10 @@
      "ccn": 6,
      "nesting": 1,
      "params": 2,
-     "captures": 14,
-     "debt": 1.0,
+     "captures": 15,
+     "debt": 1.5,
      "debt_parts": {
-      "captures": 1.0
+      "captures": 1.5
      },
      "brain": false,
      "introducer": "KOKKOS_LAMBDA",
@@ -36141,9 +36162,9 @@
      "nesting": 0,
      "params": 12,
      "captures": 0,
-     "debt": 7.0,
+     "debt": 5.5,
      "debt_parts": {
-      "params": 7.0
+      "params": 5.5
      },
      "brain": false,
      "zone": "host"
@@ -36190,7 +36211,7 @@
      "ccn": 2,
      "nesting": 1,
      "params": 2,
-     "captures": 0,
+     "captures": 1,
      "debt": 0,
      "debt_parts": {},
      "brain": false,
@@ -36220,11 +36241,11 @@
      "nloc": 6,
      "ccn": 1,
      "nesting": 0,
-     "params": 7,
+     "params": 8,
      "captures": 0,
-     "debt": 2.0,
+     "debt": 3.0,
      "debt_parts": {
-      "params": 2.0
+      "params": 3.0
      },
      "brain": false,
      "zone": "host"
@@ -36269,7 +36290,7 @@
      "ccn": 3,
      "nesting": 1,
      "params": 1,
-     "captures": 4,
+     "captures": 6,
      "debt": 0,
      "debt_parts": {},
      "brain": false,
@@ -36284,11 +36305,11 @@
      "nloc": 7,
      "ccn": 1,
      "nesting": 0,
-     "params": 6,
+     "params": 8,
      "captures": 0,
-     "debt": 1.0,
+     "debt": 3.0,
      "debt_parts": {
-      "params": 1.0
+      "params": 3.0
      },
      "brain": false,
      "zone": "device"
@@ -36301,11 +36322,11 @@
      "nloc": 13,
      "ccn": 1,
      "nesting": 0,
-     "params": 6,
+     "params": 8,
      "captures": 0,
-     "debt": 1.0,
+     "debt": 3.0,
      "debt_parts": {
-      "params": 1.0
+      "params": 3.0
      },
      "brain": false,
      "zone": "host"
@@ -36336,11 +36357,11 @@
      "nloc": 8,
      "ccn": 1,
      "nesting": 0,
-     "params": 8,
+     "params": 11,
      "captures": 0,
-     "debt": 3.0,
+     "debt": 5.25,
      "debt_parts": {
-      "params": 3.0
+      "params": 5.25
      },
      "brain": false,
      "zone": "host"
@@ -36369,11 +36390,11 @@
      "nloc": 28,
      "ccn": 2,
      "nesting": 1,
-     "params": 13,
+     "params": 18,
      "captures": 0,
-     "debt": 8.0,
+     "debt": 7.0,
      "debt_parts": {
-      "params": 8.0
+      "params": 7.0
      },
      "brain": false,
      "zone": "host"
@@ -36452,11 +36473,11 @@
      "nloc": 27,
      "ccn": 1,
      "nesting": 0,
-     "params": 12,
+     "params": 13,
      "captures": 0,
-     "debt": 7.0,
+     "debt": 5.75,
      "debt_parts": {
-      "params": 7.0
+      "params": 5.75
      },
      "brain": false,
      "zone": "host"
@@ -36470,7 +36491,7 @@
      "ccn": 2,
      "nesting": 0,
      "params": 3,
-     "captures": 5,
+     "captures": 6,
      "debt": 0,
      "debt_parts": {},
      "brain": false,
@@ -36517,11 +36538,11 @@
      "nloc": 17,
      "ccn": 1,
      "nesting": 0,
-     "params": 9,
+     "params": 10,
      "captures": 0,
-     "debt": 4.0,
+     "debt": 5.0,
      "debt_parts": {
-      "params": 4.0
+      "params": 5.0
      },
      "brain": false,
      "zone": "host"
@@ -36535,7 +36556,7 @@
      "ccn": 6,
      "nesting": 2,
      "params": 1,
-     "captures": 7,
+     "captures": 12,
      "debt": 0,
      "debt_parts": {},
      "brain": false,
@@ -36616,11 +36637,11 @@
      "nloc": 7,
      "ccn": 1,
      "nesting": 0,
-     "params": 14,
+     "params": 15,
      "captures": 0,
-     "debt": 9.0,
+     "debt": 6.25,
      "debt_parts": {
-      "params": 9.0
+      "params": 6.25
      },
      "brain": false,
      "zone": "host"
@@ -36700,9 +36721,11 @@
      "ccn": 4,
      "nesting": 1,
      "params": 1,
-     "captures": 10,
-     "debt": 0,
-     "debt_parts": {},
+     "captures": 13,
+     "debt": 0.5,
+     "debt_parts": {
+      "captures": 0.5
+     },
      "brain": false,
      "introducer": "KOKKOS_LAMBDA",
      "zone": "device"
@@ -36733,9 +36756,11 @@
      "ccn": 6,
      "nesting": 2,
      "params": 1,
-     "captures": 9,
-     "debt": 0,
-     "debt_parts": {},
+     "captures": 13,
+     "debt": 0.5,
+     "debt_parts": {
+      "captures": 0.5
+     },
      "brain": false,
      "introducer": "KOKKOS_LAMBDA",
      "zone": "device"
@@ -36766,7 +36791,7 @@
      "ccn": 2,
      "nesting": 1,
      "params": 1,
-     "captures": 5,
+     "captures": 7,
      "debt": 0,
      "debt_parts": {},
      "brain": false,
@@ -36799,7 +36824,7 @@
      "ccn": 4,
      "nesting": 2,
      "params": 1,
-     "captures": 7,
+     "captures": 10,
      "debt": 0,
      "debt_parts": {},
      "brain": false,
@@ -36814,11 +36839,11 @@
      "nloc": 6,
      "ccn": 1,
      "nesting": 0,
-     "params": 7,
+     "params": 8,
      "captures": 0,
-     "debt": 2.0,
+     "debt": 3.0,
      "debt_parts": {
-      "params": 2.0
+      "params": 3.0
      },
      "brain": false,
      "zone": "host"
@@ -36847,11 +36872,11 @@
      "nloc": 7,
      "ccn": 1,
      "nesting": 0,
-     "params": 10,
+     "params": 11,
      "captures": 0,
-     "debt": 5.0,
+     "debt": 5.25,
      "debt_parts": {
-      "params": 5.0
+      "params": 5.25
      },
      "brain": false,
      "zone": "host"
@@ -36915,9 +36940,9 @@
      "nesting": 0,
      "params": 13,
      "captures": 0,
-     "debt": 8.0,
+     "debt": 5.75,
      "debt_parts": {
-      "params": 8.0
+      "params": 5.75
      },
      "brain": false,
      "zone": "host"
@@ -36931,9 +36956,11 @@
      "ccn": 6,
      "nesting": 3,
      "params": 1,
-     "captures": 7,
-     "debt": 0,
-     "debt_parts": {},
+     "captures": 15,
+     "debt": 1.5,
+     "debt_parts": {
+      "captures": 1.5
+     },
      "brain": false,
      "introducer": "KOKKOS_LAMBDA",
      "zone": "device"
@@ -37046,11 +37073,11 @@
      "nloc": 14,
      "ccn": 1,
      "nesting": 0,
-     "params": 7,
+     "params": 10,
      "captures": 0,
-     "debt": 2.0,
+     "debt": 5.0,
      "debt_parts": {
-      "params": 2.0
+      "params": 5.0
      },
      "brain": false,
      "zone": "host"
@@ -37083,7 +37110,7 @@
    "path": "src/scalar_krylov.hpp",
    "nloc": 458,
    "error": null,
-   "debt": 20.3,
+   "debt": 18.05,
    "file_smells": [],
    "dup_fraction": 0.0,
    "dup_lines": 0,
@@ -37326,7 +37353,7 @@
      "ccn": 1,
      "nesting": 0,
      "params": 1,
-     "captures": 0,
+     "captures": 1,
      "debt": 0,
      "debt_parts": {},
      "brain": false,
@@ -37357,7 +37384,7 @@
      "ccn": 3,
      "nesting": 1,
      "params": 1,
-     "captures": 0,
+     "captures": 1,
      "debt": 0,
      "debt_parts": {},
      "brain": false,
@@ -37388,7 +37415,7 @@
      "ccn": 4,
      "nesting": 1,
      "params": 1,
-     "captures": 0,
+     "captures": 1,
      "debt": 0,
      "debt_parts": {},
      "brain": false,
@@ -37419,7 +37446,7 @@
      "ccn": 5,
      "nesting": 1,
      "params": 1,
-     "captures": 0,
+     "captures": 1,
      "debt": 0,
      "debt_parts": {},
      "brain": false,
@@ -37452,7 +37479,7 @@
      "ccn": 3,
      "nesting": 1,
      "params": 3,
-     "captures": 3,
+     "captures": 4,
      "debt": 0,
      "debt_parts": {},
      "brain": false,
@@ -37483,7 +37510,7 @@
      "ccn": 3,
      "nesting": 1,
      "params": 3,
-     "captures": 3,
+     "captures": 4,
      "debt": 0,
      "debt_parts": {},
      "brain": false,
@@ -37514,7 +37541,7 @@
      "ccn": 2,
      "nesting": 1,
      "params": 3,
-     "captures": 3,
+     "captures": 4,
      "debt": 0,
      "debt_parts": {},
      "brain": false,
@@ -37547,7 +37574,7 @@
      "ccn": 4,
      "nesting": 2,
      "params": 3,
-     "captures": 3,
+     "captures": 4,
      "debt": 0,
      "debt_parts": {},
      "brain": false,
@@ -37672,9 +37699,9 @@
      "nesting": 2,
      "params": 13,
      "captures": 0,
-     "debt": 8.0,
+     "debt": 5.75,
      "debt_parts": {
-      "params": 8.0
+      "params": 5.75
      },
      "brain": false,
      "zone": "host"
@@ -37689,7 +37716,7 @@
    "path": "src/scalar_mg.hpp",
    "nloc": 1621,
    "error": null,
-   "debt": 206.0,
+   "debt": 161.75,
    "file_smells": [
     "large_file"
    ],
@@ -37830,7 +37857,7 @@
      "nloc": 65,
      "ccn": 25,
      "nesting": 2,
-     "params": 4,
+     "params": 5,
      "captures": 0,
      "debt": 15.0,
      "debt_parts": {
@@ -37902,9 +37929,9 @@
      "nesting": 2,
      "params": 12,
      "captures": 0,
-     "debt": 7.0,
+     "debt": 5.5,
      "debt_parts": {
-      "params": 7.0
+      "params": 5.5
      },
      "brain": false,
      "zone": "host"
@@ -37953,9 +37980,9 @@
      "nesting": 0,
      "params": 11,
      "captures": 0,
-     "debt": 6.0,
+     "debt": 5.25,
      "debt_parts": {
-      "params": 6.0
+      "params": 5.25
      },
      "brain": false,
      "zone": "host"
@@ -38018,9 +38045,9 @@
      "nesting": 2,
      "params": 16,
      "captures": 0,
-     "debt": 11.0,
+     "debt": 6.5,
      "debt_parts": {
-      "params": 11.0
+      "params": 6.5
      },
      "brain": false,
      "zone": "host"
@@ -38088,9 +38115,9 @@
      "nesting": 2,
      "params": 25,
      "captures": 0,
-     "debt": 20.0,
+     "debt": 8.75,
      "debt_parts": {
-      "params": 20.0
+      "params": 8.75
      },
      "brain": false,
      "zone": "device"
@@ -38105,9 +38132,9 @@
      "nesting": 2,
      "params": 26,
      "captures": 0,
-     "debt": 21.0,
+     "debt": 9.0,
      "debt_parts": {
-      "params": 21.0
+      "params": 9.0
      },
      "brain": false,
      "zone": "host"
@@ -38158,9 +38185,9 @@
      "nesting": 0,
      "params": 25,
      "captures": 0,
-     "debt": 20.0,
+     "debt": 8.75,
      "debt_parts": {
-      "params": 20.0
+      "params": 8.75
      },
      "brain": false,
      "zone": "host"
@@ -38193,9 +38220,9 @@
      "nesting": 0,
      "params": 14,
      "captures": 0,
-     "debt": 9.0,
+     "debt": 6.0,
      "debt_parts": {
-      "params": 9.0
+      "params": 6.0
      },
      "brain": false,
      "zone": "host"
@@ -38226,7 +38253,7 @@
      "nloc": 7,
      "ccn": 4,
      "nesting": 1,
-     "params": 0,
+     "params": 2,
      "captures": 0,
      "debt": 0,
      "debt_parts": {},
@@ -38241,7 +38268,7 @@
      "nloc": 4,
      "ccn": 2,
      "nesting": 1,
-     "params": 0,
+     "params": 1,
      "captures": 0,
      "debt": 0,
      "debt_parts": {},
@@ -38689,7 +38716,7 @@
      "nloc": 4,
      "ccn": 1,
      "nesting": 0,
-     "params": 1,
+     "params": 2,
      "captures": 0,
      "debt": 0,
      "debt_parts": {},
@@ -39446,7 +39473,7 @@
    "path": "src/scalar_transport.hpp",
    "nloc": 274,
    "error": null,
-   "debt": 128.0,
+   "debt": 85.25,
    "file_smells": [
     "duplication"
    ],
@@ -39464,9 +39491,9 @@
      "nesting": 0,
      "params": 19,
      "captures": 0,
-     "debt": 14.0,
+     "debt": 7.25,
      "debt_parts": {
-      "params": 14.0
+      "params": 7.25
      },
      "brain": false,
      "zone": "host"
@@ -39598,9 +39625,9 @@
      "nesting": 0,
      "params": 28,
      "captures": 0,
-     "debt": 23.0,
+     "debt": 9.5,
      "debt_parts": {
-      "params": 23.0
+      "params": 9.5
      },
      "brain": false,
      "zone": "host"
@@ -39634,9 +39661,9 @@
      "nesting": 0,
      "params": 31,
      "captures": 0,
-     "debt": 26.0,
+     "debt": 10.25,
      "debt_parts": {
-      "params": 26.0
+      "params": 10.25
      },
      "brain": false,
      "zone": "host"
@@ -39701,9 +39728,9 @@
      "nesting": 0,
      "params": 17,
      "captures": 0,
-     "debt": 12.0,
+     "debt": 6.75,
      "debt_parts": {
-      "params": 12.0
+      "params": 6.75
      },
      "brain": false,
      "zone": "host"
@@ -39736,9 +39763,9 @@
      "nesting": 0,
      "params": 12,
      "captures": 0,
-     "debt": 7.0,
+     "debt": 5.5,
      "debt_parts": {
-      "params": 7.0
+      "params": 5.5
      },
      "brain": false,
      "zone": "host"
@@ -39769,7 +39796,7 @@
    "path": "src/staggered_advection.hpp",
    "nloc": 140,
    "error": null,
-   "debt": 35.0,
+   "debt": 25.25,
    "file_smells": [
     "duplication"
    ],
@@ -39913,9 +39940,9 @@
      "nesting": 2,
      "params": 15,
      "captures": 0,
-     "debt": 10.0,
+     "debt": 6.25,
      "debt_parts": {
-      "params": 10.0
+      "params": 6.25
      },
      "brain": false,
      "zone": "device"
@@ -39930,9 +39957,9 @@
      "nesting": 2,
      "params": 18,
      "captures": 0,
-     "debt": 13.0,
+     "debt": 7.0,
      "debt_parts": {
-      "params": 13.0
+      "params": 7.0
      },
      "brain": false,
      "zone": "device"
@@ -39964,7 +39991,7 @@
    "path": "src/star_elimination.hpp",
    "nloc": 151,
    "error": null,
-   "debt": 20.0,
+   "debt": 16.25,
    "file_smells": [],
    "dup_fraction": 0.0,
    "dup_lines": 0,
@@ -40041,7 +40068,7 @@
      "ccn": 10,
      "nesting": 2,
      "params": 3,
-     "captures": 9,
+     "captures": 10,
      "debt": 0,
      "debt_parts": {},
      "brain": false,
@@ -40091,9 +40118,9 @@
      "nesting": 1,
      "params": 15,
      "captures": 0,
-     "debt": 10.0,
+     "debt": 6.25,
      "debt_parts": {
-      "params": 10.0
+      "params": 6.25
      },
      "brain": false,
      "zone": "host"
@@ -40126,7 +40153,7 @@
    "path": "src/vof/advect_wy.hpp",
    "nloc": 1065,
    "error": null,
-   "debt": 58.5,
+   "debt": 57.75,
    "file_smells": [
     "large_file"
    ],
@@ -40223,9 +40250,9 @@
      "nesting": 1,
      "params": 11,
      "captures": 0,
-     "debt": 6.0,
+     "debt": 5.25,
      "debt_parts": {
-      "params": 6.0
+      "params": 5.25
      },
      "brain": false,
      "zone": "device"
@@ -40751,7 +40778,7 @@
      "nloc": 3,
      "ccn": 1,
      "nesting": 0,
-     "params": 2,
+     "params": 3,
      "captures": 0,
      "debt": 0,
      "debt_parts": {},
@@ -40766,7 +40793,7 @@
      "nloc": 32,
      "ccn": 7,
      "nesting": 1,
-     "params": 3,
+     "params": 4,
      "captures": 0,
      "debt": 0,
      "debt_parts": {},
@@ -42024,7 +42051,7 @@
    "path": "src/vof/block_batch.hpp",
    "nloc": 1482,
    "error": null,
-   "debt": 86.5,
+   "debt": 77.5,
    "file_smells": [
     "large_file"
    ],
@@ -42714,9 +42741,9 @@
      "nesting": 0,
      "params": 14,
      "captures": 0,
-     "debt": 9.0,
+     "debt": 6.0,
      "debt_parts": {
-      "params": 9.0
+      "params": 6.0
      },
      "brain": false,
      "zone": "host"
@@ -42767,9 +42794,9 @@
      "nesting": 1,
      "params": 16,
      "captures": 0,
-     "debt": 11.0,
+     "debt": 6.5,
      "debt_parts": {
-      "params": 11.0
+      "params": 6.5
      },
      "brain": false,
      "zone": "device"
@@ -42784,9 +42811,9 @@
      "nesting": 0,
      "params": 14,
      "captures": 0,
-     "debt": 9.0,
+     "debt": 6.0,
      "debt_parts": {
-      "params": 9.0
+      "params": 6.0
      },
      "brain": false,
      "zone": "host"
@@ -42800,10 +42827,10 @@
      "ccn": 1,
      "nesting": 0,
      "params": 1,
-     "captures": 13,
-     "debt": 0.5,
+     "captures": 14,
+     "debt": 1.0,
      "debt_parts": {
-      "captures": 0.5
+      "captures": 1.0
      },
      "brain": false,
      "introducer": "KOKKOS_LAMBDA",
@@ -42835,7 +42862,7 @@
      "ccn": 4,
      "nesting": 2,
      "params": 1,
-     "captures": 7,
+     "captures": 8,
      "debt": 0,
      "debt_parts": {},
      "brain": false,
@@ -43446,11 +43473,11 @@
      "nloc": 18,
      "ccn": 7,
      "nesting": 2,
-     "params": 6,
+     "params": 7,
      "captures": 0,
-     "debt": 1.0,
+     "debt": 2.0,
      "debt_parts": {
-      "params": 1.0
+      "params": 2.0
      },
      "brain": false,
      "zone": "device"
@@ -43657,7 +43684,7 @@
    "path": "src/vof/block_container.hpp",
    "nloc": 1825,
    "error": null,
-   "debt": 66.9,
+   "debt": 67.9,
    "file_smells": [
     "large_file"
    ],
@@ -43823,10 +43850,12 @@
      "nloc": 24,
      "ccn": 10,
      "nesting": 2,
-     "params": 5,
+     "params": 6,
      "captures": 0,
-     "debt": 0,
-     "debt_parts": {},
+     "debt": 1.0,
+     "debt_parts": {
+      "params": 1.0
+     },
      "brain": false,
      "zone": "host"
     },
@@ -44003,7 +44032,7 @@
      "nloc": 11,
      "ccn": 3,
      "nesting": 1,
-     "params": 0,
+     "params": 1,
      "captures": 0,
      "debt": 0,
      "debt_parts": {},
@@ -44018,7 +44047,7 @@
      "nloc": 11,
      "ccn": 2,
      "nesting": 1,
-     "params": 0,
+     "params": 1,
      "captures": 0,
      "debt": 0,
      "debt_parts": {},
@@ -45236,7 +45265,7 @@
      "nloc": 17,
      "ccn": 1,
      "nesting": 0,
-     "params": 2,
+     "params": 3,
      "captures": 0,
      "debt": 0,
      "debt_parts": {},
@@ -46596,7 +46625,7 @@
      "nloc": 8,
      "ccn": 1,
      "nesting": 0,
-     "params": 1,
+     "params": 3,
      "captures": 0,
      "debt": 0,
      "debt_parts": {},
@@ -46910,7 +46939,7 @@
    "path": "src/vof/curvature_field.hpp",
    "nloc": 722,
    "error": null,
-   "debt": 59.0,
+   "debt": 50.75,
    "file_smells": [],
    "dup_fraction": 0.062,
    "dup_lines": 45,
@@ -46941,12 +46970,12 @@
      "nesting": 5,
      "params": 19,
      "captures": 0,
-     "debt": 41.0,
+     "debt": 34.25,
      "debt_parts": {
       "ccn": 18.0,
       "nloc": 3.0,
       "nesting": 6.0,
-      "params": 14.0
+      "params": 7.25
      },
      "brain": true,
      "zone": "device"
@@ -47100,9 +47129,9 @@
      "nesting": 1,
      "params": 12,
      "captures": 0,
-     "debt": 7.0,
+     "debt": 5.5,
      "debt_parts": {
-      "params": 7.0
+      "params": 5.5
      },
      "brain": false,
      "zone": "device"
@@ -48053,7 +48082,7 @@
    "path": "src/vof/interface_area.hpp",
    "nloc": 104,
    "error": null,
-   "debt": 3.0,
+   "debt": 5.0,
    "file_smells": [],
    "dup_fraction": 0.0,
    "dup_lines": 0,
@@ -48067,7 +48096,7 @@
      "nloc": 5,
      "ccn": 1,
      "nesting": 0,
-     "params": 0,
+     "params": 1,
      "captures": 0,
      "debt": 0,
      "debt_parts": {},
@@ -48082,7 +48111,7 @@
      "nloc": 6,
      "ccn": 1,
      "nesting": 0,
-     "params": 2,
+     "params": 3,
      "captures": 0,
      "debt": 0,
      "debt_parts": {},
@@ -48097,7 +48126,7 @@
      "nloc": 8,
      "ccn": 1,
      "nesting": 0,
-     "params": 0,
+     "params": 1,
      "captures": 0,
      "debt": 0,
      "debt_parts": {},
@@ -48112,7 +48141,7 @@
      "nloc": 9,
      "ccn": 1,
      "nesting": 0,
-     "params": 2,
+     "params": 3,
      "captures": 0,
      "debt": 0,
      "debt_parts": {},
@@ -48127,7 +48156,7 @@
      "nloc": 9,
      "ccn": 1,
      "nesting": 0,
-     "params": 1,
+     "params": 3,
      "captures": 0,
      "debt": 0,
      "debt_parts": {},
@@ -48142,7 +48171,7 @@
      "nloc": 10,
      "ccn": 1,
      "nesting": 0,
-     "params": 2,
+     "params": 4,
      "captures": 0,
      "debt": 0,
      "debt_parts": {},
@@ -48157,7 +48186,7 @@
      "nloc": 6,
      "ccn": 2,
      "nesting": 1,
-     "params": 0,
+     "params": 5,
      "captures": 0,
      "debt": 0,
      "debt_parts": {},
@@ -48172,11 +48201,11 @@
      "nloc": 30,
      "ccn": 7,
      "nesting": 1,
-     "params": 7,
+     "params": 8,
      "captures": 0,
-     "debt": 2.0,
+     "debt": 3.0,
      "debt_parts": {
-      "params": 2.0
+      "params": 3.0
      },
      "brain": false,
      "zone": "device"
@@ -48189,11 +48218,11 @@
      "nloc": 4,
      "ccn": 1,
      "nesting": 0,
-     "params": 6,
+     "params": 7,
      "captures": 0,
-     "debt": 1.0,
+     "debt": 2.0,
      "debt_parts": {
-      "params": 1.0
+      "params": 2.0
      },
      "brain": false,
      "zone": "device"
@@ -48429,11 +48458,11 @@
    "path": "src/vof/marching_cubes.hpp",
    "nloc": 275,
    "error": null,
-   "debt": 50.0,
+   "debt": 52.0,
    "file_smells": [],
    "dup_fraction": 0.0,
    "dup_lines": 0,
-   "health": 7.5,
+   "health": 7.3,
    "functions": [
     {
      "name": "peclet::flow::vof::mcCornerPos",
@@ -48443,7 +48472,7 @@
      "nloc": 5,
      "ccn": 1,
      "nesting": 0,
-     "params": 1,
+     "params": 2,
      "captures": 0,
      "debt": 0,
      "debt_parts": {},
@@ -48458,7 +48487,7 @@
      "nloc": 61,
      "ccn": 32,
      "nesting": 6,
-     "params": 3,
+     "params": 4,
      "captures": 0,
      "debt": 31.0,
      "debt_parts": {
@@ -48476,7 +48505,7 @@
      "nloc": 9,
      "ccn": 1,
      "nesting": 0,
-     "params": 1,
+     "params": 4,
      "captures": 0,
      "debt": 0,
      "debt_parts": {},
@@ -48491,7 +48520,7 @@
      "nloc": 16,
      "ccn": 4,
      "nesting": 1,
-     "params": 2,
+     "params": 3,
      "captures": 0,
      "debt": 0,
      "debt_parts": {},
@@ -48506,7 +48535,7 @@
      "nloc": 30,
      "ccn": 11,
      "nesting": 2,
-     "params": 4,
+     "params": 5,
      "captures": 0,
      "debt": 1.0,
      "debt_parts": {
@@ -48523,7 +48552,7 @@
      "nloc": 13,
      "ccn": 4,
      "nesting": 1,
-     "params": 2,
+     "params": 5,
      "captures": 0,
      "debt": 0,
      "debt_parts": {},
@@ -48538,7 +48567,7 @@
      "nloc": 17,
      "ccn": 5,
      "nesting": 2,
-     "params": 1,
+     "params": 2,
      "captures": 0,
      "debt": 0,
      "debt_parts": {},
@@ -48568,11 +48597,12 @@
      "nloc": 27,
      "ccn": 16,
      "nesting": 3,
-     "params": 4,
+     "params": 7,
      "captures": 0,
-     "debt": 6.0,
+     "debt": 8.0,
      "debt_parts": {
-      "ccn": 6.0
+      "ccn": 6.0,
+      "params": 2.0
      },
      "brain": false,
      "zone": "device"
@@ -48585,7 +48615,7 @@
      "nloc": 68,
      "ccn": 22,
      "nesting": 3,
-     "params": 4,
+     "params": 5,
      "captures": 0,
      "debt": 12.0,
      "debt_parts": {
@@ -48602,7 +48632,7 @@
      "nloc": 3,
      "ccn": 1,
      "nesting": 0,
-     "params": 3,
+     "params": 4,
      "captures": 0,
      "debt": 0,
      "debt_parts": {},
@@ -48792,7 +48822,7 @@
    "path": "src/vof/momentum_advect.hpp",
    "nloc": 917,
    "error": null,
-   "debt": 57.0,
+   "debt": 56.0,
    "file_smells": [
     "duplication"
    ],
@@ -48855,9 +48885,9 @@
      "nesting": 0,
      "params": 14,
      "captures": 0,
-     "debt": 9.0,
+     "debt": 6.0,
      "debt_parts": {
-      "params": 9.0
+      "params": 6.0
      },
      "brain": false,
      "zone": "device"
@@ -48900,11 +48930,11 @@
      "nloc": 9,
      "ccn": 2,
      "nesting": 1,
-     "params": 7,
+     "params": 9,
      "captures": 0,
-     "debt": 2.0,
+     "debt": 4.0,
      "debt_parts": {
-      "params": 2.0
+      "params": 4.0
      },
      "brain": false,
      "zone": "device"
@@ -49608,11 +49638,11 @@
    "path": "src/vof/phase_change.hpp",
    "nloc": 198,
    "error": null,
-   "debt": 8.0,
+   "debt": 10.0,
    "file_smells": [],
    "dup_fraction": 0.0,
    "dup_lines": 0,
-   "health": 9.1,
+   "health": 8.9,
    "functions": [
     {
      "name": "peclet::flow::vof::plicArea",
@@ -49654,7 +49684,7 @@
      "nloc": 9,
      "ccn": 2,
      "nesting": 1,
-     "params": 3,
+     "params": 4,
      "captures": 0,
      "debt": 0,
      "debt_parts": {},
@@ -49684,7 +49714,7 @@
      "nloc": 4,
      "ccn": 1,
      "nesting": 0,
-     "params": 4,
+     "params": 5,
      "captures": 0,
      "debt": 0,
      "debt_parts": {},
@@ -49699,7 +49729,7 @@
      "nloc": 7,
      "ccn": 2,
      "nesting": 1,
-     "params": 3,
+     "params": 4,
      "captures": 0,
      "debt": 0,
      "debt_parts": {},
@@ -49744,10 +49774,12 @@
      "nloc": 6,
      "ccn": 1,
      "nesting": 0,
-     "params": 5,
+     "params": 6,
      "captures": 0,
-     "debt": 0,
-     "debt_parts": {},
+     "debt": 1.0,
+     "debt_parts": {
+      "params": 1.0
+     },
      "brain": false,
      "zone": "device"
     },
@@ -49894,7 +49926,7 @@
      "nloc": 20,
      "ccn": 9,
      "nesting": 2,
-     "params": 1,
+     "params": 5,
      "captures": 0,
      "debt": 0,
      "debt_parts": {},
@@ -49926,11 +49958,11 @@
      "nloc": 13,
      "ccn": 3,
      "nesting": 1,
-     "params": 7,
+     "params": 8,
      "captures": 0,
-     "debt": 2.0,
+     "debt": 3.0,
      "debt_parts": {
-      "params": 2.0
+      "params": 3.0
      },
      "brain": false,
      "zone": "device"
@@ -50005,7 +50037,7 @@
    "path": "src/vof/sharp_viscous.hpp",
    "nloc": 852,
    "error": null,
-   "debt": 31.0,
+   "debt": 45.75,
    "file_smells": [],
    "dup_fraction": 0.0,
    "dup_lines": 0,
@@ -50034,7 +50066,7 @@
      "nloc": 3,
      "ccn": 1,
      "nesting": 0,
-     "params": 0,
+     "params": 1,
      "captures": 0,
      "debt": 0,
      "debt_parts": {},
@@ -50049,7 +50081,7 @@
      "nloc": 3,
      "ccn": 1,
      "nesting": 0,
-     "params": 0,
+     "params": 1,
      "captures": 0,
      "debt": 0,
      "debt_parts": {},
@@ -50064,7 +50096,7 @@
      "nloc": 4,
      "ccn": 6,
      "nesting": 0,
-     "params": 0,
+     "params": 1,
      "captures": 0,
      "debt": 0,
      "debt_parts": {},
@@ -50079,7 +50111,7 @@
      "nloc": 1,
      "ccn": 1,
      "nesting": 0,
-     "params": 0,
+     "params": 1,
      "captures": 0,
      "debt": 0,
      "debt_parts": {},
@@ -50094,7 +50126,7 @@
      "nloc": 1,
      "ccn": 1,
      "nesting": 0,
-     "params": 0,
+     "params": 1,
      "captures": 0,
      "debt": 0,
      "debt_parts": {},
@@ -50139,7 +50171,7 @@
      "nloc": 16,
      "ccn": 6,
      "nesting": 1,
-     "params": 2,
+     "params": 4,
      "captures": 0,
      "debt": 0,
      "debt_parts": {},
@@ -50154,7 +50186,7 @@
      "nloc": 17,
      "ccn": 2,
      "nesting": 1,
-     "params": 2,
+     "params": 4,
      "captures": 0,
      "debt": 0,
      "debt_parts": {},
@@ -50169,7 +50201,7 @@
      "nloc": 24,
      "ccn": 3,
      "nesting": 2,
-     "params": 2,
+     "params": 4,
      "captures": 0,
      "debt": 0,
      "debt_parts": {},
@@ -50184,10 +50216,12 @@
      "nloc": 22,
      "ccn": 10,
      "nesting": 2,
-     "params": 3,
+     "params": 6,
      "captures": 0,
-     "debt": 0,
-     "debt_parts": {},
+     "debt": 1.0,
+     "debt_parts": {
+      "params": 1.0
+     },
      "brain": false,
      "zone": "device"
     },
@@ -50199,7 +50233,7 @@
      "nloc": 23,
      "ccn": 10,
      "nesting": 3,
-     "params": 4,
+     "params": 5,
      "captures": 0,
      "debt": 0,
      "debt_parts": {},
@@ -50214,7 +50248,7 @@
      "nloc": 25,
      "ccn": 4,
      "nesting": 2,
-     "params": 3,
+     "params": 4,
      "captures": 0,
      "debt": 0,
      "debt_parts": {},
@@ -50229,7 +50263,7 @@
      "nloc": 3,
      "ccn": 4,
      "nesting": 0,
-     "params": 1,
+     "params": 2,
      "captures": 0,
      "debt": 0,
      "debt_parts": {},
@@ -50244,7 +50278,7 @@
      "nloc": 12,
      "ccn": 2,
      "nesting": 1,
-     "params": 4,
+     "params": 5,
      "captures": 0,
      "debt": 0,
      "debt_parts": {},
@@ -50259,7 +50293,7 @@
      "nloc": 14,
      "ccn": 2,
      "nesting": 1,
-     "params": 4,
+     "params": 5,
      "captures": 0,
      "debt": 0,
      "debt_parts": {},
@@ -50274,10 +50308,12 @@
      "nloc": 10,
      "ccn": 5,
      "nesting": 0,
-     "params": 4,
+     "params": 7,
      "captures": 0,
-     "debt": 0,
-     "debt_parts": {},
+     "debt": 2.0,
+     "debt_parts": {
+      "params": 2.0
+     },
      "brain": false,
      "zone": "device"
     },
@@ -50289,10 +50325,12 @@
      "nloc": 6,
      "ccn": 1,
      "nesting": 0,
-     "params": 3,
+     "params": 6,
      "captures": 0,
-     "debt": 0,
-     "debt_parts": {},
+     "debt": 1.0,
+     "debt_parts": {
+      "params": 1.0
+     },
      "brain": false,
      "zone": "device"
     },
@@ -50304,7 +50342,7 @@
      "nloc": 5,
      "ccn": 6,
      "nesting": 0,
-     "params": 2,
+     "params": 3,
      "captures": 0,
      "debt": 0,
      "debt_parts": {},
@@ -50319,7 +50357,7 @@
      "nloc": 12,
      "ccn": 4,
      "nesting": 2,
-     "params": 2,
+     "params": 3,
      "captures": 0,
      "debt": 0,
      "debt_parts": {},
@@ -50334,7 +50372,7 @@
      "nloc": 21,
      "ccn": 4,
      "nesting": 2,
-     "params": 2,
+     "params": 5,
      "captures": 0,
      "debt": 0,
      "debt_parts": {},
@@ -50349,7 +50387,7 @@
      "nloc": 21,
      "ccn": 3,
      "nesting": 1,
-     "params": 3,
+     "params": 5,
      "captures": 0,
      "debt": 0,
      "debt_parts": {},
@@ -50364,7 +50402,7 @@
      "nloc": 15,
      "ccn": 2,
      "nesting": 1,
-     "params": 2,
+     "params": 5,
      "captures": 0,
      "debt": 0,
      "debt_parts": {},
@@ -50379,7 +50417,7 @@
      "nloc": 11,
      "ccn": 8,
      "nesting": 1,
-     "params": 3,
+     "params": 5,
      "captures": 0,
      "debt": 0,
      "debt_parts": {},
@@ -50394,10 +50432,12 @@
      "nloc": 10,
      "ccn": 3,
      "nesting": 1,
-     "params": 4,
+     "params": 7,
      "captures": 0,
-     "debt": 0,
-     "debt_parts": {},
+     "debt": 2.0,
+     "debt_parts": {
+      "params": 2.0
+     },
      "brain": false,
      "zone": "device"
     },
@@ -50409,10 +50449,12 @@
      "nloc": 35,
      "ccn": 10,
      "nesting": 2,
-     "params": 1,
+     "params": 7,
      "captures": 0,
-     "debt": 0,
-     "debt_parts": {},
+     "debt": 2.0,
+     "debt_parts": {
+      "params": 2.0
+     },
      "brain": false,
      "zone": "device"
     },
@@ -50424,7 +50466,7 @@
      "nloc": 18,
      "ccn": 5,
      "nesting": 1,
-     "params": 1,
+     "params": 4,
      "captures": 0,
      "debt": 0,
      "debt_parts": {},
@@ -50439,7 +50481,7 @@
      "nloc": 5,
      "ccn": 1,
      "nesting": 0,
-     "params": 0,
+     "params": 2,
      "captures": 0,
      "debt": 0,
      "debt_parts": {},
@@ -50454,11 +50496,12 @@
      "nloc": 49,
      "ccn": 15,
      "nesting": 2,
-     "params": 2,
+     "params": 6,
      "captures": 0,
-     "debt": 5.0,
+     "debt": 6.0,
      "debt_parts": {
-      "ccn": 5.0
+      "ccn": 5.0,
+      "params": 1.0
      },
      "brain": false,
      "zone": "device"
@@ -50579,11 +50622,11 @@
      "nloc": 37,
      "ccn": 8,
      "nesting": 1,
-     "params": 9,
+     "params": 11,
      "captures": 0,
-     "debt": 4.0,
+     "debt": 5.25,
      "debt_parts": {
-      "params": 4.0
+      "params": 5.25
      },
      "brain": false,
      "zone": "device"
@@ -50641,11 +50684,11 @@
      "nloc": 25,
      "ccn": 5,
      "nesting": 1,
-     "params": 9,
+     "params": 10,
      "captures": 0,
-     "debt": 4.0,
+     "debt": 5.0,
      "debt_parts": {
-      "params": 4.0
+      "params": 5.0
      },
      "brain": false,
      "zone": "host"
@@ -50706,11 +50749,11 @@
      "nloc": 8,
      "ccn": 2,
      "nesting": 0,
-     "params": 8,
+     "params": 9,
      "captures": 0,
-     "debt": 3.0,
+     "debt": 4.0,
      "debt_parts": {
-      "params": 3.0
+      "params": 4.0
      },
      "brain": false,
      "zone": "host"
@@ -50723,11 +50766,11 @@
      "nloc": 15,
      "ccn": 10,
      "nesting": 1,
-     "params": 10,
+     "params": 12,
      "captures": 0,
-     "debt": 5.0,
+     "debt": 5.5,
      "debt_parts": {
-      "params": 5.0
+      "params": 5.5
      },
      "brain": false,
      "zone": "host"
@@ -50803,11 +50846,11 @@
      "nloc": 9,
      "ccn": 1,
      "nesting": 0,
-     "params": 8,
+     "params": 10,
      "captures": 0,
-     "debt": 3.0,
+     "debt": 5.0,
      "debt_parts": {
-      "params": 3.0
+      "params": 5.0
      },
      "brain": false,
      "zone": "host"
@@ -51010,11 +51053,11 @@
    "path": "src/vof/wetting_dynamic.hpp",
    "nloc": 372,
    "error": null,
-   "debt": 57.4,
+   "debt": 56.15,
    "file_smells": [],
    "dup_fraction": 0.027,
    "dup_lines": 10,
-   "health": 6.8,
+   "health": 6.6,
    "functions": [
     {
      "name": "peclet::flow::vof::coxVoinovAngle",
@@ -51056,9 +51099,9 @@
      "nesting": 2,
      "params": 13,
      "captures": 0,
-     "debt": 8.0,
+     "debt": 5.75,
      "debt_parts": {
-      "params": 8.0
+      "params": 5.75
      },
      "brain": false,
      "zone": "device"
@@ -51071,10 +51114,12 @@
      "nloc": 25,
      "ccn": 5,
      "nesting": 1,
-     "params": 3,
+     "params": 6,
      "captures": 0,
-     "debt": 0,
-     "debt_parts": {},
+     "debt": 1.0,
+     "debt_parts": {
+      "params": 1.0
+     },
      "brain": false,
      "zone": "device"
     },
@@ -51086,7 +51131,7 @@
      "nloc": 4,
      "ccn": 1,
      "nesting": 0,
-     "params": 2,
+     "params": 5,
      "captures": 0,
      "debt": 0,
      "debt_parts": {},
@@ -51101,7 +51146,7 @@
      "nloc": 3,
      "ccn": 1,
      "nesting": 0,
-     "params": 0,
+     "params": 2,
      "captures": 0,
      "debt": 0,
      "debt_parts": {},
@@ -51471,33 +51516,36 @@
    "nloc": 7779,
    "health": 9.21,
    "file_smells": 13,
-   "errors": 0
+   "errors": 0,
+   "score": 7.98
   },
   "device": {
    "functions": 967,
    "fn_nloc": 11481,
-   "debt": 1334.9,
-   "debt_per_kloc": 116.27,
-   "functions_with_debt": 223,
+   "debt": 1261.65,
+   "debt_per_kloc": 109.89,
+   "functions_with_debt": 236,
    "brain_functions": 8,
    "files": 0,
    "nloc": 0,
    "health": 10.0,
    "file_smells": 0,
-   "errors": 0
+   "errors": 0,
+   "score": 6.55
   },
   "host": {
    "functions": 1951,
    "fn_nloc": 25293,
-   "debt": 2485.3,
-   "debt_per_kloc": 98.26,
-   "functions_with_debt": 429,
+   "debt": 2208.55,
+   "debt_per_kloc": 87.32,
+   "functions_with_debt": 433,
    "brain_functions": 1,
    "files": 73,
    "nloc": 41078,
-   "health": 5.53,
+   "health": 5.51,
    "file_smells": 26,
-   "errors": 0
+   "errors": 0,
+   "score": 7.15
   }
  }
 }
