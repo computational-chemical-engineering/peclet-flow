@@ -25,7 +25,9 @@
   every face mean of the field is f, so the two RHS paths agree); a smooth non-uniform static load
   converges accelerated and plain with |<u>_acc / <u>_plain - 1| <= 1e-8, and 10 plain steps after
   the accelerated result move u by <= 1e-9 of max|u| (a fixed point of the plain map); a closure
-  writing force_z is refused with its own message.
+  writing force_z is refused with its own message; a write of the fields between accelerator calls
+  resets the history (num_resets + 1, that call bitwise the plain step) and 10 calls without one
+  do not reset.
 * four pure-Python tests of the driver's certification (`peclet.flow.steady._certify`) on scripted
   monitor sequences: (i) four blocks with R > 1, then a geometric tail inside the budget -> "pass";
   (ii) a clean tail at R = 0.99 that fails the remainder bound -> "slow" at the first such block;
@@ -177,31 +179,34 @@ def accelerated(Cls, calls):
     return s, acc
 
 
+def no_mix_after(Cls, change, what, make=None):
+    """`change(solver)` between calls: num_resets + 1 and NO mix on that call. Twins: four
+    identical solvers take the same 10 accelerated calls (bit-identical trajectories). C (True)
+    and D (False) without the change differ, so a mix is pending (the check is not vacuous);
+    A (True) and B (False) after the change are bitwise equal, so A's call did not mix.
+    `make(Cls, calls)` builds a solver and its accelerator (default `accelerated`)."""
+    make = make or accelerated
+    sa, aa = make(Cls, 10)
+    sb, ab = make(Cls, 10)
+    sc, ac = make(Cls, 10)
+    sd, ad = make(Cls, 10)
+    ac.step(True)
+    ad.step(False)
+    pending = any(not np.array_equal(x, y) for x, y in zip(state_of(sc), state_of(sd)))
+    r0 = aa.num_resets
+    change(sa)
+    change(sb)
+    aa.step(True)
+    ab.step(False)
+    plain = all(np.array_equal(x, y) for x, y in zip(state_of(sa), state_of(sb)))
+    check(pending and plain and aa.num_resets == r0 + 1 and aa.status == "active",
+          f"{what}: num_resets {r0} -> {aa.num_resets}, the call is bitwise the plain step "
+          f"{plain} (a mix was pending without the change: {pending})")
+
+
 def gate_adapter():
     print("adapter: signature reset, refusal re-check, configuration change (review R4, R5)",
           flush=True)
-    def no_mix_after(Cls, change, what):
-        """`change(solver)` between calls: num_resets + 1 and NO mix on that call. Twins: four
-        identical solvers take the same 10 accelerated calls (bit-identical trajectories). C (True)
-        and D (False) without the change differ, so a mix is pending (the check is not vacuous);
-        A (True) and B (False) after the change are bitwise equal, so A's call did not mix."""
-        sa, aa = accelerated(Cls, 10)
-        sb, ab = accelerated(Cls, 10)
-        sc, ac = accelerated(Cls, 10)
-        sd, ad = accelerated(Cls, 10)
-        ac.step(True)
-        ad.step(False)
-        pending = any(not np.array_equal(x, y) for x, y in zip(state_of(sc), state_of(sd)))
-        r0 = aa.num_resets
-        change(sa)
-        change(sb)
-        aa.step(True)
-        ab.step(False)
-        plain = all(np.array_equal(x, y) for x, y in zip(state_of(sa), state_of(sb)))
-        check(pending and plain and aa.num_resets == r0 + 1 and aa.status == "active",
-              f"{what}: num_resets {r0} -> {aa.num_resets}, the call is bitwise the plain step "
-              f"{plain} (a mix was pending without the change: {pending})")
-
     dt2 = 2.0 * 6.0 * (L / 12) ** 2
     # staggered set_advection between calls: the advection settings are in the signature (R5)
     no_mix_after(pf.Solver, lambda s: s.set_advection(True), "staggered: set_advection(True)")
@@ -286,7 +291,7 @@ def gate_cell_force():
             s = cell_force_solver(Cls, 12, uniform=False)
             out[acc] = (s, pf.march_to_steady(s, lambda s=s: umean(s), rtol=1e-10, max_steps=20000,
                                               accelerate=acc))
-        (sp, p), (sa, a) = out[False], out[True]
+        (_, p), (sa, a) = out[False], out[True]
         rel = abs(p.monitor / a.monitor - 1.0)
         x0 = state_of(sa)
         for _ in range(10):
@@ -296,7 +301,27 @@ def gate_cell_force():
               f"{name}: non-uniform cell force: plain {p.steps} steps, accelerated {a.steps}, "
               f"|<u>_acc/<u>_plain - 1| = {rel:.2e}; 10 plain steps after: max|du|/max|u| = "
               f"{fp:.2e}")
-    # (iii) a closure writing a force field makes it non-static: refused with its own message
+    # (iii) the force fields are in the map's change detection (their fingerprint): a write
+    # between accelerator calls resets the history like set_body_force would, and a call that
+    # leaves them alone keeps it (the 10 calls of the twins above see no reset)
+    def accelerated_cf(Cls, calls):
+        s = cell_force_solver(Cls, 12, uniform=False)
+        acc = s.diagnostics.anderson_accelerator(window=5)
+        for _ in range(calls):
+            acc.step(True)
+        return s, acc
+
+    def rewrite(s):
+        X, Y, Z = np.meshgrid(*s.cell_centers(), indexing="ij")
+        set_cell_force(s, 1.0 + 0.5 * np.sin(2 * math.pi * Y / L), 0.3 * np.cos(2 * math.pi * Z / L),
+                       0.2 * np.sin(2 * math.pi * X / L) + 1e-3)
+
+    for name, Cls in SCHEMES:
+        s, acc = accelerated_cf(Cls, 10)
+        check(acc.num_resets == 0, f"{name}: static force fields, 10 calls: num_resets "
+              f"{acc.num_resets} (no spurious reset)")
+        no_mix_after(Cls, rewrite, f"{name}: force_z rewritten between calls", make=accelerated_cf)
+    # (iv) a closure writing a force field makes it non-static: refused with its own message
     s = sphere_solver(pf.Solver, 12, tight=False)
     s.add_field("T")
     s.set_property_model("force_z", "linear", "T", [0.0, 1.0])

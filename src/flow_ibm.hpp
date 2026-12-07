@@ -22,6 +22,7 @@
 #include <array>
 #include <chrono>
 #include <cmath>
+#include <cstdint>
 #include <cstdlib>
 #include <cstring>
 #include <Kokkos_Core.hpp>
@@ -1419,13 +1420,17 @@ class Solver {
   // accumulated pressure P and, on the collocated grid with projected-face advection, the face
   // field uf/vf/wf (mixed and differenced, never measured). `signature` is (dt, rho, mu, Fx, Fy,
   // Fz, advection on, advection scheme, implicit advection), all internal: a change of any of them
-  // changes the map (the last three: review R5).
+  // changes the map (the last three: review R5). `forceFingerprint` is the same for the static
+  // cell force fields force_x|y|z (0 without them): an order-independent 64-bit hash of their
+  // inner-cell bit patterns (summed over ranks), so a write between accelerator calls is a new
+  // map like a new set_body_force (WO-F1).
   struct MarchState {
     std::vector<CCField> fields;
     std::vector<peclet::core::solver::AndersonRole> roles;
     C3 e{0, 0, 0};
     int G = 2;
     std::array<double, 9> signature{};
+    std::uint64_t forceFingerprint = 0;
 #ifdef PECLET_FLOW_MPI
     MPI_Comm comm = MPI_COMM_NULL;
     bool distributed = false;

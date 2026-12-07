@@ -7,7 +7,8 @@
 /// solver's march state (`Solver::marchState()`: the velocity, P and, collocated with projected-
 /// face advection, the face field), re-checks the refusals of §5.3 at every call, detects a change
 /// of the parameter signature (internal dt, rho, mu, F and the advection settings: on, scheme,
-/// implicit) and calls the solver's step() unchanged.
+/// implicit) and of the static cell force fields (their fingerprint), and calls the solver's
+/// step() unchanged.
 /// The control path (phases, the stop instrument) is the pure-Python `peclet.flow.march_to_steady`.
 ///
 /// One call of step(accelerate) is §4.3: the refusal re-check, the signature check, core.prepare
@@ -24,6 +25,7 @@
 #include <array>
 #include <chrono>
 #include <cstddef>
+#include <cstdint>
 #include <stdexcept>
 #include <string>
 #include <utility>
@@ -82,6 +84,7 @@ class AndersonAccelerator {
 
   Solver<Grid>& s_;
   std::array<double, 9> sig_;
+  std::uint64_t forceFp_;
   Core core_;
   double seconds_ = 0.0;
 };
@@ -90,7 +93,10 @@ template <class Grid>
 AndersonAccelerator<Grid>::AndersonAccelerator(Solver<Grid>& solver,
                                                typename Solver<Grid>::MarchState ms, int window,
                                                double mixing)
-    : s_(solver), sig_(ms.signature), core_(makeCore(ms, window, mixing)) {}
+    : s_(solver)
+    , sig_(ms.signature)
+    , forceFp_(ms.forceFingerprint)
+    , core_(makeCore(ms, window, mixing)) {}
 
 template <class Grid>
 typename AndersonAccelerator<Grid>::Core AndersonAccelerator<Grid>::makeCore(
@@ -146,10 +152,13 @@ void AndersonAccelerator<Grid>::step(bool accelerate) {
         "AndersonAccelerator: the solver's state buffers were reallocated (a redistribute or a "
         "rebalance since construction); construct a new accelerator");
   // §4.3 step 0, the signature half: a parameter change is a new map (dt, rho, mu, F, and since
-  // review R5 the advection settings, so staggered set_advection between calls resets too).
-  if (core_.status() == Core::Status::Active && ms.signature != sig_) {
+  // review R5 the advection settings, so staggered set_advection between calls resets too), and
+  // since WO-F1 the static cell force fields: a write between calls is a new map, like a new F.
+  if (core_.status() == Core::Status::Active &&
+      (ms.signature != sig_ || ms.forceFingerprint != forceFp_)) {
     core_.invalidate();
     sig_ = ms.signature;
+    forceFp_ = ms.forceFingerprint;
   }
   core_.prepare(accelerate);
   Kokkos::fence();

@@ -383,6 +383,41 @@ typename Solver<Grid>::MarchState Solver<Grid>::marchState() {
                   advectsMomentum() ? 1.0 : 0.0,
                   static_cast<double>(advScheme_),
                   implicitFou_ ? 1.0 : 0.0};
+  if (hasCellForce_) {
+    // The force fields are part of the map but not of the signature's scalars: fingerprint their
+    // inner cells (WO-F1). Each cell contributes a splitmix64 mix of its bit pattern and its
+    // (component, index) slot; the wrapping sum is order-independent, so the value does not depend
+    // on the reduction schedule or, under MPI, on the rank order. Outside step(): one blocking
+    // reduction per component and accelerator call.
+    std::uint64_t fp = 0;
+    const C3 e = e_;
+    for (int c = 0; c < 3; ++c) {
+      CCConst f = CCConst(cellForce_[c]);
+      const std::uint64_t salt = 0x9E3779B97F4A7C15ull * static_cast<std::uint64_t>(c + 1);
+      std::uint64_t part = 0;
+      Kokkos::parallel_reduce(
+          "peclet::flow::cell_force_fingerprint",
+          MDRange3<CCExec>(CCExec(), {G, G, G}, {e.x - G, e.y - G, e.z - G}),
+          KOKKOS_LAMBDA(int x, int y, int z, std::uint64_t& acc) {
+            const long i = (long)x + (long)y * e.x + (long)z * (long)e.x * e.y;
+            std::uint64_t h = Kokkos::bit_cast<std::uint64_t>(f(i)) ^
+                              (salt + 0xBF58476D1CE4E5B9ull * static_cast<std::uint64_t>(i));
+            h = (h ^ (h >> 30)) * 0xBF58476D1CE4E5B9ull;  // splitmix64 finalizer
+            h = (h ^ (h >> 27)) * 0x94D049BB133111EBull;
+            acc += h ^ (h >> 31);
+          },
+          Kokkos::Sum<std::uint64_t>(part));
+      fp += part;
+    }
+#ifdef PECLET_FLOW_MPI
+    if (distributed_) {
+      std::uint64_t g = 0;
+      MPI_Allreduce(&fp, &g, 1, MPI_UINT64_T, MPI_SUM, comm_);
+      fp = g;
+    }
+#endif
+    ms.forceFingerprint = fp;
+  }
 #ifdef PECLET_FLOW_MPI
   ms.comm = comm_;
   ms.distributed = distributed_;
