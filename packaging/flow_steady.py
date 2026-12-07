@@ -20,9 +20,11 @@ rate over those calls) within ``10 * window`` calls. ``Solver.step()`` itself is
 
 Scope (the accelerator refuses everything else with a named error): the staggered ``Solver``, and
 ``SolverColocated`` with the fluid-only ``'ghost'`` scheme; Stokes or finite Re; periodic or domain
-boundary conditions; static geometry. Refused: the other collocated schemes, VoF, phase change,
-transported scalars, porous continuity, variable density or viscosity, drag, cell forces, moving
-scenes, a superficial-velocity target, the pressure warm start and the balanced-force projection.
+boundary conditions; static geometry; a uniform body force and static per-cell force fields
+(``force_x|y|z``, constant over the march). Refused: the other collocated schemes, VoF, phase
+change, transported scalars, porous continuity, variable density or viscosity, drag, a closure that
+writes a force field, moving scenes, a superficial-velocity target, the pressure warm start and the
+balanced-force projection.
 
 Memory: the history holds ``(2 window + 3)`` copies of the march state in double precision,
 ``(2 window + 3) * n_fields * 8`` bytes per padded cell (``n_fields`` = 4, or 7 for the collocated

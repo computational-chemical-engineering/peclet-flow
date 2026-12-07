@@ -339,8 +339,15 @@ typename Solver<Grid>::MarchState Solver<Grid>::marchState() {
     refuse("variable density or viscosity (a property closure or a rho/mu field) is not supported");
   if (hasDrag_)
     refuse("a drag_beta field (implicit drag, CFD-DEM) is not supported");
-  if (hasCellForce_)
-    refuse("cell force fields (force_x/force_y/force_z) are not supported");
+  // Static cell force fields are allowed: buildRhsForced reads them as a constant RHS beside the
+  // uniform f_, so the map keeps its fixed-point structure, and step() fills their ghosts after
+  // every writer and before every consumer (fillCellForceGhosts), so they are valid at the first
+  // step of a march too. A closure that rewrites one every step makes the force a function of
+  // the state, which is not this map: refused by name.
+  for (const auto& cl : closures_)
+    if (cl.outName == "force_x" || cl.outName == "force_y" || cl.outName == "force_z")
+      refuse("a closure (set_property_model / set_property_table) writes the cell force field '" +
+             cl.outName + "' every step, so the force is not static");
   if (hasMotion_)
     refuse("moving scene instances have no steady fixed point");
   if (superficialAxis_ >= 0)

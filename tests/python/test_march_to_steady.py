@@ -20,6 +20,12 @@
   advection settings are in the signature, review R5); a refused feature enabled after construction
   (`set_pressure_warmstart(True)`) is refused at the next call; collocated `set_advection(True)`
   after construction (4 -> 7 state fields) is reported as a configuration change and resets.
+* cell force (WO-F1), both grids, N = 12 tight: the uniform drive written as static force_x|y|z
+  in every cell and the same drive by set_body_force reach the same state (max|du|/max|u| <= 1e-12;
+  every face mean of the field is f, so the two RHS paths agree); a smooth non-uniform static load
+  converges accelerated and plain with |<u>_acc / <u>_plain - 1| <= 1e-8, and 10 plain steps after
+  the accelerated result move u by <= 1e-9 of max|u| (a fixed point of the plain map); a closure
+  writing force_z is refused with its own message.
 * four pure-Python tests of the driver's certification (`peclet.flow.steady._certify`) on scripted
   monitor sequences: (i) four blocks with R > 1, then a geometric tail inside the budget -> "pass";
   (ii) a clean tail at R = 0.99 that fails the remainder bound -> "slow" at the first such block;
@@ -228,6 +234,81 @@ def gate_adapter():
           f"{acc.num_resets}")
 
 
+def set_cell_force(s, fx, fy, fz):
+    """Write the per-cell force fields in PHYSICAL force density (converted to the registry's
+    internal units) and exchange their ghosts."""
+    sc = s.unit_scales["force_density_to_internal"]
+    shape = tuple(len(c) for c in s.cell_centers())
+    for c, (name, f) in enumerate(zip(("force_x", "force_y", "force_z"), (fx, fy, fz))):
+        s.set_field(name, np.asfortranarray(np.broadcast_to(f, shape) * sc[c]))
+        s.diagnostics.exchange_field(name)
+
+
+def cell_force_solver(Cls, N, *, uniform):
+    """The §11 sphere at N, tight, with the drive moved from set_body_force to the static per-cell
+    force fields: uniform = f = (1, 0, 0) in EVERY cell (every face mean is f, so the forced RHS
+    equals the body-force RHS); otherwise a smooth non-uniform load with a mean drive along x."""
+    s = sphere_solver(Cls, N, tight=True)
+    s.set_body_force((0.0, 0.0, 0.0))
+    s.enable_cell_force()
+    if uniform:
+        set_cell_force(s, 1.0, 0.0, 0.0)
+    else:
+        X, Y, Z = np.meshgrid(*s.cell_centers(), indexing="ij")
+        set_cell_force(s, 1.0 + 0.5 * np.sin(2 * math.pi * Y / L), 0.3 * np.cos(2 * math.pi * Z / L),
+                       0.2 * np.sin(2 * math.pi * X / L))
+    return s
+
+
+def rel_state(a, b):
+    """max over u, v, w of max|a - b|, relative to max over u, v, w of max|b|."""
+    umax = max(float(np.abs(y).max()) for y in b[:3])
+    return max(float(np.abs(x - y).max()) for x, y in zip(a[:3], b[:3])) / umax
+
+
+def gate_cell_force():
+    print("cell force (WO-F1): static force_x|y|z fields are a constant RHS like set_body_force",
+          flush=True)
+    for name, Cls in SCHEMES:
+        # (i) the same drive through the two RHS paths: one fixed point
+        b = sphere_solver(Cls, 12, tight=True)
+        rb = pf.march_to_steady(b, lambda b=b: umean(b), rtol=1e-10, max_steps=20000)
+        c = cell_force_solver(Cls, 12, uniform=True)
+        rc = pf.march_to_steady(c, lambda c=c: umean(c), rtol=1e-10, max_steps=20000)
+        d = rel_state(state_of(c), state_of(b))
+        bit = all(np.array_equal(x, y) for x, y in zip(state_of(c), state_of(b)))
+        check(rb.converged and rc.converged and d <= 1e-12,
+              f"{name}: uniform cell force vs set_body_force, both accelerated: {rc.steps} / "
+              f"{rb.steps} steps, max|du|/max|u| = {d:.2e} (bitwise {bit})")
+        # (ii) a non-uniform static load: accelerated == plain, and a fixed point of the plain map
+        out = {}
+        for acc in (False, True):
+            s = cell_force_solver(Cls, 12, uniform=False)
+            out[acc] = (s, pf.march_to_steady(s, lambda s=s: umean(s), rtol=1e-10, max_steps=20000,
+                                              accelerate=acc))
+        (sp, p), (sa, a) = out[False], out[True]
+        rel = abs(p.monitor / a.monitor - 1.0)
+        x0 = state_of(sa)
+        for _ in range(10):
+            sa.step()
+        fp = rel_state(state_of(sa), x0)
+        check(p.converged and a.converged and rel <= 1e-8 and fp <= 1e-9,
+              f"{name}: non-uniform cell force: plain {p.steps} steps, accelerated {a.steps}, "
+              f"|<u>_acc/<u>_plain - 1| = {rel:.2e}; 10 plain steps after: max|du|/max|u| = "
+              f"{fp:.2e}")
+    # (iii) a closure writing a force field makes it non-static: refused with its own message
+    s = sphere_solver(pf.Solver, 12, tight=False)
+    s.add_field("T")
+    s.set_property_model("force_z", "linear", "T", [0.0, 1.0])
+    try:
+        pf.march_to_steady(s, lambda: umean(s), rtol=1e-4, max_steps=50)
+        msg = None
+    except RuntimeError as e:
+        msg = str(e)
+    check(msg is not None and "force_z" in msg and "closure" in msg and "accelerate=False" in msg,
+          f"a closure writing force_z -> refused: {msg!r}")
+
+
 def scripted(values):
     """A fake step and a monitor that returns values[k] after the k-th step."""
     state = {"k": 0}
@@ -317,6 +398,7 @@ def gate_certify():
 def main():
     gate_certify()
     gate_adapter()
+    gate_cell_force()
     gate_g0b()
     gate_g1_small()
     gate_g7a()

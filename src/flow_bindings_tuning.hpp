@@ -600,9 +600,11 @@ inline void bindDiagnosticsPressure(C& cls) {
       "(doc/steady_acceleration.md; the public driver is peclet.flow.march_to_steady). "
       "window in [1, 8] (default 5), mixing in (0, 1] (default 1.0). Raises on an "
       "unsupported configuration (a collocated scheme other than 'ghost', VoF, phase change, "
-      "scalars, porous, variable properties, drag, cell forces, moving scenes, superficial "
-      "velocity, pressure warm start, the balanced-force projection) and when the history, "
-      "(2m+3) * n_fields * 8 * n_padded bytes, does not fit. Collective under MPI.");
+      "scalars, porous, variable properties, drag, a closure writing a cell force field, moving "
+      "scenes, superficial velocity, pressure warm start, the balanced-force projection) and "
+      "when the history, (2m+3) * n_fields * 8 * n_padded bytes, does not fit. Static cell "
+      "force fields (force_x/y/z written once, before the march) are accelerated. Collective "
+      "under MPI.");
   cls.def(
       "last_pressure_iterations", [](D& diag) { return diag.s->lastPressureIterations(); },
       "Return the pressure-solver iteration count from the last step().\n\n"

@@ -1437,10 +1437,10 @@ class Solver {
   // (src/anderson_accelerator.hpp). Public C++, not bound. Throws std::runtime_error naming the
   // FIRST configuration the steady acceleration refuses (doc/steady_acceleration.md §5.3, D10): a
   // collocated scheme other than the fluid-only 'ghost' projection; phase change; VoF; transported
-  // scalars; porous continuity; variable density or viscosity; a drag_beta field; cell force
-  // fields; moving scene instances; a superficial-velocity target; the pressure warm start; the
-  // balanced-force projection. A re-evaluation of host flags only, so the accelerator repeats it
-  // at every step.
+  // scalars; porous continuity; variable density or viscosity; a drag_beta field; a closure
+  // writing a cell force field (the static fields themselves are allowed, WO-F1); moving scene
+  // instances; a superficial-velocity target; the pressure warm start; the balanced-force
+  // projection. A re-evaluation of host flags only, so the accelerator repeats it at every step.
   MarchState marchState();
 
 

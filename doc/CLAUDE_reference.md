@@ -638,9 +638,10 @@ res = peclet.flow.march_to_steady(s, lambda: float(s.get_u().mean()))   # <u_x> 
   `packaging/flow_steady.py` (installed as `peclet/flow/steady.py`).
 - **Scope.** Staggered `Solver`; `SolverColocated` with the `'ghost'` scheme only. Refused with a
   named error (`Solver::marchState()`, re-checked every step): the other collocated schemes, VoF,
-  phase change, scalars, porous continuity, variable rho/mu, `drag_beta`, cell forces, moving scenes,
-  `set_superficial_velocity`, the pressure warm start, the balanced-force projection. Pass
-  `accelerate=False` for those.
+  phase change, scalars, porous continuity, variable rho/mu, `drag_beta`, a closure writing a cell
+  force field, moving scenes, `set_superficial_velocity`, the pressure warm start, the
+  balanced-force projection. Pass `accelerate=False` for those. Static cell force fields
+  (`force_x|y|z` written before the march, WO-F1 2026-12) are accelerated like `set_body_force`.
 - **Memory:** `(2 window + 3) * n_fields * 8 * n_padded` bytes per rank (`n_fields` 4, or 7 collocated
   with face advection): 416 B per inner cell at window 5, ~7.5 M cells max on a 16 GB card beside the
   solver. `acc.memory_bytes` reports it; an allocation that does not fit raises with the byte count.
