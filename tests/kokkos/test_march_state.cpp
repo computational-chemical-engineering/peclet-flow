@@ -13,6 +13,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstdint>
 #include <cstdio>
 #include <Kokkos_Core.hpp>
 #include <stdexcept>
@@ -213,7 +214,13 @@ void gateRefusals() {
   });
   refusal<Stag>("6 mu field", "variable density or viscosity", [](Stag& s) { s.addField("mu"); });
   refusal<Stag>("7 drag", "drag_beta", [](Stag& s) { s.enableDrag(); });
-  refusal<Stag>("8 cell force", "cell force", [](Stag& s) { s.enableCellForce(); });
+  // 8 (WO-F1): static cell force fields are allowed (below); a closure rewriting one is refused.
+  refusal<Stag>("8 closure on a cell force field", "writes the cell force field 'force_z'",
+                [](Stag& s) {
+                  s.addField("phase");
+                  s.setPropertyModel("force_z", peclet::flow::ClosureKind::LinearMix, "phase", "",
+                                     {0.0, 1.0});
+                });
   refusal<Stag>("9 moving scene", "moving scene", [](Stag& s) {
     sphereScene(s, 3.0);
     s.setInstanceMotion(0, {1e-3, 0.0, 0.0}, {0.0, 0.0, 0.0}, nullptr);
@@ -236,6 +243,22 @@ void gateRefusals() {
       ok = false;
     }
     check(ok, "a static scene is allowed");
+  }
+  // Static cell force fields are allowed (WO-F1), with a nonzero fingerprint; without them it is 0.
+  {
+    Stag s(N, N, N);
+    basics(s);
+    std::uint64_t fp0 = 1, fp1 = 0;
+    bool ok = true;
+    try {
+      fp0 = s.marchState().forceFingerprint;
+      s.enableCellForce();
+      fp1 = s.marchState().forceFingerprint;
+    } catch (const std::exception&) {
+      ok = false;
+    }
+    check(ok && fp0 == 0 && fp1 != 0, "static cell force fields are allowed (fingerprint " +
+                                          std::to_string(fp0) + " -> " + std::to_string(fp1) + ")");
   }
 }
 
