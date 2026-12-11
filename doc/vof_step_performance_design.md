@@ -10,7 +10,9 @@
 > thread-count rule would make results depend on `OMP_NUM_THREADS`. Evidence:
 > `bubble_column_perf/dist_cpu/` (DIAG, IMPL, REVIEW, FIX reports).
 
-**Status:** DESIGN, 2026-09-25. Nothing here is implemented yet. Branch `vof-perf` (worktree
+**Status:** DESIGN, 2026-09-25 (nothing was implemented when it was written). Since landed on flow main:
+WO-0..5 and WO-8 (2026-10-03), the device bottom `'direct'` (§13), H-6/H-7 (2026-10-18, banner above); the
+record is `doc/vof_step_performance_log.md` ("Status (2026-10-03)"). §12's E2(a) is still not on main. Branch `vof-perf` (worktree
 `suite/flow-vof-overlap`). The brief is `doc/vof_step_performance_brief.md`. Numbers marked [brief]
 are measurements quoted from it. Numbers marked [model] are derived below and must be re-measured.
 

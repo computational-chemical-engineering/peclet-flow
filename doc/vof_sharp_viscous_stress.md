@@ -1,6 +1,12 @@
 # Sharp viscous stress at a VoF interface on the staggered MAC grid — design note
 
-Status: DESIGN (architect, 2026-10-31; amended the same day by a second pass, §5.7; third pass §6.1–§6.4; fourth pass 2026-11-01, §6.5–§6.7). Branch `sharpvisc` (on `mom2`). USER 2026-10-31: "Yes give the
+> **Landed (2026-11-14, flow main `eed2fa4`): `set_vof_viscous_interface('auto')` = sharp is the default**
+> (setter and default `7d90c52`, USER 2026-11-04; §9). AUTO resolves to sharp on the staggered `Solver` with VoF,
+> μ = LinearMix(C) varying and the full stress, and to `'averaged'` (the earlier operator, bitwise) with a solid,
+> porous momentum, a moving scene or phase change; `SolverColocated` stays averaged. Gates: ctests `sharp_viscous`,
+> `sharp_viscous_mpi_np{1,2,4}`, `vof_viscous_interface_auto`. The design-time text below is kept as written.
+
+Design status (history): DESIGN (architect, 2026-10-31; amended the same day by a second pass, §5.7; third pass §6.1–§6.4; fourth pass 2026-11-01, §6.5–§6.7). Branch `sharpvisc` (on `mom2`). USER 2026-10-31: "Yes give the
 sharp interface stress for Peclet priority".
 Brief: `bubble_column_perf/validation/highratio/BRIEF_ARCH_SHARPVISC.md`; recon digest `RECON_VISCOUS.md`.
 A-priori harness (2-D MAC Stokes, committed with this note): `tests/study/sharp_viscous/`.
