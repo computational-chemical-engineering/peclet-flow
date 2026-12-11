@@ -23,10 +23,7 @@ void Solver<Grid>::enablePhaseChange(double rhoG, double rhoL, double hlv) {
         "deposit and the regression would need the solid-clipped flux polygons of rung V5a's "
         "follow-on). Use an all-fluid set_pressure_geometry.");
   if (vofMomEnabled_)
-    throw std::runtime_error(
-        "enable_phase_change is not composable with enable_vof_momentum at this rung: both own "
-        "the head of the step, and momentum consistency would have to carry the interfacial mass "
-        "transfer in its own fluxes.");
+    throw std::runtime_error(kVofMomPhaseChangeMsg);
   if (!(rhoG > 0.0) || !(rhoL > 0.0))
     throw std::runtime_error("enable_phase_change: both phase densities must be > 0");
   if (!(hlv > 0.0))

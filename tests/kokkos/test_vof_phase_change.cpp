@@ -38,10 +38,15 @@
 //
 //   INERT  With `mdot == 0` every phase-change kernel runs and the colour field must come back
 //      BITWISE unchanged — the branch-level statement that the machinery adds nothing of itself.
+//
+//   R  enable_vof_momentum x enable_phase_change is refused in EITHER call order, with the one
+//      message both enable calls throw, and the refused feature stays off.
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <Kokkos_Core.hpp>
+#include <stdexcept>
 #include <vector>
 
 #include "flow_ibm.hpp"
@@ -1145,6 +1150,44 @@ void anisoAreaAndGradient() {
   CHECK(worstIdx > 1e-2);  // the gate is only discriminating while the two genuinely differ
 }
 
+// ============================================================ refusal, either order
+/// Runs `f`, returns true iff it threw a std::runtime_error naming the momentum/phase-change
+/// conflict.
+template <class F>
+bool refusesMomentumPhaseChange(F&& f) {
+  try {
+    f();
+  } catch (const std::runtime_error& e) {
+    std::printf("  refused: %.70s...\n", e.what());
+    const char* msg = "enable_phase_change is not composable with enable_vof_momentum";
+    return std::strstr(e.what(), msg) != nullptr;
+  }
+  return false;
+}
+
+void momentumRefused() {
+  std::printf("\n=== R  enable_vof_momentum x enable_phase_change: refused in either order\n");
+  {  // momentum first: phase change is refused
+    peclet::flow::IbmSolver s(16, 4, 4);
+    s.setRho(1.0);
+    s.setMu(0.01);
+    s.enableVofMomentum(1.0, 10.0);
+    CHECK(s.vofMomentumEnabled());
+    CHECK(refusesMomentumPhaseChange([&] { s.enablePhaseChange(1.0, 10.0, 1.0); }));
+    CHECK(!s.phaseChangeEnabled());
+  }
+  {  // phase change first: momentum consistency is refused
+    peclet::flow::IbmSolver s(16, 4, 4);
+    s.setRho(1.0);
+    s.setMu(0.01);
+    s.enableVof();
+    s.enablePhaseChange(1.0, 10.0, 1.0);
+    CHECK(s.phaseChangeEnabled());
+    CHECK(refusesMomentumPhaseChange([&] { s.enableVofMomentum(1.0, 10.0); }));
+    CHECK(!s.vofMomentumEnabled());
+  }
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -1165,6 +1208,7 @@ int main(int argc, char** argv) {
     energyIdentity(1e4);
     p2(64);
     inert();
+    momentumRefused();
   }
   Kokkos::finalize();
   if (failures) {

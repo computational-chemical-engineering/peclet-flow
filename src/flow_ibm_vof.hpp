@@ -23,6 +23,12 @@ inline constexpr const char* kVofMomBlocksMsg =
     "move and the momentum fluxes would not be theirs. Use the structured colour field with "
     "enable_vof_momentum, or the block container without it.";
 
+/// enable_vof_momentum x enable_phase_change: refused in EITHER call order, with this one message.
+inline constexpr const char* kVofMomPhaseChangeMsg =
+    "enable_phase_change is not composable with enable_vof_momentum at this rung: both own "
+    "the head of the step, and momentum consistency would have to carry the interfacial mass "
+    "transfer in its own fluxes.";
+
 template <class Grid>
 void Solver<Grid>::setVofTiming(bool on) {
   vofTiming_ = on;
@@ -994,8 +1000,9 @@ void Solver<Grid>::requireWettingWall() const {
     return;
   throw std::runtime_error(
       "set_contact_angle: this solver has no wetting wall - no immersed SDF solid (set_solid) "
-      "and no impermeable domain face (set_domain_bc(face, 1) no-slip or 4 free-slip). The "
-      "angle would be imposed nowhere. (Inflow/outflow faces carry no contact line.)");
+      "and no impermeable domain face (set_domain_bc(face, 'wall') no-slip or 'slip' "
+      "free-slip). The angle would be imposed nowhere. (Inflow/outflow faces carry no contact "
+      "line.)");
 }
 
 template <class Grid>
@@ -2264,6 +2271,8 @@ void Solver<Grid>::enableVofMomentum(double rhoGasPhys, double rhoLiquidPhys) {
     throw std::runtime_error("enable_vof_momentum: both phase densities must be > 0");
   if (vofBlocks_)
     throw std::runtime_error(kVofMomBlocksMsg);
+  if (pcEnabled_)
+    throw std::runtime_error(kVofMomPhaseChangeMsg);
   // The pair is (rho at C = 0, rho at C = 1) and must be what the density closure produces there:
   // the momentum flux is rho(C=0)*(a-F) + rho(C=1)*F. A swapped pair is not caught by anything
   // downstream — it transports the momentum at the other phase's density, silently (Q6).
