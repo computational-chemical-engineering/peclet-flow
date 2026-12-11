@@ -31,6 +31,7 @@
 #include "mac_stencils.hpp"  // peclet::flow::SExec, SField, I3, L3
 #include "vof/advect_wy.hpp"
 #include "vof/curvature_field.hpp"  // VofRawField
+#include "vof/primitives.hpp"       // vofIsInterface
 
 namespace peclet::flow::vof {
 

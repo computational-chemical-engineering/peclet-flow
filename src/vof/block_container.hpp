@@ -80,6 +80,7 @@
 #include "vof/block_batch.hpp"
 #include "vof/colour_field.hpp"
 #include "vof/curvature_field.hpp"
+#include "vof/primitives.hpp"  // vofIsInterface
 #include "vof/surface_tension.hpp"
 #include "policy.hpp"
 

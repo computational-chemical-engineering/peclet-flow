@@ -29,8 +29,8 @@
 #include "policy.hpp"
 #include "vof/advect_wy.hpp"
 #include "vof/curvature.hpp"
-#include "vof/curvature_field.hpp"  // vofIsInterface
 #include "vof/interface_area.hpp"
+#include "vof/primitives.hpp"  // vofIsInterface
 
 namespace peclet::flow::vof {
 

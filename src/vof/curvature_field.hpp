@@ -37,16 +37,10 @@
 #include "policy.hpp"
 #include "vof/advect_wy.hpp"  // wyIsMixed, wyReconstructCell
 #include "vof/curvature.hpp"
+#include "vof/primitives.hpp"       // vofIsInterface
 #include "vof/surface_tension.hpp"  // csfKappaDefined
 
 namespace peclet::flow::vof {
-
-/// `wyIsMixed` with a wisp threshold: the cell carries an interface only while `eps < C < 1 - eps`.
-/// `eps = 0` is `wyIsMixed` exactly (`C > 0 && C < 1`). See `VofCurvature::interfaceEps` for the
-/// measurement that put it there.
-KOKKOS_INLINE_FUNCTION bool vofIsInterface(double c, double eps) {
-  return c > eps && c < 1.0 - eps;
-}
 
 /// WO-V9 — the per-cell bodies of the two cascade tiers, lifted VERBATIM out of the kernels they
 /// used to be written inline in, so the dense (whole-region) and the compacted (interfacial-cell

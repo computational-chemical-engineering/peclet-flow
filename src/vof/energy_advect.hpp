@@ -51,8 +51,8 @@
 
 #include "policy.hpp"
 #include "vof/advect_wy.hpp"
-#include "vof/momentum_advect.hpp"  // vofMinmod
 #include "vof/phase_change.hpp"
+#include "vof/primitives.hpp"  // vofMinmod
 
 namespace peclet::flow::vof {
 

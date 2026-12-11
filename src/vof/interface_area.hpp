@@ -55,8 +55,9 @@
 #include <Kokkos_MathematicalFunctions.hpp>
 
 #include "vof/curvature.hpp"     // core: hfColumnHeight, curvFrame, PvFit, paraboloidKappa, ...
-#include "vof/phase_change.hpp"  // plicArea
+#include "vof/phase_change.hpp"  // plicAreaMetric
 #include "vof/plic.hpp"
+#include "vof/primitives.hpp"  // plicArea
 
 namespace peclet::flow::vof {
 

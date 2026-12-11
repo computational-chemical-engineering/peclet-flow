@@ -27,11 +27,11 @@
 #include "mac_stencils.hpp"
 #include "policy.hpp"
 #include "vof/advect_wy.hpp"
-#include "vof/curvature_field.hpp"  // vofIsInterface
-#include "vof/interface_area.hpp"   // InterfaceAreaMode
+#include "vof/interface_area.hpp"  // InterfaceAreaMode
 #include "vof/marching_cubes.hpp"
-#include "vof/phase_change.hpp"  // pcCentreDistance, pcUnitNormal
+#include "vof/phase_change.hpp"  // pcUnitNormal
 #include "vof/plic.hpp"
+#include "vof/primitives.hpp"  // pcCentreDistance, vofIsInterface
 
 namespace peclet::flow::vof {
 

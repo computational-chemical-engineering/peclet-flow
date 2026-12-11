@@ -148,6 +148,7 @@
 #include "policy.hpp"
 #include "vof/advect_wy.hpp"
 #include "vof/cutcell.hpp"
+#include "vof/primitives.hpp"  // vofMinmod
 
 namespace peclet::flow::vof {
 
@@ -156,12 +157,6 @@ namespace peclet::flow::vof {
 /// single-phase reduction density-ratio-independent to round-off.
 KOKKOS_INLINE_FUNCTION double vofPhaseRho(double rhoG, double rhoL, double c) {
   return rhoG * (1.0 - c) + rhoL * c;
-}
-
-KOKKOS_INLINE_FUNCTION double vofMinmod(double a, double b) {
-  if (!(a * b > 0.0))
-    return 0.0;
-  return Kokkos::fabs(a) < Kokkos::fabs(b) ? a : b;
 }
 
 /// The transported face velocity of the momentum flux (`doc/vof_momentum_second_order.md`; the
