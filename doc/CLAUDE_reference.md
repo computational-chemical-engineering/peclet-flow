@@ -69,7 +69,8 @@ rejects the combination at configure time with that explanation, so do not re-at
   terms, wall probes), `flow_ibm_vof.hpp` (colour field, cut-cell VoF, ghosts, timing; it includes the
   parts `_advect` (advection, `stepAdaptive`), `_bc` (open boundaries), `_blocks` (VoF blocks),
   `_forces` (curvature, surface tension / CSF RHS) and `_wetting` (contact angle)), `flow_ibm_phase_change.hpp`
-  (interface area, mass flux, energy transport, budgets, the `pc*` machinery),
+  (interface area, mass flux, energy transport, budgets; the `pc*` machinery in its parts
+  `_interface` (interface build, regress) and `_thermal` (thermal mask, carry, budget)),
   `flow_ibm_closures.hpp` (property closures/modes, porous continuity, drag, prop/eps ghosts),
   `flow_ibm_scalars.hpp` (`addScalar`/`setScalarBc`/`advanceScalars` + BC application),
   `flow_ibm_scalars_cutcell.hpp` (the cut-cell scalar path: geometry build, setters, assembly + solve,
