@@ -79,8 +79,6 @@ class VofEnergyAdvector {
     rcpG_ = g;
     rcpL_ = l;
   }
-  double phaseRcpG() const { return rcpG_; }
-  double phaseRcpL() const { return rcpL_; }
   /// The transported temperature on the advector's block (inner cells mirror the solver's scalar).
   SField temperature() const { return T_; }
 

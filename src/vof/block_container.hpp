@@ -571,7 +571,6 @@ class VofBlockSet {
   /// Guard of the volume return (§5.3 step 3): a marker whose attached interface holds less than
   /// this much colour (cell volumes) keeps its debris (counted in `debrisUnresolved`).
   static constexpr double kDebrisMinAttached = 1.0;
-  double cellSize() const { return h_; }
 
   std::size_t count() const { return blocks_.size(); }
   /// The block table. The non-const accessor first applies any deferred statistics (C2), so a

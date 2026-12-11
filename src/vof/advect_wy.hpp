@@ -467,9 +467,6 @@ class WyAdvector {
   /// which is where an immersed SDF solid's band lives). A wetting DOMAIN wall's band is entirely
   /// in the GHOST layers -- the wall sits ON the boundary face -- so the solver passes `g` there,
   /// or the census reads 0 and is exactly the tell the user is looking for (ISSUES sweep item 3).
-  void wettingCensus(long counts[kVofWetCount], double& meanAppDeg, long& nApp) const {
-    wettingCensusGhost(counts, meanAppDeg, nApp, 0);
-  }
   void wettingCensusGhost(long counts[kVofWetCount], double& meanAppDeg, long& nApp,
                           int ghost) const {
     for (int b = 0; b < kVofWetCount; ++b)
