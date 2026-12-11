@@ -66,8 +66,9 @@ rejects the combination at configure time with that explanation, so do not re-at
   `applyFaceAcceleration`), `flow_ibm_scene.hpp` (scene instances + motion upload, wall velocity,
   wall-flux divergence, `setSolidFromScene`), `flow_ibm_geometry.hpp` (`setSolid`/`setSolidDevice`
   + its nine stages, pressure geometry), `flow_ibm_hydro.hpp` (hydro force/torque, reaction-budget
-  terms, wall probes), `flow_ibm_vof.hpp` (colour field, cut-cell VoF, contact angle, VoF blocks,
-  curvature, surface tension / CSF RHS, advection, `stepAdaptive`), `flow_ibm_phase_change.hpp`
+  terms, wall probes), `flow_ibm_vof.hpp` (colour field, cut-cell VoF, ghosts, timing; it includes the
+  parts `_advect` (advection, `stepAdaptive`), `_bc` (open boundaries), `_blocks` (VoF blocks),
+  `_forces` (curvature, surface tension / CSF RHS) and `_wetting` (contact angle)), `flow_ibm_phase_change.hpp`
   (interface area, mass flux, energy transport, budgets, the `pc*` machinery),
   `flow_ibm_closures.hpp` (property closures/modes, porous continuity, drag, prop/eps ghosts),
   `flow_ibm_scalars.hpp` (`addScalar`/`setScalarBc`/`advanceScalars` + BC application),

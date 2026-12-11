@@ -1,0 +1,196 @@
+/// @file
+/// @brief flow — IbmSolver Volume-of-Fluid, open boundaries: colour inflow/outflow/backflow, the BC
+/// ghost block and the boundary volume ledger.
+///
+/// Out-of-line member definitions of peclet::flow::Solver, one part of the VoF domain header
+/// flow_ibm_vof.hpp (declarations, docstrings and the class state live in flow_ibm.hpp), which
+/// includes this file at its bottom; this file is never included on its own.
+#ifndef PECLET_FLOW_FLOW_IBM_VOF_BC_HPP
+#define PECLET_FLOW_FLOW_IBM_VOF_BC_HPP
+
+namespace peclet::flow {
+
+template <class Grid>
+void Solver<Grid>::setVofInflow(int f, double value) {
+  checkVofBcFace(f, 2, "set_vof_inflow");
+  vofInflowSet_[f] = true;
+  vofInflowC_[f] = value;
+  vofInflowProfRaw_[f].clear();
+  vofBcArm();
+}
+
+template <class Grid>
+void Solver<Grid>::setVofInflowProfile(int f, const std::vector<double>& prof, int nb, int nc) {
+  checkVofBcFace(f, 2, "set_vof_inflow_profile");
+  if ((int)prof.size() != nb * nc)
+    throw std::runtime_error("set_vof_inflow_profile: profile size != nb*nc");
+  vofInflowSet_[f] = true;
+  vofInflowProfRaw_[f] = prof;
+  vofInflowProfNb_[f] = nb;
+  vofInflowProfNc_[f] = nc;
+  vofBcArm();
+}
+
+template <class Grid>
+void Solver<Grid>::setVofBackflow(int f, double value) {
+  checkVofBcFace(f, 3, "set_vof_backflow");
+  vofBackflowSet_[f] = true;
+  vofBackflowC_[f] = value;
+  vofBcArm();
+}
+
+template <class Grid>
+bool Solver<Grid>::vofBcActive() const {
+  return vofBcActive_;
+}
+
+template <class Grid>
+std::vector<double> Solver<Grid>::vofBcVolumes() const {
+  return std::vector<double>(vofBcVol_, vofBcVol_ + 6);
+}
+
+template <class Grid>
+std::vector<double> Solver<Grid>::vofBcVolumesTotal() const {
+  return std::vector<double>(vofBcVolTotal_, vofBcVolTotal_ + 6);
+}
+
+template <class Grid>
+void Solver<Grid>::resetVofBcVolumes() {
+  for (int f = 0; f < 6; ++f)
+    vofBcVol_[f] = vofBcVolTotal_[f] = 0.0;
+}
+
+template <class Grid>
+void Solver<Grid>::vofApplyColourBc(CCField f) {
+  if (!vofBcActive_ || !vofEnabled_)
+    return;
+  if (f.data() != vofAdv_.colour().data())
+    return;
+  const I3 e3{e3_.x, e3_.y, e3_.z};
+  for (int face = 0; face < 6; ++face) {
+    if (!touchesGlobalFace(face))
+      continue;  // rank-owned global faces only (the WO-F rule)
+    const int a = face / 2, sd = face % 2;
+    if (bc_[face] == 2 && vofInflowSet_[face]) {
+      if (vofInflowProf3_[face].extent(0))
+        vof::bcColourProfile(f, e3, kVofG, a, sd, vofInflowProf3_[face], vofProf3Nc_[face]);
+      else
+        vof::bcColourConst(f, e3, kVofG, a, sd, vofInflowC_[face]);
+    } else if (bc_[face] == 3 && vofBackflowSet_[face]) {
+      // reads the face velocity the advector is about to flux with, so it must run after
+      // bridgeVelocityToVof() — which it does: advectVof bridges the velocity first.
+      vof::bcColourBackflow(f, e3, kVofG, a, sd, vofAdv_.faceVel(a), vofBackflowC_[face]);
+    }
+  }
+}
+
+template <class Grid>
+void Solver<Grid>::vofBcPropGhosts(CCField f) {
+  if (!vofBcActive_ || !vofEnabled_)
+    return;
+  const bool isColour = cField_.extent(0) && f.data() == cField_.data();
+  const I3 e2{e_.x, e_.y, e_.z};
+  for (int face = 0; face < 6; ++face) {
+    if (bc_[face] != 2 || !vofInflowSet_[face] || !touchesGlobalFace(face))
+      continue;
+    const int a = face / 2, sd = face % 2;
+    if (isColour) {
+      if (vofInflowProfG2_[face].extent(0))
+        vof::bcColourProfile(f, e2, G, a, sd, vofInflowProfG2_[face], vofProfG2Nc_[face]);
+      else
+        vof::bcColourConst(f, e2, G, a, sd, vofInflowC_[face]);
+    } else {
+      for (const auto& cl : closures_)
+        if (cl.out.data() == f.data())
+          applyClosureFaceGhost(cl, e_, G, a, sd);
+    }
+  }
+}
+
+template <class Grid>
+void Solver<Grid>::vofRebuildBcBlock() {
+  if (!vofEnabled_)
+    return;
+  const I3 e3{e3_.x, e3_.y, e3_.z};
+  const bool px = vofAxisPeriodic(0), py = vofAxisPeriodic(1), pz = vofAxisPeriodic(2);
+  if (vofBcActive_) {
+    vofOutside_ = vof::UCField("vof::outside", vofAdv_.size());
+    vof::buildOutsideMask(vofOutside_, e3, kVofG, vofOrigin(), vofGlobalSize(), px, py, pz);
+    vofAdv_.setOutsideMask(vofOutside_);
+  } else {
+    vofAdv_.setOutsideMask(vof::UCField());
+  }
+  // the boundary-flux ledger counts only the GLOBAL domain faces this rank owns
+  for (int face = 0; face < 6; ++face)
+    vofAdv_.setBcFaceOwned(face, vofBcActive_ && bc_[face] != 0 && touchesGlobalFace(face));
+  for (int face = 0; face < 6; ++face) {
+    vofInflowProf3_[face] = CCField();
+    vofInflowProfG2_[face] = CCField();
+    if (vofInflowProfRaw_[face].empty())
+      continue;
+    vofInflowProf3_[face] =
+        resampleFaceScalar(vofInflowProfRaw_[face], vofInflowProfNb_[face], vofInflowProfNc_[face],
+                           face, e3_, kVofG, vofProf3Nc_[face]);
+    vofInflowProfG2_[face] =
+        resampleFaceScalar(vofInflowProfRaw_[face], vofInflowProfNb_[face], vofInflowProfNc_[face],
+                           face, e_, G, vofProfG2Nc_[face]);
+  }
+}
+
+template <class Grid>
+CCField Solver<Grid>::resampleFaceScalar(const std::vector<double>& prof, int nb, int nc, int face,
+                                         C3 ext, int g, int& outNc) {
+  const int a = face / 2;
+  const int dims[3] = {ext.x, ext.y, ext.z};
+  const int bax = (a + 1) % 3, cax = (a + 2) % 3;
+  const int Lb = dims[bax], Lc = dims[cax];
+  CCField pf("vof::bcprof", (std::size_t)Lb * Lc);
+  auto h = Kokkos::create_mirror_view(pf);
+  auto cl = [](int v, int n) { return v < 0 ? 0 : (v >= n ? n - 1 : v); };
+  for (int p0 = 0; p0 < Lb; ++p0)
+    for (int p1 = 0; p1 < Lc; ++p1)
+      h((long)p0 * Lc + p1) = prof[(std::size_t)cl(p0 - g, nb) * nc + cl(p1 - g, nc)];
+  Kokkos::deep_copy(pf, h);
+  outNc = Lc;
+  return pf;
+}
+
+template <class Grid>
+void Solver<Grid>::checkVofBcFace(int f, int wantType, const char* who) {
+  if (f < 0 || f > 5)
+    throw std::runtime_error(std::string(who) + ": face must be 0..5 (-x,+x,-y,+y,-z,+z)");
+  enableVof();
+  if (bc_[f] != wantType)
+    throw std::runtime_error(std::string(who) + ": face " + std::to_string(f) +
+                             " has domain BC type " + std::to_string(bc_[f]) + ", not " +
+                             std::to_string(wantType) + " — call set_domain_bc(face, " +
+                             std::to_string(wantType) +
+                             ", ...) first (2 = inflow, "
+                             "3 = outflow).");
+}
+
+template <class Grid>
+void Solver<Grid>::vofBcArm() {
+  vofBcActive_ = true;
+  vofRebuildBcBlock();
+  // Refresh C's G=2 ghost band NOW. The property ghosts derive from it (vofBcPropGhosts) and the
+  // first step's `project()` fills rho's ghosts BEFORE the colour advection refills C's, so
+  // without this the first step would evaluate rho(C) at the inflow ghost on the pre-BC (Neumann
+  // copy) colour — i.e. on the interior's phase.
+  if (vofEnabled_ && cField_.extent(0))
+    fillPropGhosts(cField_);
+}
+
+template <class Grid>
+void Solver<Grid>::vofHarvestBcVolumes() {
+  if (!vofBcActive_)
+    return;
+  for (int f = 0; f < 6; ++f) {
+    vofBcVol_[f] = vofAdv_.bcFaceVolume(f);
+    vofBcVolTotal_[f] += vofBcVol_[f];
+  }
+}
+
+}  // namespace peclet::flow
+
+#endif  // PECLET_FLOW_FLOW_IBM_VOF_BC_HPP
