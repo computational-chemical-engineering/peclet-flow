@@ -223,26 +223,21 @@ class VofBlockExchange : public VofBlockExchangeBase {
 
   /// patch -> block. `useExtended` picks the box; `blockBase` is 0 for an array indexed over the
   /// extended box and `ghost` for one indexed over the inner box.
+  ///
+  /// The host phases, per block in block order: zero the master's arrays, post its receive
+  /// buffers (`planRecvs`), then copy the master's own pieces device to device (`moveOwnPieces`)
+  /// or pack this rank's pieces for the master (`packPatchMessage`); after the loop the local
+  /// moves, one MPI round (`exchangeMessages`) and the unpack (`unpackIntoBlocks`). Every kernel
+  /// launch, fence and MPI call is issued in the order of the one-loop original.
   void gatherImpl(std::vector<VofBlock>& blocks, int ghost, bool useExtended, int nc,
                   const SField* loc, SField (*blockView)(VofBlock&, int), int blockBase,
                   int outside = 0) {
     gBytes_ = 0;
     gMsgs_ = 0;
     bufSeq_ = 0;
-    struct Recv {
-      std::size_t bi;
-      int from;
-      long cells;
-      SField dbuf;
-      HostView hbuf;
-    };
-    std::vector<Recv> recvs;
-    std::vector<SField> sendD(blocks.size());
-    std::vector<HostView> sendH(blocks.size());
+    std::vector<RecvMsg> recvs;
+    std::vector<SendMsg> sends;     // in block order
     std::vector<VofMoveJob> moves;  // H-4(e), host only: the master's own pieces, every block
-#ifdef PECLET_FLOW_MPI
-    std::vector<MPI_Request> reqs;
-#endif
     for (std::size_t bi = 0; bi < blocks.size(); ++bi) {
       VofBlock& b = blocks[bi];
       const VofBox box = useExtended ? b.extended(ghost) : b.box;
@@ -251,77 +246,20 @@ class VofBlockExchange : public VofBlockExchangeBase {
       if (master)
         for (int c = 0; c < nc; ++c)
           Kokkos::deep_copy(SExec(), blockView(b, c), 0.0);  // async: device work follows
-      std::map<int, long> counts;
-      for (const auto& p : pieces_)
-        counts[p.rank] += p.cells();
+      const std::map<int, long> counts = pieceCounts();
       if (master)
-        for (const auto& kv : counts) {
-          if (kv.first == rank_)
-            continue;
-          Recv r;
-          r.bi = bi;
-          r.from = kv.first;
-          r.cells = kv.second;
-          r.dbuf = buffer(nc * kv.second);
-          r.hbuf = Kokkos::create_mirror_view(r.dbuf);
-          recvs.push_back(std::move(r));
-        }
+        planRecvs(bi, nc, counts, recvs);
       if (!counts.count(rank_))
         continue;
-      if (master) {  // device-to-device, no host traffic at all
-        for (const auto& p : pieces_)
-          if (p.rank == rank_) {
-            if (kVofHostExec<SExec>)  // H-4(e): collected, moved in one launch after the loop
-              appendMoveJobs(p, nc, loc, blockView, b, blockBase, moves);
-            else
-              movePiece(p, nc, loc, blockView, b, blockBase, /*toBlock=*/true);
-          }
-      } else {
-        sendD[bi] = buffer(nc * counts[rank_]);
-        long off = 0;
-        for (const auto& p : pieces_)
-          if (p.rank == rank_)
-            packFromPatch(p, nc, loc, sendD[bi], off);
-        Kokkos::fence();
-        sendH[bi] = Kokkos::create_mirror_view(sendD[bi]);
-        Kokkos::deep_copy(sendH[bi], sendD[bi]);
-      }
+      if (master)  // device-to-device, no host traffic at all
+        moveOwnPieces(b, nc, loc, blockView, blockBase, moves);
+      else
+        sends.push_back(packPatchMessage(b, nc, loc, counts.at(rank_)));
     }
     moveLocalPieces(moves);  // after every block's zero fill; the pieces are disjoint
     SExec().fence("vof::block::scatter_local");  // S4: instance, not global
-#ifdef PECLET_FLOW_MPI
-    if (size_ > 1) {
-      requireComm();
-      for (auto& r : recvs) {
-        reqs.push_back(MPI_REQUEST_NULL);
-        MPI_Irecv(r.hbuf.data(), static_cast<int>(r.hbuf.extent(0)), MPI_DOUBLE, r.from,
-                  tagOf(blocks[r.bi].id, 0), comm_, &reqs.back());
-        gBytes_ += static_cast<long>(r.hbuf.extent(0)) * 8;
-        ++gMsgs_;
-      }
-      for (std::size_t bi = 0; bi < blocks.size(); ++bi) {
-        if (sendH[bi].extent(0) == 0)
-          continue;
-        reqs.push_back(MPI_REQUEST_NULL);
-        MPI_Isend(sendH[bi].data(), static_cast<int>(sendH[bi].extent(0)), MPI_DOUBLE,
-                  blocks[bi].master, tagOf(blocks[bi].id, 0), comm_, &reqs.back());
-        gBytes_ += static_cast<long>(sendH[bi].extent(0)) * 8;
-        ++gMsgs_;
-      }
-      if (!reqs.empty())
-        MPI_Waitall(static_cast<int>(reqs.size()), reqs.data(), MPI_STATUSES_IGNORE);
-    }
-#endif
-    for (auto& r : recvs) {
-      VofBlock& b = blocks[r.bi];
-      Kokkos::deep_copy(r.dbuf, r.hbuf);
-      vofBuildPieces(useExtended ? b.extended(ghost) : b.box, gs_, per_, rankBox_, pieces_,
-                     outside);
-      long off = 0;
-      for (const auto& p : pieces_)
-        if (p.rank == r.from)
-          unpackToBlock(p, nc, r.dbuf, off, blockView, b, blockBase);
-    }
+    exchangeMessages(blocks, recvs, sends, /*phase=*/0, gBytes_, gMsgs_);
+    unpackIntoBlocks(blocks, recvs, ghost, useExtended, nc, blockView, blockBase, outside);
   }
 
   /// block -> patch, combined with `op` (0 = max, 1 = sum). The patch's INNER region is zeroed
@@ -333,6 +271,11 @@ class VofBlockExchange : public VofBlockExchangeBase {
   /// launch -- per patch cell, the blocks in block order, each adding its value if its box holds the
   /// cell. That is the per-block combine's addition sequence (0, then the local masters in block
   /// order, then the received pieces), so the sum is the same double.
+  ///
+  /// The host phases mirror the gather's: per block in block order, the master combines its own
+  /// pieces (`combineOwnPieces`) and packs one message per peer (`packBlockMessage`), interleaved
+  /// in peer-rank order, while a peer posts its receive buffer; then the local gather (if any),
+  /// one MPI round (`exchangeMessages`) and the combine of the received pieces (`unpackIntoPatch`).
   void scatterImpl(std::vector<VofBlock>& blocks, int nc, SField* loc,
                    SField (*blockView)(VofBlock&, int), int blockBase, int op,
                    bool gatherLocal = false) {
@@ -341,91 +284,29 @@ class VofBlockExchange : public VofBlockExchangeBase {
     bufSeq_ = 0;
     if (!gatherLocal)
       zeroPatchInner(nc, loc);
-    struct Recv {
-      std::size_t bi;
-      int from;
-      SField dbuf;
-      HostView hbuf;
-    };
-    std::vector<Recv> recvs;
-    std::vector<SField> sendD;
-    std::vector<HostView> sendH;
-    std::vector<int> sendTo;
-    std::vector<long> sendTag;
-#ifdef PECLET_FLOW_MPI
-    std::vector<MPI_Request> reqs;
-#endif
+    std::vector<RecvMsg> recvs;
+    std::vector<SendMsg> sends;  // in block order, then peer-rank order
     for (std::size_t bi = 0; bi < blocks.size(); ++bi) {
       VofBlock& b = blocks[bi];
       vofBuildPieces(b.box, gs_, per_, rankBox_, pieces_);
-      const bool master = (b.master == rank_);
-      std::map<int, long> counts;
-      for (const auto& p : pieces_)
-        counts[p.rank] += p.cells();
-      if (master) {
+      const std::map<int, long> counts = pieceCounts();
+      if (b.master == rank_) {
         for (const auto& kv : counts) {
-          if (kv.first == rank_) {
-            if (!gatherLocal)
-              for (const auto& p : pieces_)
-                if (p.rank == rank_)
-                  combineBlockIntoPatch(p, nc, blockView, b, blockBase, loc, op);
-            continue;
-          }
-          SField d = buffer(nc * kv.second);
-          long off = 0;
-          for (const auto& p : pieces_)
-            if (p.rank == kv.first)
-              packFromBlock(p, nc, blockView, b, blockBase, d, off);
-          Kokkos::fence();
-          HostView h = Kokkos::create_mirror_view(d);
-          Kokkos::deep_copy(h, d);
-          sendD.push_back(d);
-          sendH.push_back(h);
-          sendTo.push_back(kv.first);
-          sendTag.push_back(b.id);
+          if (kv.first != rank_)
+            sends.push_back(
+                packBlockMessage(b, kv.first, nc * kv.second, nc, blockView, blockBase));
+          else if (!gatherLocal)
+            combineOwnPieces(b, nc, blockView, blockBase, loc, op);
         }
       } else if (counts.count(rank_)) {
-        Recv r;
-        r.bi = bi;
-        r.from = b.master;
-        r.dbuf = buffer(nc * counts[rank_]);
-        r.hbuf = Kokkos::create_mirror_view(r.dbuf);
-        recvs.push_back(std::move(r));
+        addRecv(recvs, bi, b.master, nc * counts.at(rank_));
       }
     }
     if (gatherLocal)
       gatherLocalSum(blocks, nc, loc, blockView, blockBase);
     SExec().fence("vof::block::gather_local");  // S4: instance, not global
-#ifdef PECLET_FLOW_MPI
-    if (size_ > 1) {
-      requireComm();
-      for (auto& r : recvs) {
-        reqs.push_back(MPI_REQUEST_NULL);
-        MPI_Irecv(r.hbuf.data(), static_cast<int>(r.hbuf.extent(0)), MPI_DOUBLE, r.from,
-                  tagOf(blocks[r.bi].id, 1), comm_, &reqs.back());
-        sBytes_ += static_cast<long>(r.hbuf.extent(0)) * 8;
-        ++sMsgs_;
-      }
-      for (std::size_t k = 0; k < sendH.size(); ++k) {
-        reqs.push_back(MPI_REQUEST_NULL);
-        MPI_Isend(sendH[k].data(), static_cast<int>(sendH[k].extent(0)), MPI_DOUBLE, sendTo[k],
-                  tagOf(sendTag[k], 1), comm_, &reqs.back());
-        sBytes_ += static_cast<long>(sendH[k].extent(0)) * 8;
-        ++sMsgs_;
-      }
-      if (!reqs.empty())
-        MPI_Waitall(static_cast<int>(reqs.size()), reqs.data(), MPI_STATUSES_IGNORE);
-    }
-#endif
-    for (auto& r : recvs) {
-      VofBlock& b = blocks[r.bi];
-      Kokkos::deep_copy(r.dbuf, r.hbuf);
-      vofBuildPieces(b.box, gs_, per_, rankBox_, pieces_);
-      long off = 0;
-      for (const auto& p : pieces_)
-        if (p.rank == rank_)
-          combineBufIntoPatch(p, nc, r.dbuf, off, loc, op);
-    }
+    exchangeMessages(blocks, recvs, sends, /*phase=*/1, sBytes_, sMsgs_);
+    unpackIntoPatch(blocks, recvs, nc, loc, op);
   }
 
   /// The local half of a `gatherLocal` UNPACK_SUM: every patch INNER cell written (so no zeroing
@@ -967,6 +848,166 @@ class VofBlockExchange : public VofBlockExchangeBase {
       throw std::runtime_error("peclet::flow::vof::VofBlockExchange: no communicator set");
   }
 #endif
+
+  // ---- the host phases of gatherImpl / scatterImpl (no kernels: those are the public ones above)
+  /// One message this rank receives: block `bi`'s pieces from rank `from` (device buffer + its
+  /// host staging mirror).
+  struct RecvMsg {
+    std::size_t bi;
+    int from;
+    SField dbuf;
+    HostView hbuf;
+  };
+  /// One message this rank sends: the packed device buffer, its host staging copy, the peer rank
+  /// and the block id (the tag).
+  struct SendMsg {
+    SField d;
+    HostView h;
+    int to;
+    long id;
+  };
+
+  /// Per-rank cell count of `pieces_` (the canonical piece order, aggregated per rank).
+  std::map<int, long> pieceCounts() const {
+    std::map<int, long> counts;
+    for (const auto& p : pieces_)
+      counts[p.rank] += p.cells();
+    return counts;
+  }
+
+  void addRecv(std::vector<RecvMsg>& recvs, std::size_t bi, int from, long n) {
+    RecvMsg r;
+    r.bi = bi;
+    r.from = from;
+    r.dbuf = buffer(n);
+    r.hbuf = Kokkos::create_mirror_view(r.dbuf);
+    recvs.push_back(std::move(r));
+  }
+
+  /// Gather, master side: one receive buffer per peer rank that owns part of the block.
+  void planRecvs(std::size_t bi, int nc, const std::map<int, long>& counts,
+                 std::vector<RecvMsg>& recvs) {
+    for (const auto& kv : counts) {
+      if (kv.first == rank_)
+        continue;
+      addRecv(recvs, bi, kv.first, nc * kv.second);
+    }
+  }
+
+  /// Gather, master side: this rank's own pieces of block `b`, patch -> block on the device.
+  void moveOwnPieces(VofBlock& b, int nc, const SField* loc, SField (*blockView)(VofBlock&, int),
+                     int blockBase, std::vector<VofMoveJob>& moves) {
+    for (const auto& p : pieces_)
+      if (p.rank == rank_) {
+        if (kVofHostExec<SExec>)  // H-4(e): collected, moved in one launch after the loop
+          appendMoveJobs(p, nc, loc, blockView, b, blockBase, moves);
+        else
+          movePiece(p, nc, loc, blockView, b, blockBase, /*toBlock=*/true);
+      }
+  }
+
+  /// Gather, owner side: this rank's `cells` cells of block `b`, packed for the block's master.
+  SendMsg packPatchMessage(const VofBlock& b, int nc, const SField* loc, long cells) {
+    SField d = buffer(nc * cells);
+    long off = 0;
+    for (const auto& p : pieces_)
+      if (p.rank == rank_)
+        packFromPatch(p, nc, loc, d, off);
+    return stageSend(d, b.master, b.id);
+  }
+
+  /// Scatter, master side: block `b`'s pieces that rank `to` owns (`n` doubles), packed for it.
+  SendMsg packBlockMessage(VofBlock& b, int to, long n, int nc, SField (*blockView)(VofBlock&, int),
+                           int blockBase) {
+    SField d = buffer(n);
+    long off = 0;
+    for (const auto& p : pieces_)
+      if (p.rank == to)
+        packFromBlock(p, nc, blockView, b, blockBase, d, off);
+    return stageSend(d, to, b.id);
+  }
+
+  /// A packed message's host staging copy, after the pack kernels finish.
+  SendMsg stageSend(SField d, int to, long id) {
+    Kokkos::fence();
+    HostView h = Kokkos::create_mirror_view(d);
+    Kokkos::deep_copy(h, d);
+    return SendMsg{d, h, to, id};
+  }
+
+  /// Scatter, master side: this rank's own pieces of block `b`, combined straight into the patch.
+  void combineOwnPieces(VofBlock& b, int nc, SField (*blockView)(VofBlock&, int), int blockBase,
+                        SField* loc, int op) {
+    for (const auto& p : pieces_)
+      if (p.rank == rank_)
+        combineBlockIntoPatch(p, nc, blockView, b, blockBase, loc, op);
+  }
+
+  /// The one MPI round of a transfer: every receive posted, then every send in packing order,
+  /// then one wait. `phase` (0 gather, 1 scatter) goes into the tag; `bytes` / `msgs` count the
+  /// messages this rank posted.
+  void exchangeMessages(const std::vector<VofBlock>& blocks, std::vector<RecvMsg>& recvs,
+                        std::vector<SendMsg>& sends, int phase, long& bytes, long& msgs) {
+#ifdef PECLET_FLOW_MPI
+    if (size_ <= 1)
+      return;
+    requireComm();
+    std::vector<MPI_Request> reqs;
+    for (auto& r : recvs) {
+      reqs.push_back(MPI_REQUEST_NULL);
+      MPI_Irecv(r.hbuf.data(), static_cast<int>(r.hbuf.extent(0)), MPI_DOUBLE, r.from,
+                tagOf(blocks[r.bi].id, phase), comm_, &reqs.back());
+      bytes += static_cast<long>(r.hbuf.extent(0)) * 8;
+      ++msgs;
+    }
+    for (auto& s : sends) {
+      reqs.push_back(MPI_REQUEST_NULL);
+      MPI_Isend(s.h.data(), static_cast<int>(s.h.extent(0)), MPI_DOUBLE, s.to, tagOf(s.id, phase),
+                comm_, &reqs.back());
+      bytes += static_cast<long>(s.h.extent(0)) * 8;
+      ++msgs;
+    }
+    if (!reqs.empty())
+      MPI_Waitall(static_cast<int>(reqs.size()), reqs.data(), MPI_STATUSES_IGNORE);
+#else
+    (void)blocks;
+    (void)recvs;
+    (void)sends;
+    (void)phase;
+    (void)bytes;
+    (void)msgs;
+#endif
+  }
+
+  /// Gather, master side: each received message unpacked into its block, piece by piece.
+  void unpackIntoBlocks(std::vector<VofBlock>& blocks, std::vector<RecvMsg>& recvs, int ghost,
+                        bool useExtended, int nc, SField (*blockView)(VofBlock&, int),
+                        int blockBase, int outside) {
+    for (auto& r : recvs) {
+      VofBlock& b = blocks[r.bi];
+      Kokkos::deep_copy(r.dbuf, r.hbuf);
+      vofBuildPieces(useExtended ? b.extended(ghost) : b.box, gs_, per_, rankBox_, pieces_,
+                     outside);
+      long off = 0;
+      for (const auto& p : pieces_)
+        if (p.rank == r.from)
+          unpackToBlock(p, nc, r.dbuf, off, blockView, b, blockBase);
+    }
+  }
+
+  /// Scatter, owner side: each received message combined into the patch with `op`.
+  void unpackIntoPatch(std::vector<VofBlock>& blocks, std::vector<RecvMsg>& recvs, int nc,
+                       SField* loc, int op) {
+    for (auto& r : recvs) {
+      VofBlock& b = blocks[r.bi];
+      Kokkos::deep_copy(r.dbuf, r.hbuf);
+      vofBuildPieces(b.box, gs_, per_, rankBox_, pieces_);
+      long off = 0;
+      for (const auto& p : pieces_)
+        if (p.rank == rank_)
+          combineBufIntoPatch(p, nc, r.dbuf, off, loc, op);
+    }
+  }
 
   // ---- the W0 arm's host loops (defined in vof/block_exchange_host.hpp)
   /// local patch index of a global cell (the caller has checked ownership)
