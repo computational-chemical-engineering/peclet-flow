@@ -337,6 +337,14 @@ if(PECLET_FLOW_BUILD_TESTS)
            WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
   set_tests_properties(vof_viscous_interface_auto PROPERTIES ENVIRONMENT "${_flow_py_env}"
                        LABELS verify SKIP_RETURN_CODE 77)
+  # step_adaptive(cfl_target, capillary_cfl, dt_max) is the hand-written adaptive loop BIT FOR BIT on
+  # the host (min of the two vof_step_limits() products and dt_max, set_dt, step), dt is re-picked every
+  # step, dt_max binds exactly, and the refusals raise. Its only other ctest is device-only (exit 77 on host).
+  add_test(NAME step_adaptive
+           COMMAND ${Python_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/python/test_step_adaptive.py
+           WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
+  set_tests_properties(step_adaptive PROPERTIES ENVIRONMENT "${_flow_py_env}"
+                       LABELS verify SKIP_RETURN_CODE 77)
   # The binding refuses a NaN/Inf or inadmissible setter argument with ValueError naming the
   # parameter, and a valid one still passes, on both solvers (src/flow_bindings_checks.hpp).
   add_test(NAME input_validation
