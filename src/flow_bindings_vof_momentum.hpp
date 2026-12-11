@@ -37,10 +37,15 @@ inline void bindSolverVofMomentum(C& cls) {
       "Turning this on MOVES the VoF advection from the end of step() to its head (the momentum "
       "advection must precede the predictor that consumes it), so the advecting field is u^n — "
       "the previous step's projected output. u at step 0 must therefore be discretely "
-      "divergence-free (rest or a uniform field both are). Requires the variable-density path, "
-      "staggered layout, explicit advection, no immersed solid and no porous continuity, and is "
-      "refused together with the per-bubble block container (enable_vof_blocks*, in either "
-      "order): the momentum rides the structured colour's fluxes, not the markers'. "
+      "divergence-free (rest or a uniform field both are). Requires the variable-density path "
+      "(a 'rho' closure on C, or set_density_mode('variable'); checked at the first step), the "
+      "staggered layout and no porous continuity. An immersed solid IS supported (set_solid(..., "
+      "cutcell_pressure=True)): the momentum fluxes are openness-weighted in fluid-volume units "
+      "like the colour's (rung V5a). Refused together with the per-bubble block container "
+      "(enable_vof_blocks*, in either order: the momentum rides the structured colour's fluxes, "
+      "not the markers'), and a later enable_phase_change raises. The transported face velocity "
+      "is diagnostics.set_vof_momentum_scheme, default 'muscl_phase'. Momentum advection stays "
+      "ON (set_advection) and these fluxes carry it. "
       "rho_c0 and rho_c1 are in the caller's density units.");
   cls.def(
       "enable_vof_momentum", [](S& s, double rg, double rl) { s.enableVofMomentum(rg, rl); },
