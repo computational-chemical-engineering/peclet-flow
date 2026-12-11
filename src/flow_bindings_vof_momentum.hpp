@@ -43,7 +43,8 @@ inline void bindSolverVofMomentum(C& cls) {
       "cutcell_pressure=True)): the momentum fluxes are openness-weighted in fluid-volume units "
       "like the colour's (rung V5a). Refused together with the per-bubble block container "
       "(enable_vof_blocks*, in either order: the momentum rides the structured colour's fluxes, "
-      "not the markers'), and a later enable_phase_change raises. The transported face velocity "
+      "not the markers'), and refused together with enable_phase_change, also in either order "
+      "(both own the head of the step). The transported face velocity "
       "is diagnostics.set_vof_momentum_scheme, default 'muscl_phase'. Momentum advection stays "
       "ON (set_advection) and these fluxes carry it. "
       "rho_c0 and rho_c1 are in the caller's density units.");
