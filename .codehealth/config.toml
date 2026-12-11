@@ -192,6 +192,30 @@ cmd = '''cmake -S {repo} -B {repo}/build_health_host -DCMAKE_BUILD_TYPE=Release 
   && test "$(grep -c band_cells= {out}/sharp.txt)" -eq 2 && cat {out}/sharp.txt'''
 
 [[gate.tier]]
+name = "vof_hash"
+kind = "reference"
+cadence = "step"
+timeout = 900
+fail_regex = 'INACTIVE'
+outputs = ["vof.txt"]
+# VoF features no other tier reaches (.codehealth/vof_hash.py): block markers + block CSF/debris (np 1 serial,
+# np 1 and 2 distributed), phase change + energy budget, dynamic wetting + slip + cut-cell VoF momentum,
+# open-boundary colour, step_adaptive. Host only, one thread (the hashes are thread-count dependent).
+cmd = '''cmake -S {repo} -B {repo}/build_health_host -DCMAKE_BUILD_TYPE=Release \
+  -DCMAKE_PREFIX_PATH=$PECLET_SUITE/extern/install/host-openmp \
+  -DPECLET_SIBLING_PECLET_CORE=$FLOW_CORE -DFETCHCONTENT_FULLY_DISCONNECTED=ON \
+  -DPECLET_FLOW_BUILD_TESTS=ON -DPECLET_FLOW_MPI=ON -DMPIEXEC_EXECUTABLE=/usr/bin/mpirun "-DMPIEXEC_PREFLAGS=--bind-to;none" \
+  -DCMAKE_EXPORT_COMPILE_COMMANDS=ON >/dev/null \
+  && cmake --build {repo}/build_health_host -j32 >/dev/null \
+  && OMP_NUM_THREADS=1 OMP_PROC_BIND=false PYTHONPATH={repo}/build_health_host \
+     python {repo}/.codehealth/vof_hash.py > {out}/vof.txt \
+  && for np in 1 2; do OMP_NUM_THREADS=1 OMP_PROC_BIND=false PYTHONPATH={repo}/build_health_host \
+     /usr/bin/mpirun -np $np --bind-to none \
+     python {repo}/.codehealth/vof_hash.py blocks_mpi >> {out}/vof.txt || exit 1; done \
+  && test "$(grep -cE '^[a-z_0-9]+ +[0-9a-f]{64} ' {out}/vof.txt)" -eq 7 \
+  && grep -q '^blocks_mpi_np2 ' {out}/vof.txt && cat {out}/vof.txt'''
+
+[[gate.tier]]
 name = "build_cuda"
 kind = "command"
 behaviour = false
