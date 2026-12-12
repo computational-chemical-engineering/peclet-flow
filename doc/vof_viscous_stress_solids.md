@@ -547,3 +547,27 @@ WO-A0.
 | Q-S10 | `vofCs_` missing while VoF and a solid coexist | **fact** (V5a invariant) | Throw an internal error; no substitute predicate. |
 | Q-S11 | GPU cost of the classifier byte and of the fit guard | **fact**: G-B7 on TRS2 | Expected within 1.15. If missed, profile before changing anything. |
 | Q-S12 | Is the G-B3 frozen-colour Stokes case enough as the porous reference? | **user preference** (what counts as validation for the target) | Yes for this package. The dynamic low-Ca smoke is reported; a published porous two-phase benchmark belongs to the paper programme, not here. |
+
+## Amendment S1 (coordinator, 2026-12-12): derivation-checker verdict folded in
+Independent check (bubble_column_perf/organize/checks/VERDICT_SOLIDS.md, scripts in checks/solids/): both load-bearing claims
+CONFIRMED UNDER ADDED ASSUMPTIONS. Three sources now agree for each (this note, the checker's own derivation from the code,
+a brute-force falsifier). Binding additions:
+1. **Lemma §4.3 holds for R_s = 2, which is also the smallest Chebyshev radius that works** (single-defect sweep, periodic,
+   all-interfacial block: R_s = 2 → 0/0/0 violations; R_s = 1 → 12/144/90). Conditions, now invariants of WO-B1:
+   halo depth G ≥ 2 with edge AND corner exchange (§7); every block ≥ 2 cells thick in each axis; at non-periodic domain faces
+   the fsReg_ ghosts are the Neumann copy of the in-domain layer (with raw ghost defects the model gives 9 violations).
+   WO-B1 asserts the first two at setup and keeps the third (a comment at the ghost fill naming this lemma).
+2. **G-B0 is extended:** add the 4-configuration single-defect sweep (one non-regular node / one Cs < 1 cell, including a
+   non-regular node between two Cs = 1 cells) to tests/kokkos/test_sharp_viscous.cpp. Pass: 0 violations at R_s = 2 AND a
+   non-zero count at R_s = 1 (sensitivity). Count kind 1 by band membership (cls ≠ None on the edge cells or the cell link),
+   not by "β differs from base".
+3. **Excess rule §3.2:** the exactness for uniform μ is algebraic (equal doubles average exactly), not the transpose-flux
+   identity; it holds on any incomplete row. Condition: cut cells next to regular nodes carry the fluid's μ (V5a
+   fluid-relative C); WO-A1 asserts it in debug builds. The force error on incomplete rows is O(1) in h (0.69–0.73 at
+   N = 16…128, vs 7.7 → 66 for the old rule); velocity O(h²) remains an estimate decided by G-A2.
+4. **Q-S8 sharpened:** the rule adds a net body force O(h|∇μ|/μ) (layered μ: 9.8e-3 → 1.6e-3 μ0γ per wall area, first order;
+   uniform μ ~1e-17). The ε = 1e-9 reaction test is O(ε) and blind to it. New pass number in G-A3: on the 10× μ(x) sphere array,
+   the relative difference of the reaction force full vs laplacian at N = 32 and N = 64 must fall by a factor ≥ 1.8 (first
+   order) and be ≤ 2 % at N = 64. Miss → STOP back to the architect (the STOP rule of Q-S8 applies to this test too).
+Not checked by the checker (stay with the gates): the WO-A1/B1 C++, the cut-list criterion against Cs, fsReg_ on domain-wall
+nodes, whether `redistribute` rebuilds svElig_, MPI numerically, G-A2/G-B1/G-B2.
