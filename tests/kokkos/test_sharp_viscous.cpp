@@ -25,7 +25,10 @@
 //       <= 1e-11 of the stress scale;
 //   (h) WO-9.2 (§5.8), the owner-set mean: a vertex-centred sphere is reflection self-symmetric
 //       (F, theta, T over every band edge) to 1e-13 of the scale, with ties;
-//   (i) WO-9.2: a tie-free case is bitwise the f01a251 single-owner operator (host digest).
+//   (i) WO-9.2: a tie-free case is bitwise the f01a251 single-owner operator (host digest);
+//   (k) G-B0 of doc/vof_viscous_stress_solids.md (§4.3, §11, Amendment S1.2): the disjointness
+//       lemma of the static solid clearance on a battery of walls and spheres and a single-defect
+//       sweep (details at testSolidClearance).
 // The host oracles of (e) and (f) transcribe the owner set and its mean (§5.8) independently.
 #include <algorithm>
 #include <array>
@@ -43,6 +46,8 @@
 
 #include "cut_cell_ibm.hpp"
 #include "full_stress.hpp"
+#include "grid_layout.hpp"  // Staggered::offset; mac_ibm.hpp (buildIbmOverlay, ibmSolidMask)
+#include "mac_approx_projection.hpp"  // buildCellFraction
 #include "vof/sharp_viscous.hpp"
 
 #ifndef SHARP_VISCOUS_REF
@@ -110,6 +115,18 @@ struct Blk {
   long id3(int x, int y, int z) const { return (x + 1) + (y + 1) * st3[1] + (z + 1) * st3[2]; }
 };
 
+// G-B0 (doc/vof_viscous_stress_solids.md §11): FNV-1a over the class bytes of every configuration
+// `makeGeo` classifies -- the SVS test fields, all without solids. Printed at the end; it must not
+// move when the solid eligibility is added (no solid: the classifier is the pre-change one,
+// bitwise).
+std::uint64_t clsDigest = 0xcbf29ce484222325ULL;
+void clsDigestAdd(sv::SvByte cls) {
+  for (int v : toHost(cls)) {
+    clsDigest ^= (std::uint64_t)(v & 0xff);
+    clsDigest *= 0x100000001b3ULL;
+  }
+}
+
 // The device side of one configuration.
 struct Geo {
   DV col, pm[3], pa, tau[3], dnn, v[3];
@@ -156,6 +173,7 @@ Geo makeGeo(const Blk& b, const std::vector<double>& col, const std::vector<doub
   g.mulo = g.lowA ? muA : muB;
   g.r = g.lowA ? muA / muB : muB / muA;
   sv::sharpClassify(g, o.cls);
+  clsDigestAdd(o.cls);
   const CCConst vv[3] = {o.v[0], o.v[1], o.v[2]};
   sv::sharpFit(g, vv, o.tau[0], o.tau[1], o.tau[2], o.dnn, o.fb, C3{b.G, b.G, b.G},
                C3{b.e[0] - b.G, b.e[1] - b.G, b.e[2] - b.G});
@@ -1576,6 +1594,531 @@ void testPatch() {
 }
 }  // namespace
 
+// ---------------------------------------------------------------------------------------------
+// (k) G-B0 (doc/vof_viscous_stress_solids.md §4.3, §11; Amendment S1.2): the disjointness lemma of
+// the static solid clearance, brute force and structural. Per configuration (single periodic
+// block, G = 2), over the owned cells:
+//   kind 1  rows u_c(i) that are non-regular (reg_c(i) = 0) or incomplete (`FullStressRegRow`) and
+//           either receive a sharp sample -- a band cell (class != kSvNone) on a cell link or an
+//           edge of the row ({i, i - s_c} and the four cells of E_ac(i), E_ac(i + s_a), a != c:
+//           `SharpFaceProps::beta`, `addSharpViscousRhs`) -- or lie on the band-term worklist
+//           (`sharpRhsCompact`: a band cell in the 3x3x3 block). Counted by band membership, S1.2.
+//           `k1a` is the sharp-sample part alone, the derivation-checker's first count;
+//   kind 2  fits (owned band cells) whose `fitItem` reads a non-regular velocity node;
+//   kind 3  fits whose `fitItem` takes `edgePhase` (a returned shear item with no owner) on an
+//           edge whose in-domain cells are not all pure and of one phase;
+//   info    fits reading the colour of a cell with Cs < 1 (the checker's third count), and
+//           (Q-S9) regular nodes whose face openness (`buildOpenness`, order 2) is below 1.
+// The battery: oblique plane walls (periodic slabs, normals (1,2,0), (1,1,1), (2,1,1)), one sphere,
+// and two spheres 1.5 cells apart, N = 24; the interface a plane crossing the wall at 0, 22.5 and
+// 45 deg from the wall normal's tangent (m = cos t . t_w + sin t . n_w through a wall point), and a
+// wall-parallel plane at 1 to 6 cells from the wall (the film between them is C = 1). The regular-
+// node masks and Cs are built the way the solver builds them (buildIbmOverlay<0> + ibmSolidMask at
+// the staggered offsets, buildCellFraction), ghosts periodically wrapped. The S1.2 sweep: a 13^3
+// periodic block with C = 0.5 everywhere (every cell interfacial) and one defect at its centre: a
+// non-regular u_0, u_1 or u_2 node (between two Cs = 1 cells) or one cell with Cs = 0.5.
+namespace gb0 {
+
+// The inner field f (x-fastest, n values) embedded with periodic ghosts on the solver block.
+template <class T>
+std::vector<T> wrapInner(const Blk& b, const std::vector<T>& f) {
+  std::vector<T> out(b.cells);
+  for (int z = 0; z < b.e[2]; ++z)
+    for (int y = 0; y < b.e[1]; ++y)
+      for (int x = 0; x < b.e[0]; ++x) {
+        auto w = [&](int q, int a) { return (((q - b.G) % b.n[a]) + b.n[a]) % b.n[a]; };
+        out[b.id(x, y, z)] = f[(std::size_t)w(x, 0) +
+                               (std::size_t)b.n[0] * (w(y, 1) + (std::size_t)b.n[1] * w(z, 2))];
+      }
+  return out;
+}
+// The owned cells of a solver-block field, x-fastest.
+template <class T>
+std::vector<T> innerOf(const Blk& b, const std::vector<T>& f) {
+  std::vector<T> in((std::size_t)b.n[0] * b.n[1] * b.n[2]);
+  for (int z = 0; z < b.n[2]; ++z)
+    for (int y = 0; y < b.n[1]; ++y)
+      for (int x = 0; x < b.n[0]; ++x)
+        in[(std::size_t)x + (std::size_t)b.n[0] * (y + (std::size_t)b.n[1] * z)] =
+            f[b.id(x + b.G, y + b.G, z + b.G)];
+  return in;
+}
+// The periodic ghost fill of a solver-block field (the single-block fillPropGhosts).
+template <class T>
+std::vector<T> rewrap(const Blk& b, const std::vector<T>& f) {
+  return wrapInner(b, innerOf(b, f));
+}
+
+sv::SvByte toDevByte(const std::vector<std::uint8_t>& h, const char* name) {
+  sv::SvByte d(name, h.size());
+  auto m = Kokkos::create_mirror_view(d);
+  for (std::size_t i = 0; i < h.size(); ++i)
+    m(i) = h[i];
+  Kokkos::deep_copy(d, m);
+  return d;
+}
+
+// One configuration: colour + planes (colour block), regular-node masks, Cs and openness (solver
+// block, ghosts wrapped).
+struct Case {
+  Blk b;
+  std::vector<double> col, pm[3], pa, cs, open[3];
+  std::vector<std::uint8_t> reg[3];
+  explicit Case(int n) : b(n, n, n) {}
+};
+
+// reg_c = not solid and not cut (buildFullStressRegMasks over buildVelocityOverlays), Cs
+// (buildCellFraction) and the face openness (buildOpenness, order 2) of an inner SDF.
+void solidFields(Case& k, const std::vector<double>& sdfInner) {
+  const Blk& b = k.b;
+  const CCField sdf = toDev(wrapInner(b, sdfInner), "sdf");
+  const C3 e{b.e[0], b.e[1], b.e[2]};
+  const int maxCut = b.n[0] * b.n[1] * b.n[2];
+  for (int c = 0; c < 3; ++c) {
+    const Off3 off = Staggered::offset(c);
+    using FV = Kokkos::View<MReal*, CCMem>;
+    const IbmOverlay ov{Kokkos::View<int*, CCMem>("ci", maxCut),
+                        Kokkos::View<int*, CCMem>("nb", maxCut),
+                        FV("dr", maxCut),
+                        Kokkos::View<int*, CCMem>("dc", (std::size_t)maxCut * 6),
+                        FV("K", (std::size_t)maxCut * 6),
+                        FV("M", (std::size_t)maxCut * 6),
+                        FV("X", (std::size_t)maxCut * 6),
+                        FV("Nbc", (std::size_t)maxCut * 6),
+                        FV("R", (std::size_t)maxCut * 6)};
+    Kokkos::View<int*, CCMem> idMap("idMap", b.cells);
+    Kokkos::View<int, CCMem> counter("cnt");
+    const int nCut =
+        buildIbmOverlay<0>(CCConst(sdf), e, b.G, off, /*Dirichlet*/ 0, ov, idMap, counter,
+                           CCConst(), CCConst(), CCConst(), C3{b.n[0], b.n[1], b.n[2]}, (mreal)0.0,
+                           -1, Kokkos::View<int, CCMem>(), (mreal)1.0, (mreal)1.0, (mreal)1.0);
+    CCField mask("mask", b.cells);
+    ibmSolidMask(mask, CCConst(sdf), e, off);
+    Kokkos::fence();
+    const auto m = toHost(DV(mask));
+    auto cih = Kokkos::create_mirror_view_and_copy(Kokkos::HostSpace(), ov.cell_index);
+    std::vector<std::uint8_t> r(b.cells);
+    for (long i = 0; i < b.cells; ++i)
+      r[i] = (m[i] == 0.0) ? 1 : 0;
+    for (int t = 0; t < nCut; ++t)
+      r[cih(t)] = 0;
+    k.reg[c] = rewrap(b, r);
+  }
+  CCField cs("cs", b.cells);
+  buildCellFraction(cs, CCConst(sdf), e, b.G);
+  CCField o[3] = {CCField("ox", b.cells), CCField("oy", b.cells), CCField("oz", b.cells)};
+  buildOpenness(o[0], o[1], o[2], CCConst(sdf), e, 1.0, 1.0, 1.0, 2);
+  Kokkos::fence();
+  k.cs = rewrap(b, toHost(DV(cs)));
+  for (int c = 0; c < 3; ++c)
+    k.open[c] = rewrap(b, toHost(DV(o[c])));
+}
+
+// Colour and planes of the half-space m.(X - X0) < 0 (C = 1), X the position (inner cell x spans
+// [x, x + 1]), on the whole colour block: exact plane, no seam.
+void planeColour(Case& k, const double m[3], const double X0[3]) {
+  const Blk& b = k.b;
+  k.col.assign(b.cells3, 0.0);
+  k.pa.assign(b.cells3, 0.0);
+  for (int a = 0; a < 3; ++a)
+    k.pm[a].assign(b.cells3, 0.0);
+  for (int z = -1; z <= b.e[2]; ++z)
+    for (int y = -1; y <= b.e[1]; ++y)
+      for (int x = -1; x <= b.e[0]; ++x) {
+        const double cr[3] = {(double)(x - b.G), (double)(y - b.G), (double)(z - b.G)};
+        const double al = m[0] * (X0[0] - cr[0]) + m[1] * (X0[1] - cr[1]) + m[2] * (X0[2] - cr[2]);
+        const double C = sv::plicVolume(m[0], m[1], m[2], al);
+        const long j = b.id3(x, y, z);
+        k.col[j] = C;
+        if (C > 0.0 && C < 1.0) {
+          for (int a = 0; a < 3; ++a)
+            k.pm[a][j] = m[a];
+          k.pa[j] = al;
+        }
+      }
+}
+
+// The device side: views, the band geometry, the classes.
+struct Dev {
+  DV col, pm[3], pa, cs, v[3];
+  sv::SvByte cls, reg[3];
+  sv::SharpGeom g;
+};
+
+// Classify one case. rs = 0: no solid eligibility (the classifier as it was before WO-B1).
+Dev classify(const Case& k, int rs) {
+  const Blk& b = k.b;
+  Dev o;
+  o.col = toDev(k.col, "col");
+  o.pa = toDev(k.pa, "pa");
+  o.cs = toDev(k.cs, "cs");
+  for (int a = 0; a < 3; ++a) {
+    o.pm[a] = toDev(k.pm[a], "pm");
+    o.v[a] = DV("v", b.cells);
+    o.reg[a] = toDevByte(k.reg[a], "reg");
+  }
+  o.cls = sv::SvByte("cls", b.cells);
+  sv::SharpGeom& g = o.g;
+  for (int a = 0; a < 3; ++a) {
+    g.e[a] = b.e[a];
+    g.st[a] = b.st[a];
+    g.st3[a] = b.st3[a];
+    g.dlo[a] = -kBig;
+    g.dhi[a] = kBig;
+    g.pm[a] = o.pm[a];
+  }
+  g.d = 1;
+  g.col = o.col;
+  g.pa = o.pa;
+  g.cls = o.cls;
+  g.eps = 1e-8;
+  (void)rs;
+  sv::sharpClassify(g, o.cls);
+  Kokkos::fence();
+  return o;
+}
+
+struct Counts {
+  long k1 = 0, k1a = 0, k2 = 0, k3 = 0, info = 0, rows = 0, fits = 0, band = 0;
+  long total() const { return k1 + k2 + k3; }
+};
+
+// The three violation kinds over the owned cells (see the head of (k)).
+Counts count(const Case& k, const Dev& o) {
+  const Blk& b = k.b;
+  const sv::SharpGeom g = o.g;
+  const sv::SvByteConst r0 = o.reg[0], r1 = o.reg[1], r2 = o.reg[2];
+  const CCConst cs = o.cs, v0 = o.v[0], v1 = o.v[1], v2 = o.v[2];
+  const int G = b.G;
+  using MD = MDRange3<CCExec>;
+  const MD rng(CCExec(), {G, G, G}, {b.e[0] - G, b.e[1] - G, b.e[2] - G});
+  Counts out;
+  long rc[4] = {0, 0, 0, 0};  // k1, k1a, rows receiving, band cells
+  for (int w = 0; w < 4; ++w) {
+    long s = 0;
+    Kokkos::parallel_reduce(
+        "test::gb0_rows", rng,
+        KOKKOS_LAMBDA(int x, int y, int z, long& acc) {
+          const sv::SvByteConst R[3] = {r0, r1, r2};
+          const int q[3] = {x, y, z};
+          const long i = g.idx(q);
+          auto band = [&](long j) { return g.cls(j) != sv::kSvNone; };
+          if (w == 3) {
+            acc += band(i) ? 1 : 0;
+            return;
+          }
+          bool work = false;
+          for (int dz = -1; dz <= 1; ++dz)
+            for (int dy = -1; dy <= 1; ++dy)
+              for (int dx = -1; dx <= 1; ++dx)
+                work = work || band(i + dx + dy * g.st[1] + dz * g.st[2]);
+          for (int c = 0; c < 3; ++c) {
+            const long sc = g.st[c];
+            bool recv = band(i) || band(i - sc);
+            for (int a = 0; a < 3; ++a) {
+              if (a == c)
+                continue;
+              const long sa = g.st[a];
+              recv = recv || band(i + sa) || band(i + sa - sc) || band(i - sc) || band(i - sa) ||
+                     band(i - sa - sc);
+            }
+            const int a1 = (c == 0) ? 1 : 0, a2 = (c == 2) ? 1 : 2;
+            const FullStressRegRow row{R[c], R[a1], R[a2], sc, g.st[a1], g.st[a2]};
+            bool f[6];
+            const bool bad = !R[c](i) || !row.flags(i, f);
+            if (w == 0)
+              acc += ((recv || work) && bad) ? 1 : 0;
+            else if (w == 1)
+              acc += (recv && bad) ? 1 : 0;
+            else
+              acc += recv ? 1 : 0;
+          }
+        },
+        s);
+    rc[w] = s;
+  }
+  out.k1 = rc[0];
+  out.k1a = rc[1];
+  out.rows = rc[2];
+  out.band = rc[3];
+  long fc[4] = {0, 0, 0, 0};  // kind 2, kind 3, Cs < 1 colour reads, fits
+  for (int w = 0; w < 4; ++w) {
+    long s = 0;
+    Kokkos::parallel_reduce(
+        "test::gb0_fits", rng,
+        KOKKOS_LAMBDA(int x, int y, int z, long& acc) {
+          const int K[3] = {x, y, z};
+          if (g.cellClass(K) == sv::kSvNone)
+            return;
+          if (w == 3) {
+            acc += 1;
+            return;
+          }
+          const sv::SvByteConst R[3] = {r0, r1, r2};
+          const CCConst v[3] = {v0, v1, v2};
+          bool hit = false;
+          for (int it = 0; it < sv::kSvItems && !hit; ++it) {
+            int ra[3], rcc[3];
+            double th[3], mv[3];
+            const int nr = g.fitItem(K, it, v, ra, rcc, th, mv);
+            if (it < sv::kSvNormalItems) {
+              const int q[3] = {K[0] + it % 3 - 1, K[1] + (it / 3) % 3 - 1, K[2] + it / 9 - 1};
+              if (nr == 0)
+                continue;
+              const long j = g.idx(q);
+              if (w == 0)
+                for (int c = 0; c < 3; ++c)
+                  hit = hit || !R[c](j) || !R[c](j + g.st[c]);
+              if (w == 2)
+                hit = cs(j) != 1.0;
+              continue;
+            }
+            const int u = it - sv::kSvNormalItems, pr = u / 48, l = u % 48;
+            const int a = (pr == 2) ? 1 : 0, c = (pr == 0) ? 1 : 2, bb = 3 - a - c;
+            const int ex = (bb == 0) ? 3 : 4, ey = (bb == 1) ? 3 : 4;
+            const int kk[3] = {K[0] - 1 + l % ex, K[1] - 1 + (l / ex) % ey,
+                               K[2] - 1 + l / (ex * ey)};
+            if (w == 2) {  // the edge's colour reads (owner set, edgePhase): every in-domain edge
+              if (!g.edgeInDomain(kk, a, c))
+                continue;
+              for (int t = 0; t < 4; ++t) {
+                int p[3] = {kk[0], kk[1], kk[2]};
+                p[a] -= t & 1;
+                p[c] -= t >> 1;
+                hit = hit || (g.inDomain(p) && cs(g.idx(p)) != 1.0);
+              }
+              continue;
+            }
+            if (nr == 0)
+              continue;
+            const long j = g.idx(kk);
+            if (w == 0) {
+              hit = !R[c](j) || !R[c](j - g.st[a]) || !R[a](j) || !R[a](j - g.st[c]);
+              continue;
+            }
+            double tac = 0.0, tca = 0.0;
+            if (g.edgeLinkFractions(kk, a, c, tac, tca))
+              continue;  // owned: no edgePhase
+            int ph = -1;
+            for (int t = 0; t < 4; ++t) {
+              int p[3] = {kk[0], kk[1], kk[2]};
+              p[a] -= t & 1;
+              p[c] -= t >> 1;
+              if (!g.inDomain(p))
+                continue;
+              const double cp = g.colour(p);
+              const int f = sv::vofIsInterface(cp, g.eps) ? 2 : (cp >= 1.0 - g.eps ? 1 : 0);
+              if (f == 2 || (ph >= 0 && f != ph))
+                hit = true;
+              ph = f;
+            }
+          }
+          acc += hit ? 1 : 0;
+        },
+        s);
+    fc[w] = s;
+  }
+  out.k2 = fc[0];
+  out.k3 = fc[1];
+  out.info = fc[2];
+  out.fits = fc[3];
+  return out;
+}
+
+// Q-S9: regular nodes (owned) whose face openness is below 1.
+long openRegular(const Case& k) {
+  const Blk& b = k.b;
+  long n = 0;
+  for (int z = b.G; z < b.e[2] - b.G; ++z)
+    for (int y = b.G; y < b.e[1] - b.G; ++y)
+      for (int x = b.G; x < b.e[0] - b.G; ++x)
+        for (int c = 0; c < 3; ++c) {
+          const long i = b.id(x, y, z);
+          n += (k.reg[c][i] && k.open[c][i] < 1.0) ? 1 : 0;
+        }
+  return n;
+}
+
+// Periodic slab walls: unit normal n, period P = N/|n| (n integer), fluid 0 < s' < H = 0.7 P.
+std::vector<double> slabSdf(int N, const int nn[3], double& P) {
+  const double ln = std::sqrt((double)(nn[0] * nn[0] + nn[1] * nn[1] + nn[2] * nn[2]));
+  P = N / ln;
+  const double H = 0.7 * P;
+  std::vector<double> sdf((std::size_t)N * N * N);
+  for (int z = 0; z < N; ++z)
+    for (int y = 0; y < N; ++y)
+      for (int x = 0; x < N; ++x) {
+        double s = std::fmod((nn[0] * (x + 0.5) + nn[1] * (y + 0.5) + nn[2] * (z + 0.5)) / ln, P);
+        if (s < 0.0)
+          s += P;
+        const double np = (s < H + 0.15 * P) ? s : s - P;
+        sdf[(std::size_t)x + (std::size_t)N * (y + (std::size_t)N * z)] = std::min(np, H - np);
+      }
+  return sdf;
+}
+
+// Spheres (periodic images): sdf = min_s |X - c_s| - R_s.
+std::vector<double> spheresSdf(int N, const std::vector<std::array<double, 4>>& sp) {
+  std::vector<double> sdf((std::size_t)N * N * N, 1e30);
+  for (int z = 0; z < N; ++z)
+    for (int y = 0; y < N; ++y)
+      for (int x = 0; x < N; ++x) {
+        double& f = sdf[(std::size_t)x + (std::size_t)N * (y + (std::size_t)N * z)];
+        for (const auto& s : sp) {
+          double d[3] = {x + 0.5 - s[0], y + 0.5 - s[1], z + 0.5 - s[2]};
+          for (double& q : d)
+            q -= N * std::nearbyint(q / N);
+          f = std::min(f, std::sqrt(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]) - s[3]);
+        }
+      }
+  return sdf;
+}
+
+void unit(double v[3]) {
+  const double l = std::sqrt(v[0] * v[0] + v[1] * v[1] + v[2] * v[2]);
+  for (int a = 0; a < 3; ++a)
+    v[a] /= l;
+}
+
+struct Solid {
+  const char* name;
+  std::vector<double> sdf;
+  double X0[3], nw[3];  // a wall point and the wall normal into the fluid there
+};
+
+std::vector<Solid> battery(int N) {
+  std::vector<Solid> out;
+  const int nn[3][3] = {{1, 2, 0}, {1, 1, 1}, {2, 1, 1}};
+  const char* nm[3] = {"slab(1,2,0)", "slab(1,1,1)", "slab(2,1,1)"};
+  for (int w = 0; w < 3; ++w) {
+    Solid s;
+    s.name = nm[w];
+    double P = 0.0;
+    s.sdf = slabSdf(N, nn[w], P);
+    for (int a = 0; a < 3; ++a)
+      s.nw[a] = nn[w][a];
+    unit(s.nw);
+    const double C0 = 0.5 * N;  // the lower wall s = 0 (mod P) nearest below the box centre
+    const double sc = std::fmod(s.nw[0] * C0 + s.nw[1] * C0 + s.nw[2] * C0, P);
+    for (int a = 0; a < 3; ++a)
+      s.X0[a] = C0 - sc * s.nw[a];
+    out.push_back(s);
+  }
+  {
+    Solid s;
+    s.name = "sphere";
+    const double c[3] = {0.5 * N + 0.2, 0.5 * N - 0.1, 0.5 * N + 0.1}, R = 6.3;
+    s.sdf = spheresSdf(N, {{c[0], c[1], c[2], R}});
+    s.nw[0] = 1.0, s.nw[1] = 0.3, s.nw[2] = 0.2;
+    unit(s.nw);
+    for (int a = 0; a < 3; ++a)
+      s.X0[a] = c[a] + R * s.nw[a];
+    out.push_back(s);
+  }
+  {
+    Solid s;
+    s.name = "two spheres, gap 1.5";
+    const double R = 4.6, y = 0.5 * N + 0.1, z = 0.5 * N - 0.1;
+    const double c0 = 0.5 * N - R - 0.75, c1 = 0.5 * N + R + 0.75;
+    s.sdf = spheresSdf(N, {{c0, y, z, R}, {c1, y, z, R}});
+    s.nw[0] = 1.0, s.nw[1] = 0.0, s.nw[2] = 0.0;  // sphere 0 at the gap
+    s.X0[0] = c0 + R, s.X0[1] = y, s.X0[2] = z;
+    out.push_back(s);
+  }
+  return out;
+}
+
+// The battery; `rs` as in `classify`. Returns the summed counts, prints one line per solid.
+Counts runBattery(int rs, long* qs9) {
+  const int N = 24;
+  Counts tot;
+  *qs9 = 0;
+  for (const Solid& s : battery(N)) {
+    Case k(N);
+    solidFields(k, s.sdf);
+    *qs9 += openRegular(k);
+    double t[3] = {s.nw[1], -s.nw[0], 0.0};  // n_w x e_z: a wall tangent
+    unit(t);
+    Counts cs;
+    for (int v = 0; v < 9; ++v) {  // 3 crossing angles, then wall-parallel offsets 1..6
+      double m[3], X0[3];
+      if (v < 3) {
+        const double th = v * 22.5 * kPi / 180.0;
+        for (int a = 0; a < 3; ++a) {
+          m[a] = std::cos(th) * t[a] + std::sin(th) * s.nw[a];
+          X0[a] = s.X0[a];
+        }
+      } else {
+        for (int a = 0; a < 3; ++a) {
+          m[a] = s.nw[a];
+          X0[a] = s.X0[a] + (v - 2) * s.nw[a];
+        }
+      }
+      planeColour(k, m, X0);
+      const Counts c = count(k, classify(k, rs));
+      cs.k1 += c.k1, cs.k1a += c.k1a, cs.k2 += c.k2, cs.k3 += c.k3, cs.info += c.info;
+      cs.rows += c.rows, cs.fits += c.fits, cs.band += c.band;
+    }
+    std::printf(
+        "    G-B0 %-22s rs=%d  kind1 %6ld (sharp-sample %6ld)  kind2 %5ld  kind3 %5ld  "
+        "Cs<1 reads %5ld | band %6ld rows %6ld fits %6ld\n",
+        s.name, rs, cs.k1, cs.k1a, cs.k2, cs.k3, cs.info, cs.band, cs.rows, cs.fits);
+    tot.k1 += cs.k1, tot.k1a += cs.k1a, tot.k2 += cs.k2, tot.k3 += cs.k3, tot.info += cs.info;
+    tot.rows += cs.rows, tot.fits += cs.fits, tot.band += cs.band;
+  }
+  return tot;
+}
+
+// The S1.2 single-defect sweep; `rs` as in `classify`.
+Counts runSweep(int rs) {
+  const int N = 13;
+  Counts tot;
+  for (int kind = 0; kind < 4; ++kind) {  // non-regular u_0, u_1, u_2 node; Cs < 1 cell
+    Case k(N);
+    const Blk& b = k.b;
+    k.col.assign(b.cells3, 0.5);
+    k.pa.assign(b.cells3, 0.5);
+    for (int a = 0; a < 3; ++a)
+      k.pm[a].assign(b.cells3, a == 0 ? 1.0 : 0.0);
+    std::vector<double> cs((std::size_t)N * N * N, 1.0);
+    std::vector<std::uint8_t> reg[3];
+    for (int a = 0; a < 3; ++a)
+      reg[a].assign((std::size_t)N * N * N, 1);
+    const std::size_t ctr = (std::size_t)(N / 2) * (1 + N + (std::size_t)N * N);
+    if (kind < 3)
+      reg[kind][ctr] = 0;
+    else
+      cs[ctr] = 0.5;
+    k.cs = wrapInner(b, cs);
+    for (int a = 0; a < 3; ++a)
+      k.reg[a] = wrapInner(b, reg[a]);
+    const Counts c = count(k, classify(k, rs));
+    tot.k1 += c.k1, tot.k1a += c.k1a, tot.k2 += c.k2, tot.k3 += c.k3, tot.info += c.info;
+    tot.rows += c.rows, tot.fits += c.fits, tot.band += c.band;
+  }
+  std::printf(
+      "    G-B0 sweep 13^3 x 4 defects  rs=%d  kind1 %6ld (sharp-sample %6ld)  kind2 %5ld  "
+      "kind3 %5ld  Cs<1 reads %5ld | band %6ld rows %6ld fits %6ld\n",
+      rs, tot.k1, tot.k1a, tot.k2, tot.k3, tot.info, tot.band, tot.rows, tot.fits);
+  return tot;
+}
+
+}  // namespace gb0
+
+// (k) G-B0 on the classifier without the solid eligibility (WO-B1 step 1, the record before the
+// change): the counter must see the defect, i.e. every count of the lemma is NONZERO there.
+void testSolidClearance() {
+  long qs9 = 0;
+  const gb0::Counts bat = gb0::runBattery(0, &qs9);
+  const gb0::Counts sw = gb0::runSweep(0);
+  std::printf(
+      "  G-B0 pre-change: battery kind1/2/3 = %ld/%ld/%ld, sweep %ld/%ld/%ld; Q-S9 regular "
+      "nodes with openness < 1: %ld\n",
+      bat.k1, bat.k2, bat.k3, sw.k1, sw.k2, sw.k3, qs9);
+  CHECK(bat.k1 > 0 && bat.k2 > 0, "G-B0 counter blind on the battery (%ld/%ld)", bat.k1, bat.k2);
+  CHECK(sw.k1 > 0 && sw.k2 > 0, "G-B0 counter blind on the sweep (%ld/%ld)", sw.k1, sw.k2);
+}
+
 int main(int argc, char** argv) {
   Kokkos::initialize(argc, argv);
   {
@@ -1590,6 +2133,9 @@ int main(int argc, char** argv) {
     testReflection();
     testTieFree();
     testOwnerWeight();
+    testSolidClearance();
+    std::printf("  class digest of the SVS fields (no solid): %016llx\n",
+                (unsigned long long)clsDigest);
   }
   Kokkos::finalize();
   if (failures)
