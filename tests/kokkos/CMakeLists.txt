@@ -117,6 +117,14 @@ target_include_directories(test_full_stress PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/
 target_link_libraries(test_full_stress PRIVATE Kokkos::kokkos)
 add_test(NAME full_stress_operator COMMAND test_full_stress)
 
+# Full viscous stress next to immersed solids (doc/vof_viscous_stress_solids.md WO-A1, gate G-A0 as
+# amended by S2.3): the production transpose kernel on the solver's cut-cell regular-node masks. Modes
+# `record` / `compare <dump.npz> <rec.bin>` evaluate T on the WO-A0 state dump (G-A0(ii)).
+add_executable(test_full_stress_solids test_full_stress_solids.cpp)
+target_include_directories(test_full_stress_solids PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../../src
+                           ${PECLET_CORE_INCLUDE})
+target_link_libraries(test_full_stress_solids PRIVATE Kokkos::kokkos)
+
 # Variable-density projection: hydrostatic acid test (ratio 3 + 1e3) + uniform-rho reduction.
 add_executable(test_vardensity_projection test_vardensity_projection.cpp)
 target_include_directories(test_vardensity_projection PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../../src
