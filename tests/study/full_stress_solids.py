@@ -13,16 +13,22 @@ doc/vof_viscous_stress_solids.md (§11 G-A1..G-A4, Amendment S1; work order A0).
                  sin(pi n'/H)), body force G along t = (2, -1, 0)/sqrt5, rho uniform, advection off;
                  analytic u(n') = int_0^n' (A - G s)/mu(s) ds with u(H) = 0. N in {32, 64, 128};
                  e = max over fluid nodes |u - u_ex| / max u_ex (two node sets, see channel()); LS orders. A0 sensitivity check:
-                 e_full,old(128) >= 3 e_lap(128). After WO-A1: order(full) >= order(lap) - 0.2 and
-                 e_full(128) <= 1.5 e_lap(128).
+                 e_full,old(128) >= 3 e_lap(128) (a false premise, Amendment S2.1). After WO-A1:
+                 order(full) >= order(lap) - 0.2 and e_full(128) <= 1.5 e_lap(128); and (S2.1/S2.2)
+                 e_diff = max over the 'all' fluid nodes |u_full - u_lap| / max u_ex falls >= 1.8x from
+                 N = 32 to 64, e_diff(64) <= 2 %, and e_diff <= the old rule's e_diff at each N
+                 (1.944e-2 at N = 32, 1.137e-2 at N = 64; --ediff-old to override or extend).
   spheres  G-A3  10x mu(x) sphere array: K(dt 20) = K(dt 100) to 1e-6, steps full/laplacian <= 2;
                  D = mu_min dt/(rho h^2) = 1e4 (the FVS rotcore convention), 2000 steps, A3 no-growth
-                 (u^0 = rest); K_full/K_lap - 1 reported. The S1.4 reaction test (N 32, 64) is attempted
+                 d_n <= 2 d_0 (u^0 = rest) and (S2.4) d_2000(full) <= 2 d_2000(laplacian), d_2000 the
+                 relative d_last/d_0 of each form; K_full/K_lap - 1 reported. The S1.4 reaction test (N 32, 64) is attempted
                  and its refusal recorded.
   hashes   G-A4/G-B8  SHA-256 of u, v, w, p (and C) after 5 steps: solids + 'laplacian' (10x mu(x)
                  sphere array); solids + VoF + 'averaged' + 'laplacian' (tilted layer through a sphere
                  array, LinearMix mu and rho); solids + 'full' (the old rule; INFO, moves at WO-A1).
   dump     G-A0(ii)  the 10x mu(x) sphere array, 'full', 3 steps: the state after each step to an .npz.
+  mpi_hash / serial_hash  G-A4 (ruling R4): the same case, 'full', 3 steps, gathered global state hash
+                 under mpirun -np 1/2/4 --bind-to none (distributed) and on one serial Solver.
 
 Geometry conventions: cell units (h = 1), cell centres at i + 0.5, u[i, j, k] at (i, j + .5, k + .5).
 Rows go to --out (one JSON line each) and to stdout.
@@ -127,9 +133,17 @@ def mu_10x(N, mu0):
     return mu0 * 10.0 ** ((1.0 - np.cos(2 * np.pi * X / N)) / 2.0)
 
 
-def sphere_solver(form, mu, dt, N=32, mu0=0.1, Fb=1e-3):
+def sphere_solver(form, mu, dt, N=32, mu0=0.1, Fb=1e-3, block=None):
+    """block = (origin, size) of this rank's block under init_mpi (mu is then the global field)."""
     sdf, _ = sphere_sdf(N)
-    s = pf.Solver(N, N, N)
+    if block is None:
+        s = pf.Solver(N, N, N)
+    else:
+        (ox, oy, oz), (lx, ly, lz) = block
+        sl = np.s_[ox:ox + lx, oy:oy + ly, oz:oz + lz]
+        sdf, mu = sdf[sl], mu[sl]
+        s = pf.Solver(lx, ly, lz)
+        s.init_mpi(N, N, N)
     s.set_rho(1.0)
     s.set_mu(mu0)
     s.set_dt(dt)
@@ -281,7 +295,9 @@ def channel(form, N, mu0=0.1, G=1e-4, dt=100.0, nz=4, tol=1e-12, max_steps=20000
             act = fluid & (np.abs(prev[comp]) > 1e-12 * umax)
             n_held += int(fluid.sum() - act.sum())
             err_act = max(err_act, float(dif[act].max()))
-    return err_all / umax, n, d, capped, fin, err_act / umax, n_held
+    fl = {comp: np.repeat(((nprime(X, Y) > 0.0) & (nprime(X, Y) < H))[:, :, None], nz, axis=2)
+          for comp, (X, Y), _ in nodes}
+    return err_all / umax, n, d, capped, fin, err_act / umax, n_held, prev, fl, umax
 
 
 def ls_order(Ns, es):
@@ -291,14 +307,28 @@ def ls_order(Ns, es):
 def cmd_channel(a):
     Ns = a.channel_n
     e = {(f, w): [] for f in ("laplacian", "full") for w in ("all", "active")}
+    ediff = []
     for N in Ns:
+        fin = {}
         for form in ("laplacian", "full"):
             r = channel(form, N)
+            fin[form] = r
             e[(form, "all")].append(r[0])
             e[(form, "active")].append(r[5])
             emit({"gate": "G-A2", "case": f"{form} N={N}", "N": N, "form": form, "e_all": r[0],
                   "e_active": r[5], "held_nodes": r[6], "steps": r[1], "last_du": r[2],
                   "capped": r[3], "finite": r[4]})
+        # S2.1: the rule's own artifact, max over the 'all' fluid nodes |u_full - u_lap| / max u_ex
+        ul, uf, fl, umax = fin["laplacian"][7], fin["full"][7], fin["full"][8], fin["full"][9]
+        ed = max(float(np.abs(uf[k] - ul[k])[fl[k]].max()) for k in "uvw") / umax
+        ediff.append(ed)
+        old = a.ediff_old.get(N)
+        emit({"gate": "G-A2/S2.1", "case": f"e_diff N={N}", "N": N, "e_diff": ed, "e_diff_old": old,
+              "le_old_pass": (bool(ed <= old) if old is not None else None)})
+    if 32 in Ns and 64 in Ns:
+        e32, e64 = ediff[Ns.index(32)], ediff[Ns.index(64)]
+        emit({"gate": "G-A2/S2.1", "case": "e_diff fall 32->64", "fall": e32 / e64,
+              "e_diff_64": e64, "fall_pass": bool(e32 / e64 >= 1.8), "e64_pass": bool(e64 <= 0.02)})
     for w in ("all", "active"):
         el, ef = e[("laplacian", w)], e[("full", w)]
         row = {"gate": "G-A2", "case": f"orders nodes={w}", "Ns": Ns, "e_lap": el, "e_full": ef}
@@ -338,6 +368,7 @@ def cmd_spheres(_a):
           "dt100": res[("full", 100.0)][0] / res[("laplacian", 100.0)][0] - 1.0})
     # D = mu_min dt / (rho h^2) = 1e4 (full_stress_gates.rotcore's convention), 2000 steps, from rest
     D, steps = 1e4, 2000
+    dlast = {}
     for form in ("laplacian", "full"):
         s = sphere_solver(form, mu_10x(N, mu0), D / mu0, N, mu0, Fb)
         hist = [np.zeros((3,) + (N, N, N))]
@@ -349,11 +380,16 @@ def cmd_spheres(_a):
         fin = bool(np.isfinite(dd).all() and dd[0] > 0)
         peak = float(dd.max() / dd[0]) if fin else float("inf")
         last = float(dd[-1] / dd[0]) if fin else float("inf")
+        dlast[form] = last
         emit({"gate": "G-A3", "case": f"{form} D=1e4 {steps} steps", "dt": D / mu0,
-              "max_dn_over_d0": peak, "d_last_over_d0": last,
-              "no_growth": bool(fin and peak <= 2.0 and last <= 1e-8),
+              "max_dn_over_d0": peak, "d_last_over_d0": last, "d0": float(dd[0]) if fin else None,
+              "no_growth": bool(fin and peak <= 2.0),
               "K": mu0 * float(ref[0].mean()) / Fb})
         del hist
+    # S2.4: d_2000 <= 1e-8 d_0 replaced by d_2000(full) <= 2 d_2000(laplacian), same start
+    emit({"gate": "G-A3/S2.4", "case": f"D=1e4 d_{steps}(full) <= 2 d_{steps}(lap)",
+          "ratio": dlast["full"] / dlast["laplacian"],
+          "pass": bool(dlast["full"] <= 2.0 * dlast["laplacian"])})
     # Amendment S1.4: the reaction full vs laplacian on the 10x mu(x) array at N = 32 and 64
     for Nr in (32, 64):
         for form in ("laplacian", "full"):
@@ -405,6 +441,41 @@ def cmd_hashes(_a):
               **{f"h_{k}": sha(v)[:16] for k, v in d.items()}})
 
 
+def cmd_mpi_hash(a):
+    """G-A4 (orchestrator ruling R4 (a)): the 10x mu(x) sphere array under 'full', 3 steps, at the
+    np this runs under (mpirun -np 1/2/4 --bind-to none; distributed via init_mpi). The blocks are
+    gathered into the global arrays, so the hash is comparable across np (and with serial)."""
+    from mpi4py import MPI
+    comm = MPI.COMM_WORLD
+    N, mu0 = 32, 0.1
+    block = pf.mpi_block(N, N, N)
+    s = sphere_solver("full", mu_10x(N, mu0), 20.0, N, block=block)
+    for _ in range(3):
+        s.step()
+    loc = state(s)
+    allb = comm.gather((block, loc), root=0)
+    if comm.Get_rank() == 0:
+        g = {k: np.zeros((N, N, N)) for k in loc}
+        for ((ox, oy, oz), (lx, ly, lz)), d in allb:
+            for k in d:
+                g[k][ox:ox + lx, oy:oy + ly, oz:oz + lz] = d[k]
+        if a.dump_dir != ".":
+            os.makedirs(a.dump_dir, exist_ok=True)
+            np.savez(os.path.join(a.dump_dir, f"mpi_hash_np{comm.Get_size()}.npz"), **g)
+        emit({"gate": "G-A4/R4", "case": f"spheres10x full 3 steps np={comm.Get_size()}",
+              "hash": state_hash(g), **{f"h_{k}": sha(v)[:16] for k, v in g.items()}})
+
+
+def cmd_serial_hash(_a):
+    """The serial reference of mpi_hash: the same case on one undistributed Solver."""
+    s = sphere_solver("full", mu_10x(32, 0.1), 20.0, 32)
+    for _ in range(3):
+        s.step()
+    g = state(s)
+    emit({"gate": "G-A4/R4", "case": "spheres10x full 3 steps serial", "hash": state_hash(g),
+          **{f"h_{k}": sha(v)[:16] for k, v in g.items()}})
+
+
 def cmd_dump(a):
     """G-A0(ii) data: the 10x mu(x) sphere array under 'full' (the old rule), 3 steps; the state
     before and after every step, so that T(u^n) can be re-evaluated on each u^n."""
@@ -426,11 +497,15 @@ def cmd_dump(a):
 def main():
     global OUT
     ap = argparse.ArgumentParser()
-    ap.add_argument("cmd", nargs="+", choices=["a4", "channel", "spheres", "hashes", "dump"])
+    ap.add_argument("cmd", nargs="+", choices=["a4", "channel", "spheres", "hashes", "dump",
+                                                  "mpi_hash", "serial_hash"])
     ap.add_argument("--out", default=None)
     ap.add_argument("--dump-dir", default=".")
     ap.add_argument("--channel-n", type=int, nargs="+", default=[32, 64, 128])
+    ap.add_argument("--ediff-old", type=str, default="32:1.944e-2,64:1.137e-2",
+                    help="the old rule's e_diff per N (S2.1), 'N:value,...'")
     a = ap.parse_args()
+    a.ediff_old = {int(k): float(v) for k, v in (t.split(":") for t in a.ediff_old.split(",") if t)}
     OUT = a.out
     emit({"gate": "provenance", "cmds": a.cmd, **provenance()})
     for c in a.cmd:
