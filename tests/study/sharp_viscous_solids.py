@@ -299,7 +299,7 @@ def cmd_gb1(a):
                 emit({"gate": "G-B1", "case": f"{GB1_BASE} N={N}", **r})
                 rows[gb1_key(r)] = r
                 continue
-            for mode in ("sharp", "averaged"):
+            for mode in a.gb1_modes:
                 r = gb1_case(N, ratio, mode)
                 rows[gb1_key(r)] = r
                 emit({"gate": "G-B1", "case": f"ratio={ratio:g} N={N} {mode}", **r})
@@ -762,7 +762,7 @@ def gb5_run(variant, muR, rhoR, Dn, mode, form, steps):
 def cmd_gb5(a):
     res = {}
     for variant in a.gb5_variants:
-        for muR, rhoR in GB5_PAIRS:
+        for muR, rhoR in (GB5_PAIRS[i] for i in a.gb5_pairs):
             for Dn in a.gb5_d:
                 for mode, form in GB5_CFG:
                     r = gb5_run(variant, muR, rhoR, Dn, mode, form, a.gb5_steps)
@@ -868,6 +868,7 @@ def main():
     ap.add_argument("--dump-dir", default=".")
     ap.add_argument("--ratios", type=float, nargs="*", default=[1e-2, 1e2])
     ap.add_argument("--gb1-n", type=int, nargs="+", default=[48, 96, 192])
+    ap.add_argument("--gb1-modes", nargs="*", default=["sharp", "averaged"])
     ap.add_argument("--film", type=int, default=1)
     ap.add_argument("--kappas", type=float, nargs="+", default=[1e-2, 1e2])
     ap.add_argument("--gb2-doh", type=int, nargs="+", default=[12, 16, 24])
@@ -879,6 +880,7 @@ def main():
     ap.add_argument("--gb5-variants", nargs="+", default=["cross", "layer"])
     ap.add_argument("--gb5-d", type=float, nargs="+", default=list(GB5_DS))
     ap.add_argument("--gb5-steps", type=int, default=2000)
+    ap.add_argument("--gb5-pairs", type=int, nargs="+", default=[0, 1])  # indices into GB5_PAIRS
     ap.add_argument("--uref", type=float, default=None)
     ap.add_argument("--dyn-steps", type=int, default=2000)
     ap.add_argument("--gb4-log", default=None)
