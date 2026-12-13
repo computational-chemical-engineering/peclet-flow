@@ -89,6 +89,12 @@ KOKKOS_INLINE_FUNCTION static double ownerWeight(double g) {
 /// The compacted interfacial cells of a fit (local linear indices), the device fit's worklist.
 using SvList = Kokkos::View<long*, CCMem>;
 
+/// The static solid clearance R_s (doc/vof_viscous_stress_solids.md §4.2), cells, Chebyshev: a cell
+/// is eligible for the band iff every in-domain cell within R_s of it is clean (Cs = 1 and its six
+/// face nodes regular). 2 is the smallest radius for which the disjointness lemma §4.3 holds
+/// (Amendment S1.1; gate G-B0 measures 0 violations at 2 and a nonzero count at 1).
+constexpr int kSvSolidClearance = 2;
+
 /// The band geometry and the closure constants, by value into every kernel.
 struct SharpGeom {
   int e[3] = {0, 0, 0};     ///< solver block extents
@@ -99,7 +105,9 @@ struct SharpGeom {
   CCConst pm[3];            ///< reconstructed PLIC normals m (index space), colour block
   CCConst pa;               ///< reconstructed PLIC offsets α, colour block
   SvByteConst cls;          ///< band class, solver block
-  int dlo[3] = {0, 0, 0};   ///< in-domain cells: dlo <= x_a < dhi (solver coordinates)
+  SvByteConst elig;         ///< solid eligibility (§4.2, `sharpSolidEligible`), solver block
+  bool hasElig = false;  ///< an immersed solid exists: `elig` is bound and the classifier reads it
+  int dlo[3] = {0, 0, 0};  ///< in-domain cells: dlo <= x_a < dhi (solver coordinates)
   int dhi[3] = {0, 0, 0};
   double eps = 0.0;           ///< interfacial threshold: the wisp guard (`set_vof_interface_eps`)
   double p0 = 0.0, p1 = 0.0;  ///< LinearMix μ(f) = p0 + p1·f (internal units)
@@ -117,6 +125,10 @@ struct SharpGeom {
   KOKKOS_INLINE_FUNCTION bool inDomain(const int q[3]) const {
     return q[0] >= dlo[0] && q[0] < dhi[0] && q[1] >= dlo[1] && q[1] < dhi[1] && q[2] >= dlo[2] &&
            q[2] < dhi[2];
+  }
+  /// A cell the band may hold: in the physical domain and, with a solid, eligible (§4.2).
+  KOKKOS_INLINE_FUNCTION bool admitted(const int q[3], long i) const {
+    return inDomain(q) && (!hasElig || elig(i));
   }
   KOKKOS_INLINE_FUNCTION double colour(const int q[3]) const { return col(idx3(q)); }
   KOKKOS_INLINE_FUNCTION int cellClass(const int q[3]) const { return (int)cls(idx(q)); }
@@ -359,6 +371,44 @@ struct SharpGeom {
            k[c] <= dhi[c];
   }
 
+  /// `edgePhase`'s precondition at E_ac(k): its in-domain cells are pure and of one phase. It holds
+  /// by construction for an edge with no owner when no cell is masked; the solid eligibility
+  /// (§4.2) can break it next to the strip, where the fit then drops the edge.
+  KOKKOS_INLINE_FUNCTION bool edgeUniform(const int k[3], int a, int c) const {
+    int da[4], dc[4];
+    edgeCells(a, c, da, dc);
+    int ph = -1;
+    for (int t = 0; t < 4; ++t) {
+      int q[3] = {k[0], k[1], k[2]};
+      q[a] -= da[t];
+      q[c] -= dc[t];
+      if (!inDomain(q))
+        continue;
+      const double cq = colour(q);
+      if (vofIsInterface(cq, eps))
+        return false;
+      const int p = (cq >= 1.0 - eps) ? 1 : 0;
+      if (ph >= 0 && p != ph)
+        return false;
+      ph = p;
+    }
+    return true;
+  }
+
+  /// θ̄_ac and θ̄_ca of the fit's shear sample at E_ac(k): the owner-set means, else (no owner) the
+  /// edge's one phase (`edgePhase`). False = drop the sample: §4.2, the one new fit rule -- next to
+  /// the solid strip an unowned edge can hold masked interfacial cells (a rank loss then falls back
+  /// to τ̂ = 0, counted). Without a solid it is never false: the landed rule, bitwise.
+  KOKKOS_INLINE_FUNCTION bool edgeSampleFractions(const int k[3], int a, int c, double& tac,
+                                                  double& tca) const {
+    if (edgeLinkFractions(k, a, c, tac, tca))
+      return true;
+    if (hasElig && !edgeUniform(k, a, c))
+      return false;
+    tac = tca = edgePhase(k, a, c);
+    return true;
+  }
+
   /// The C = 1 fraction of a link at an edge with no owner: its in-domain cells are pure and of one
   /// phase (two adjacent opposite pure cells would carry a virtual plane), so the link lies in it.
   KOKKOS_INLINE_FUNCTION double edgePhase(const int k[3], int a, int c) const {
@@ -498,8 +548,8 @@ struct SharpGeom {
     if (!edgeInDomain(k, a, c))
       return 0;
     double tac = 0.0, tca = 0.0;
-    if (!edgeLinkFractions(k, a, c, tac, tca))
-      tac = tca = edgePhase(k, a, c);
+    if (!edgeSampleFractions(k, a, c, tac, tca))
+      return 0;
     const long j = idx(k);
     ra[0] = a;
     rc[0] = c;
@@ -654,7 +704,7 @@ inline void sharpClassify(const SharpGeom& gg, SvByte cls) {
       KOKKOS_LAMBDA(int x, int y, int z) {
         const int q[3] = {x, y, z};
         const long i = g.idx(q);
-        if (!g.inDomain(q)) {
+        if (!g.admitted(q, i)) {  // outside the domain, or inside the solid clearance (§4.2)
           cls(i) = kSvNone;
           return;
         }
@@ -680,6 +730,80 @@ inline void sharpClassify(const SharpGeom& gg, SvByte cls) {
           }
         cls(i) = kSvNone;
       });
+}
+
+/// Step 2 of the solid eligibility (doc/vof_viscous_stress_solids.md §4.2, §7): on the owned cells
+/// [g, e − g)³ the carrier holds clean(q) = Cs(q) == 1 ∧ ∀c reg_c(q) ∧ reg_c(q + s_c), 1.0 or 0.0;
+/// every other cell holds −1.0, so a ghost the exchange leaves unfilled is visible
+/// (`sharpSolidUnfilled`). `reg` are the full-stress regular-node masks with valid ghosts.
+inline void sharpSolidClean(const SharpGeom& gg, CCConst cs, const SvByteConst (&reg)[3], int g,
+                            CCField out) {
+  const SharpGeom geo = gg;
+  const SvByteConst r0 = reg[0], r1 = reg[1], r2 = reg[2];
+  Kokkos::deep_copy(out, -1.0);
+  Kokkos::parallel_for(
+      "peclet::flow::vof::sharp_solid_clean",
+      MDRange3<CCExec>(CCExec(), {g, g, g}, {geo.e[0] - g, geo.e[1] - g, geo.e[2] - g}),
+      KOKKOS_LAMBDA(int x, int y, int z) {
+        const int q[3] = {x, y, z};
+        const long i = geo.idx(q);
+        // the six face nodes of q (the masks are 0/1: & is the conjunction)
+        const int faces =
+            r0(i) & r0(i + geo.st[0]) & r1(i) & r1(i + geo.st[1]) & r2(i) & r2(i + geo.st[2]);
+        out(i) = (cs(i) == 1.0 && faces) ? 1.0 : 0.0;
+      });
+}
+
+/// Step 3 (§4.2, §7): on the owned cells elig(q) = AND of clean(p) over the in-domain cells p with
+/// |p − q|_∞ ≤ R (a 5×5×5 block at R = kSvSolidClearance; cells beyond a non-periodic domain face
+/// are skipped, domain walls keep their own treatment); −1.0 elsewhere. `clean` is step 2's carrier
+/// after its ghost exchange (depth ≥ R, edges and corners). R is a template parameter only so that
+/// gate G-B0 can show the lemma fails at R = 1; the solver uses kSvSolidClearance.
+template <int R = kSvSolidClearance>
+inline void sharpSolidEligible(const SharpGeom& gg, CCConst clean, int g, CCField out) {
+  const SharpGeom geo = gg;
+  Kokkos::deep_copy(out, -1.0);
+  Kokkos::parallel_for(
+      "peclet::flow::vof::sharp_solid_elig",
+      MDRange3<CCExec>(CCExec(), {g, g, g}, {geo.e[0] - g, geo.e[1] - g, geo.e[2] - g}),
+      KOKKOS_LAMBDA(int x, int y, int z) {
+        bool bad = false;  // an in-domain cell within R that is not clean
+        for (int dz = -R; dz <= R; ++dz)
+          for (int dy = -R; dy <= R; ++dy)
+            for (int dx = -R; dx <= R; ++dx) {
+              const int p[3] = {x + dx, y + dy, z + dz};
+              bad = bad | (geo.inDomain(p) & (clean(geo.idx(p)) != 1.0));
+            }
+        const int q[3] = {x, y, z};
+        out(geo.idx(q)) = bad ? 0.0 : 1.0;
+      });
+}
+
+/// Setup invariant of the lemma (Amendment S1.1: halo depth ≥ R with edge and corner exchange):
+/// the number of in-domain cells within Chebyshev distance `depth` of the owned block whose
+/// carrier still holds step 2/3's −1.0 after the ghost exchange. Must be 0.
+inline long sharpSolidUnfilled(const SharpGeom& gg, CCConst f, int g, int depth) {
+  const SharpGeom geo = gg;
+  long n = 0;
+  Kokkos::parallel_reduce(
+      "peclet::flow::vof::sharp_solid_unfilled",
+      MDRange3<CCExec>(CCExec(), {g - depth, g - depth, g - depth},
+                       {geo.e[0] - g + depth, geo.e[1] - g + depth, geo.e[2] - g + depth}),
+      KOKKOS_LAMBDA(int x, int y, int z, long& acc) {
+        const int q[3] = {x, y, z};
+        if (geo.inDomain(q) && f(geo.idx(q)) < 0.0)
+          acc += 1;
+      },
+      n);
+  return n;
+}
+
+/// Step 4 (§7): the exchanged elig carrier packed to one byte per cell (1 = eligible).
+inline void sharpSolidPack(CCConst f, SvByte elig) {
+  Kokkos::parallel_for(
+      "peclet::flow::vof::sharp_solid_pack",
+      Kokkos::RangePolicy<CCExec>(CCExec(), 0, (long)elig.extent(0)),
+      KOKKOS_LAMBDA(long i) { elig(i) = (f(i) == 1.0) ? 1 : 0; });
 }
 
 /// The device fit walks its items in chunks of `kSvChunkItems` (rows of a chunk: at most 91, the
@@ -982,15 +1106,31 @@ inline void addSharpViscousRhs(int c, CCField bb, CCConst rs, const CCConst (&v)
 /// the owner-weight ramp, τ₀ < d_t − d_min < τ₁ (§5.9).
 struct SharpCensus {
   long band = 0, virt = 0, film = 0, fallback = 0;
+  long solidExcluded = 0;  ///< §4.2: interfacial fluid cells (Cs > 0) the solid clearance masks
   long tied = 0, blended = 0;
   double tieSpread = 0.0;
   double untiedGap = std::numeric_limits<double>::infinity();
 };
 
-inline SharpCensus sharpCensus(const SharpGeom& gg, SvByteConst fb, C3 lo, C3 hi) {
+inline SharpCensus sharpCensus(const SharpGeom& gg, SvByteConst fb, C3 lo, C3 hi,
+                               CCConst cs = CCConst()) {
   const SharpGeom g = gg;
   CCExec space;
   SharpCensus out;
+  if (g.hasElig) {  // `solidExcluded`: in-domain cells with Cs > 0, interfacial colour, elig = 0
+    long s = 0;
+    Kokkos::parallel_reduce(
+        "peclet::flow::vof::sharp_census_solid",
+        MDRange3<CCExec>(space, {lo.x, lo.y, lo.z}, {hi.x, hi.y, hi.z}),
+        KOKKOS_LAMBDA(int x, int y, int z, long& acc) {
+          const int q[3] = {x, y, z};
+          const long i = g.idx(q);
+          if (g.inDomain(q) && cs(i) > 0.0 && vofIsInterface(g.colour(q), g.eps) && !g.elig(i))
+            acc += 1;
+        },
+        s);
+    out.solidExcluded = s;
+  }
   long cnt[4] = {0, 0, 0, 0};
   for (int w = 0; w < 4; ++w) {
     long s = 0;

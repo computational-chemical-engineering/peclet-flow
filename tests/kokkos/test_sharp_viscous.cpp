@@ -1606,11 +1606,12 @@ void testPatch() {
 //           `k1a` is the sharp-sample part alone, the derivation-checker's first count;
 //   kind 2  fits (owned band cells) whose `fitItem` reads a non-regular velocity node;
 //   kind 3  fits whose `fitItem` takes `edgePhase` (a returned shear item with no owner) on an
-//           edge whose in-domain cells are not all pure and of one phase;
+//           edge whose in-domain cells are not all pure and of one phase (info: the shear items the
+//           fit's guard drops, `guard drops` -- kind 3 without the guard);
 //   info    fits reading the colour of a cell with Cs < 1 (the checker's third count), and
 //           (Q-S9) regular nodes whose face openness (`buildOpenness`, order 2) is below 1.
 // The battery: oblique plane walls (periodic slabs, normals (1,2,0), (1,1,1), (2,1,1)), one sphere,
-// and two spheres 1.5 cells apart, N = 24; the interface a plane crossing the wall at 0, 22.5 and
+// and two spheres 1.5 cells apart, N = 48; the interface a plane crossing the wall at 0, 22.5 and
 // 45 deg from the wall normal's tangent (m = cos t . t_w + sin t . n_w through a wall point), and a
 // wall-parallel plane at 1 to 6 cells from the wall (the film between them is C = 1). The regular-
 // node masks and Cs are built the way the solver builds them (buildIbmOverlay<0> + ibmSolidMask at
@@ -1741,11 +1742,33 @@ void planeColour(Case& k, const double m[3], const double X0[3]) {
 // The device side: views, the band geometry, the classes.
 struct Dev {
   DV col, pm[3], pa, cs, v[3];
-  sv::SvByte cls, reg[3];
+  sv::SvByte cls, reg[3], elig;
   sv::SharpGeom g;
 };
 
-// Classify one case. rs = 0: no solid eligibility (the classifier as it was before WO-B1).
+long unfilledBefore = 0, unfilledAfter = 0;  // the S1.1 ghost check, before / after the fill
+
+// The solid eligibility the way buildSharpSolidEligibility forms it (production kernels; the
+// single periodic block's property-ghost fill is the host wrap).
+template <int R>
+sv::SvByte eligibility(const Blk& b, const sv::SharpGeom& g, DV cs, const sv::SvByte (&reg)[3]) {
+  DV tmp("clean", b.cells), tmp2("elig", b.cells);
+  const sv::SvByteConst rr[3] = {reg[0], reg[1], reg[2]};
+  sv::sharpSolidClean(g, CCConst(cs), rr, b.G, tmp);
+  unfilledBefore += sv::sharpSolidUnfilled(g, CCConst(tmp), b.G, b.G);
+  tmp = toDev(rewrap(b, toHost(tmp)), "clean");
+  unfilledAfter += sv::sharpSolidUnfilled(g, CCConst(tmp), b.G, b.G);
+  sv::sharpSolidEligible<R>(g, CCConst(tmp), b.G, tmp2);
+  tmp2 = toDev(rewrap(b, toHost(tmp2)), "elig");
+  unfilledAfter += sv::sharpSolidUnfilled(g, CCConst(tmp2), b.G, b.G);
+  sv::SvByte el("elig", b.cells);
+  sv::sharpSolidPack(CCConst(tmp2), el);
+  Kokkos::fence();
+  return el;
+}
+
+// Classify one case. rs = 0: no solid eligibility (the classifier as it was before WO-B1); rs = 2:
+// the solver's clearance; rs = 1: the sensitivity check of S1.2.
 Dev classify(const Case& k, int rs) {
   const Blk& b = k.b;
   Dev o;
@@ -1772,14 +1795,18 @@ Dev classify(const Case& k, int rs) {
   g.pa = o.pa;
   g.cls = o.cls;
   g.eps = 1e-8;
-  (void)rs;
+  if (rs > 0) {
+    o.elig = (rs == 1) ? eligibility<1>(b, g, o.cs, o.reg) : eligibility<2>(b, g, o.cs, o.reg);
+    g.elig = o.elig;
+    g.hasElig = true;
+  }
   sv::sharpClassify(g, o.cls);
   Kokkos::fence();
   return o;
 }
 
 struct Counts {
-  long k1 = 0, k1a = 0, k2 = 0, k3 = 0, info = 0, rows = 0, fits = 0, band = 0;
+  long k1 = 0, k1a = 0, k2 = 0, k3 = 0, info = 0, rows = 0, fits = 0, band = 0, drops = 0;
   long total() const { return k1 + k2 + k3; }
 };
 
@@ -1841,8 +1868,8 @@ Counts count(const Case& k, const Dev& o) {
   out.k1a = rc[1];
   out.rows = rc[2];
   out.band = rc[3];
-  long fc[4] = {0, 0, 0, 0};  // kind 2, kind 3, Cs < 1 colour reads, fits
-  for (int w = 0; w < 4; ++w) {
+  long fc[5] = {0, 0, 0, 0, 0};  // kind 2, kind 3, Cs < 1 colour reads, fits, guard drops
+  for (int w = 0; w < 5; ++w) {
     long s = 0;
     Kokkos::parallel_reduce(
         "test::gb0_fits", rng,
@@ -1856,8 +1883,25 @@ Counts count(const Case& k, const Dev& o) {
           }
           const sv::SvByteConst R[3] = {r0, r1, r2};
           const CCConst v[3] = {v0, v1, v2};
+          // edgePhase's precondition, transcribed: the edge's in-domain cells pure, one phase
+          auto uniform = [&](const int kk[3], int a, int c) {
+            int ph = -1;
+            for (int t = 0; t < 4; ++t) {
+              int p[3] = {kk[0], kk[1], kk[2]};
+              p[a] -= t & 1;
+              p[c] -= t >> 1;
+              if (!g.inDomain(p))
+                continue;
+              const double cp = g.colour(p);
+              const int f = sv::vofIsInterface(cp, g.eps) ? 2 : (cp >= 1.0 - g.eps ? 1 : 0);
+              if (f == 2 || (ph >= 0 && f != ph))
+                return false;
+              ph = f;
+            }
+            return true;
+          };
           bool hit = false;
-          for (int it = 0; it < sv::kSvItems && !hit; ++it) {
+          for (int it = 0; it < sv::kSvItems && (w == 4 || !hit); ++it) {
             int ra[3], rcc[3];
             double th[3], mv[3];
             const int nr = g.fitItem(K, it, v, ra, rcc, th, mv);
@@ -1889,6 +1933,13 @@ Counts count(const Case& k, const Dev& o) {
               }
               continue;
             }
+            if (w == 4) {  // an unowned in-domain edge whose cells are not uniform: the fit's guard
+              double t0 = 0.0, t1 = 0.0;
+              if (g.edgeInDomain(kk, a, c) && !g.edgeLinkFractions(kk, a, c, t0, t1) &&
+                  !uniform(kk, a, c))
+                acc += 1;  // per edge, not per fit
+              continue;
+            }
             if (nr == 0)
               continue;
             const long j = g.idx(kk);
@@ -1899,21 +1950,10 @@ Counts count(const Case& k, const Dev& o) {
             double tac = 0.0, tca = 0.0;
             if (g.edgeLinkFractions(kk, a, c, tac, tca))
               continue;  // owned: no edgePhase
-            int ph = -1;
-            for (int t = 0; t < 4; ++t) {
-              int p[3] = {kk[0], kk[1], kk[2]};
-              p[a] -= t & 1;
-              p[c] -= t >> 1;
-              if (!g.inDomain(p))
-                continue;
-              const double cp = g.colour(p);
-              const int f = sv::vofIsInterface(cp, g.eps) ? 2 : (cp >= 1.0 - g.eps ? 1 : 0);
-              if (f == 2 || (ph >= 0 && f != ph))
-                hit = true;
-              ph = f;
-            }
+            hit = !uniform(kk, a, c);
           }
-          acc += hit ? 1 : 0;
+          if (w != 4)
+            acc += hit ? 1 : 0;
         },
         s);
     fc[w] = s;
@@ -1922,6 +1962,7 @@ Counts count(const Case& k, const Dev& o) {
   out.k3 = fc[1];
   out.info = fc[2];
   out.fits = fc[3];
+  out.drops = fc[4];
   return out;
 }
 
@@ -2030,7 +2071,7 @@ std::vector<Solid> battery(int N) {
 
 // The battery; `rs` as in `classify`. Returns the summed counts, prints one line per solid.
 Counts runBattery(int rs, long* qs9) {
-  const int N = 24;
+  const int N = 48;  // slab gaps of 14 to 19 cells: the band reaches beyond the clearance strips
   Counts tot;
   *qs9 = 0;
   for (const Solid& s : battery(N)) {
@@ -2057,14 +2098,14 @@ Counts runBattery(int rs, long* qs9) {
       planeColour(k, m, X0);
       const Counts c = count(k, classify(k, rs));
       cs.k1 += c.k1, cs.k1a += c.k1a, cs.k2 += c.k2, cs.k3 += c.k3, cs.info += c.info;
-      cs.rows += c.rows, cs.fits += c.fits, cs.band += c.band;
+      cs.rows += c.rows, cs.fits += c.fits, cs.band += c.band, cs.drops += c.drops;
     }
     std::printf(
         "    G-B0 %-22s rs=%d  kind1 %6ld (sharp-sample %6ld)  kind2 %5ld  kind3 %5ld  "
-        "Cs<1 reads %5ld | band %6ld rows %6ld fits %6ld\n",
-        s.name, rs, cs.k1, cs.k1a, cs.k2, cs.k3, cs.info, cs.band, cs.rows, cs.fits);
+        "Cs<1 reads %5ld | band %6ld rows %6ld fits %6ld guard drops %ld\n",
+        s.name, rs, cs.k1, cs.k1a, cs.k2, cs.k3, cs.info, cs.band, cs.rows, cs.fits, cs.drops);
     tot.k1 += cs.k1, tot.k1a += cs.k1a, tot.k2 += cs.k2, tot.k3 += cs.k3, tot.info += cs.info;
-    tot.rows += cs.rows, tot.fits += cs.fits, tot.band += cs.band;
+    tot.rows += cs.rows, tot.fits += cs.fits, tot.band += cs.band, tot.drops += cs.drops;
   }
   return tot;
 }
@@ -2094,29 +2135,43 @@ Counts runSweep(int rs) {
       k.reg[a] = wrapInner(b, reg[a]);
     const Counts c = count(k, classify(k, rs));
     tot.k1 += c.k1, tot.k1a += c.k1a, tot.k2 += c.k2, tot.k3 += c.k3, tot.info += c.info;
-    tot.rows += c.rows, tot.fits += c.fits, tot.band += c.band;
+    tot.rows += c.rows, tot.fits += c.fits, tot.band += c.band, tot.drops += c.drops;
   }
   std::printf(
       "    G-B0 sweep 13^3 x 4 defects  rs=%d  kind1 %6ld (sharp-sample %6ld)  kind2 %5ld  "
-      "kind3 %5ld  Cs<1 reads %5ld | band %6ld rows %6ld fits %6ld\n",
-      rs, tot.k1, tot.k1a, tot.k2, tot.k3, tot.info, tot.band, tot.rows, tot.fits);
+      "kind3 %5ld  Cs<1 reads %5ld | band %6ld rows %6ld fits %6ld guard drops %ld\n",
+      rs, tot.k1, tot.k1a, tot.k2, tot.k3, tot.info, tot.band, tot.rows, tot.fits, tot.drops);
   return tot;
 }
 
 }  // namespace gb0
 
-// (k) G-B0 on the classifier without the solid eligibility (WO-B1 step 1, the record before the
-// change): the counter must see the defect, i.e. every count of the lemma is NONZERO there.
+// (k) G-B0: with the static clearance R_s = kSvSolidClearance every count is 0 on the battery and
+// on the sweep, while the sweep at R_s = 1 counts violations (the sensitivity of S1.2). Without
+// solids the class bytes of every SVS test field are those of the pre-change classifier (the
+// digest recorded by WO-B1 step 1, e1ac3dc). The S1.1 ghost check sees an unfilled carrier.
 void testSolidClearance() {
+  static_assert(sv::kSvSolidClearance == 2, "G-B0 is written for R_s = 2");
   long qs9 = 0;
-  const gb0::Counts bat = gb0::runBattery(0, &qs9);
-  const gb0::Counts sw = gb0::runSweep(0);
+  const gb0::Counts bat0 = gb0::runBattery(0, &qs9);  // no eligibility: the counter is not blind
+  const gb0::Counts bat = gb0::runBattery(2, &qs9);
+  const gb0::Counts sw2 = gb0::runSweep(2);
+  const gb0::Counts sw1 = gb0::runSweep(1);
   std::printf(
-      "  G-B0 pre-change: battery kind1/2/3 = %ld/%ld/%ld, sweep %ld/%ld/%ld; Q-S9 regular "
-      "nodes with openness < 1: %ld\n",
-      bat.k1, bat.k2, bat.k3, sw.k1, sw.k2, sw.k3, qs9);
-  CHECK(bat.k1 > 0 && bat.k2 > 0, "G-B0 counter blind on the battery (%ld/%ld)", bat.k1, bat.k2);
-  CHECK(sw.k1 > 0 && sw.k2 > 0, "G-B0 counter blind on the sweep (%ld/%ld)", sw.k1, sw.k2);
+      "  G-B0 R_s=2: battery kind1/2/3 = %ld/%ld/%ld (band %ld), sweep %ld/%ld/%ld; R_s=1 "
+      "sweep %ld/%ld/%ld (sharp-sample %ld, Cs<1 reads %ld); Q-S9 regular nodes with "
+      "openness < 1: %ld; unfilled carrier cells before/after the fill: %ld/%ld\n",
+      bat.k1, bat.k2, bat.k3, bat.band, sw2.k1, sw2.k2, sw2.k3, sw1.k1, sw1.k2, sw1.k3, sw1.k1a,
+      sw1.info, qs9, gb0::unfilledBefore, gb0::unfilledAfter);
+  std::printf("  G-B0 without the clearance: battery kind1/2/3 = %ld/%ld/%ld\n", bat0.k1, bat0.k2,
+              bat0.k3);
+  CHECK(bat0.k1 > 0 && bat0.k2 > 0, "G-B0 counter blind on the battery");
+  CHECK(bat.total() == 0, "G-B0 battery violations %ld/%ld/%ld", bat.k1, bat.k2, bat.k3);
+  CHECK(bat.band > 0, "G-B0 battery: the band is empty");
+  CHECK(sw2.total() == 0, "G-B0 sweep violations at R_s = 2: %ld/%ld/%ld", sw2.k1, sw2.k2, sw2.k3);
+  CHECK(sw1.total() > 0, "G-B0 sweep blind at R_s = 1");
+  CHECK(gb0::unfilledBefore > 0 && gb0::unfilledAfter == 0, "S1.1 ghost check (%ld/%ld)",
+        gb0::unfilledBefore, gb0::unfilledAfter);
 }
 
 int main(int argc, char** argv) {
@@ -2136,6 +2191,9 @@ int main(int argc, char** argv) {
     testSolidClearance();
     std::printf("  class digest of the SVS fields (no solid): %016llx\n",
                 (unsigned long long)clsDigest);
+    CHECK(clsDigest == 0x1e926bf13441dab6ULL,
+          "no solid: classes differ from the pre-change "
+          "classifier (WO-B1 step 1 digest 1e926bf13441dab6)");
   }
   Kokkos::finalize();
   if (failures)

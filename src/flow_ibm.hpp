@@ -2059,6 +2059,10 @@ class Solver {
   // planes of the current colour (reconstructed here unless the curvature cascade just did) and
   // the band classes (§5.2, §7, Q9).
   void sharpViscousGeometry();
+  // doc/vof_viscous_stress_solids.md §4.2, §7: the solid eligibility svElig_ of the static
+  // clearance R_s = kSvSolidClearance, from Cs (vofCs_) and the full-stress regular-node masks, two
+  // property-ghost exchanges; once per geometry build (svEligDirty_), from sharpViscousGeometry.
+  void buildSharpSolidEligibility();
   // After fullStressPrelude(): the tau_hat / D_nn fit on u^n over the owned cells, then their ghost
   // exchange (§7). Skipped when mu is globally uniform.
   void sharpViscousFit();
@@ -5558,6 +5562,8 @@ class Solver {
   bool sharpAutoNotice_ = false;     // the one-time AUTO-fallback notice was printed
   vof::SharpGeom sharpGeom_;  // this step's band geometry (views into the colour/plane blocks)
   vof::SvByte svCls_, svFb_;  // band class / fit-fallback flag, 1 B/cell each
+  vof::SvByte svElig_;        // solid eligibility (§4.2 of vof_viscous_stress_solids), 1 B/cell
+  bool svEligDirty_ = true;   // svElig_ needs a rebuild (geometry built)
   CCField svFit_;             // tau_hat x 3 then D_nn, 4 n contiguous (one exchange, §7) ...
   CCField svTau_[3], svDnn_;  // ... and its four n-subviews, dense (§12 Q2)
   vof::SvList svList_;        // the fit's worklist of interfacial cells (8 B/cell)

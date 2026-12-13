@@ -275,6 +275,10 @@ void Solver<Grid>::buildFullStressRegMasks() {
     Kokkos::parallel_for(
         "peclet::flow::full_stress_reg_cut", Kokkos::RangePolicy<CCExec>(space, 0, C[c].nCut),
         KOKKOS_LAMBDA(int k) { tmp(ov.cell_index(k)) = 0.0; });
+    // The Neumann copy at a non-periodic domain face (fillPropGhosts: type 1) is a condition of
+    // the disjointness lemma of the sharp solid clearance (doc/vof_viscous_stress_solids.md §4.3,
+    // Amendment S1.1): the fits and the first-layer rows read these ghosts; raw ghost defects
+    // there would break it. Keep the copy.
     fillPropGhosts(tmp, /*edges=*/true);
     RegMask r = fsReg_[c];
     Kokkos::parallel_for(
@@ -828,8 +832,79 @@ void Solver<Grid>::sharpViscousGeometry() {
   g.gm = gm;
   for (int a = 0; a < 3; ++a)
     g.ell[a] = gm.h[a];
+  // doc/vof_viscous_stress_solids.md §4.2: a solid masks the band within the static clearance.
+  if (hasSolid_ && svEligDirty_)
+    buildSharpSolidEligibility();
+  g.elig = svElig_;
+  g.hasElig = hasSolid_;
   vof::sharpClassify(g, svCls_);
   svRhsN_ = vof::sharpRhsCompact(g, G, svRhsList_);
+}
+
+template <class Grid>
+void Solver<Grid>::buildSharpSolidEligibility() {
+  // doc/vof_viscous_stress_solids.md §7 (b). The conditions of the lemma §4.3 (Amendment S1.1),
+  // asserted here: ghost depth >= R_s with edge AND corner exchange (checked on the carriers
+  // themselves below) and every block at least G cells thick on each axis.
+  static_assert(G >= vof::kSvSolidClearance,
+                "the sharp solid clearance reads clean(p) at ghost depth kSvSolidClearance");
+  long minExt = std::min({(long)nx_, (long)ny_, (long)nz_});
+#ifdef PECLET_FLOW_MPI
+  if (distributed_)
+    for (const auto& sz : dec_->sizes())
+      for (int k = 0; k < 3; ++k)
+        minExt = std::min(minExt, (long)sz[k]);
+#endif
+  if (minExt < G)
+    throw std::logic_error(
+        "peclet::flow internal: the sharp solid clearance needs every block >= 2 cells thick on "
+        "each axis (doc/vof_viscous_stress_solids.md Amendment S1.1)");
+  if (vofCs_.extent(0) != (std::size_t)n_)  // Q-S10: no substitute predicate
+    throw std::logic_error(
+        "peclet::flow internal: the sharp solid clearance needs the V5a cell fluid fraction "
+        "(vofCs_) whenever VoF and an immersed solid coexist (doc/vof_viscous_stress_solids.md "
+        "§7)");
+  if (regDirty_)
+    buildFullStressRegMasks();  // idempotent; the order of the two builds is not assumed
+  CCExec space;
+  const std::size_t n = (std::size_t)n_;
+  // Transient double carriers for the property-ghost exchange (GridHalo<double>), freed on return.
+  CCField tmp(
+      Kokkos::view_alloc(space, "peclet::flow::sharp_clean_tmp", Kokkos::WithoutInitializing), n);
+  CCField tmp2(
+      Kokkos::view_alloc(space, "peclet::flow::sharp_elig_tmp", Kokkos::WithoutInitializing), n);
+  const vof::SharpGeom& g = sharpGeom_;
+  const vof::SvByteConst reg[3] = {fsReg_[0], fsReg_[1], fsReg_[2]};
+  // An in-domain carrier cell within depth G of the owned block left unfilled by the exchange
+  // (-1.0) would mean the halo lacks the depth, the edges or the corners the lemma needs.
+  auto unfilled = [&](CCField f) {
+    long bad = vof::sharpSolidUnfilled(g, CCConst(f), G, G);
+#ifdef PECLET_FLOW_MPI
+    if (distributed_) {
+      long gb = 0;
+      MPI_Allreduce(&bad, &gb, 1, MPI_LONG, MPI_SUM, comm_);
+      bad = gb;
+    }
+#endif
+    if (bad > 0)
+      throw std::logic_error(
+          "peclet::flow internal: the sharp solid clearance's ghost exchange left " +
+          std::to_string(bad) +
+          " in-domain cells unfilled; it needs depth >= 2 with edges and corners "
+          "(doc/vof_viscous_stress_solids.md Amendment S1.1)");
+  };
+  vof::sharpSolidClean(g, CCConst(vofCs_), reg, G, tmp);  // 2. clean on owned cells
+  fillPropGhosts(tmp, /*edges=*/true);
+  unfilled(tmp);
+  vof::sharpSolidEligible<vof::kSvSolidClearance>(g, CCConst(tmp), G, tmp2);  // 3. elig
+  fillPropGhosts(tmp2, /*edges=*/true);
+  unfilled(tmp2);
+  if (svElig_.extent(0) != n)
+    svElig_ = vof::SvByte(
+        Kokkos::view_alloc(space, "peclet::flow::sharp_elig", Kokkos::WithoutInitializing), n);
+  vof::sharpSolidPack(CCConst(tmp2), svElig_);  // 4. one byte per cell, persistent
+  space.fence();                                // the carriers are released on return
+  svEligDirty_ = false;
 }
 
 template <class Grid>
@@ -875,7 +950,8 @@ template <class Grid>
 vof::SharpCensus Solver<Grid>::vofViscousInterfaceCensus() const {
   if (!sharpActive_ || svCls_.extent(0) != (std::size_t)n_)
     return vof::SharpCensus{};
-  return vof::sharpCensus(sharpGeom_, svFb_, C3{G, G, G}, C3{e_.x - G, e_.y - G, e_.z - G});
+  return vof::sharpCensus(sharpGeom_, svFb_, C3{G, G, G}, C3{e_.x - G, e_.y - G, e_.z - G},
+                          CCConst(vofCs_));
 }
 
 template <class Grid>
