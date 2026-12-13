@@ -57,6 +57,7 @@ inline void bindDiagnosticsSharpViscous(C& cls) {
         d["max_tie_spread"] = c.tieSpread;
         d["min_untied_gap"] = c.untiedGap;
         d["blended_edges"] = c.blended;
+        d["num_solid_excluded_cells"] = c.solidExcluded;
         return d;
       },
       "The sharp interface band of the last step, LOCAL to this rank (sum over ranks "
@@ -72,8 +73,10 @@ inline void bindDiagnosticsSharpViscous(C& cls) {
       "to a candidate outside the plateau; inf if none) and 'blended_edges' (band edges with "
       "a candidate on the owner-weight ramp, 1e-6 to 1e-5 cells beyond the closest, which "
       "enters the edge's weighted mean with a partial weight) -- INFO, not a defect signal; "
-      "take max/min over ranks yourself. All zero (gap inf) while the sharp interface is "
-      "inactive.");
+      "take max/min over ranks yourself. 'num_solid_excluded_cells' (interfacial fluid cells, "
+      "Cs > 0, that the 2-cell solid clearance hands to the averaged stress; 0 without an "
+      "immersed solid; sum over ranks yourself). All zero (gap inf) while the sharp interface "
+      "is inactive.");
   cls.def(
       "vof_viscous_interface_fit",
       [](D& diag) {
