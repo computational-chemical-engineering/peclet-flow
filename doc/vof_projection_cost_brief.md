@@ -69,7 +69,7 @@ launches, mgmeanr+mgmeans 5.6 / 44, mgdot 3.5 / 20, prolong 2.7 / 30, cc_residua
 1.4, restrict 0.9, mgpcg_update 0.8, mg_bottom_direct 1.9 / 10, operator rebuild: rho_coeff 0.5,
 cc_build_op 0.5, rhs_var 1.8, correct_var 0.45); momentum 10.6 (vmg_resid 3.6, ibm_build_diff_var
 3.5, ibm_rbgs 2.9, bc_vel 2.3 / 47, vmg_maxabs + maxabsdiff 1.1); host deep copies 1.8 / 11 and
-zero-memsets 1.2 / 62 (sites: `precondVcycle` z = 0 per iteration; `block_exchange.hpp:253` per VoF
+zero-memsets 1.2 / 62 (sites: `precondVcycle` z = 0 per iteration; `block_exchange.hpp:248` per VoF
 block; Krylov/VMG staging copies `:1929/:1937/:1949/:2048/:2050`, `mac_velocity_mg.hpp:741-742`).
 Spread placement (12 CCDs) is 10 % faster than contiguous → the step is memory-bandwidth bound.
 Raw: `~/Codes/bubble_column_perf/s1/summary_kprof.txt`, `summary_main.txt`.
