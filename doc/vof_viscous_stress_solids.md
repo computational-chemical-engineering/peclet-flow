@@ -604,3 +604,31 @@ WO-A0 (harness `tests/study/full_stress_solids.py`, 0acf43a; numbers in `organiz
 
 WO-A0 is accepted with these amendments: item 1 of its acceptance passed, item 2 is superseded by S2.1, and item 3
 is met (hashes and dump bitwise over 3 runs).
+
+## Amendment S3 (coordinator, 2026-12-13): G-B open points ruled before any sharp run
+
+WO-G (harness `tests/study/sharp_viscous_solids.py`, 7a46fcf; smoke numbers in `organize/LOG.md`) found one false
+premise and six readings that §11 leaves open. The rulings below are binding; everything else in §11 stands.
+
+1. **G-B1 order bar re-based (false premise).** S2.1 showed the staircase channel is wall-limited first order for
+   every form ('laplacian' 0.98), so "sharp L∞ order ≥ 1.7" cannot be met by any form. Re-based before any sharp
+   run: **order(sharp) ≥ order(laplacian, ratio 1, same channel) − 0.2.** The discriminating bar stays
+   e_sharp(192) ≤ 0.5·e_averaged(192) (smoke: averaged 0.36 at N = 48 against 0.039 at ratio 1, so the interface
+   error dominates 'averaged'). Also reported: e_sharp − e_ratio1 per N (the interface part). The census, fallback
+   and film-variant bars are unchanged.
+2. **G-B2 reading confirmed.** Drop centre at the G-SV2 vertex L/2; solid centre 2.75R away along −(1,2,0)/√5;
+   force zero-mean over the whole box (G-SV2 literal; the same set-up for both modes). Each mode's Richardson error
+   is taken against **its own** 3-level fit (the gate bar); the error against sharp's U_∞ is reported only.
+3. **G-B3 control bar.** The point is "sharp is inert at ratio 1": **M(sharp, ratio 1) bitwise equal to
+   M(averaged, ratio 1).** Against 'laplacian' without VoF (a different projection path): relative difference
+   ≤ 1e-12 (smoke at N = 16: 2.1e-22 absolute, round-off).
+4. **G-B3 dynamic smoke (reported only).** G as in the static case; U_ref = mean u_y of the frozen N = 32 run;
+   σ = μ_l·U_ref/1e-3 (Ca = 1e-3); static contact angle 60° through the existing wetting API (no dynamic
+   contact-line model); dt from the driver's usual capillary + CFL rule as in `tests/study/vof_wetting_dynamic.py`;
+   D_hi logged.
+5. **G-B5 geometry.** The slab is G-A2's periodic slab construction (normal (1,2,0)/√5, period P = N/√5 cells along
+   n, solid thickness 0.3P) overlaid on the G-SV9(b) box as it is (its boundaries kept; the slab SDF is clipped by
+   them). "Wall-parallel layer at offset 4 cells": the G-SV9(b) plane interface is replaced by a plane parallel to
+   the slab surface, 4 cells from it inside the fluid gap, with phase A between the solid and the plane.
+6. **G-B4 spread.** μ is uniform, so 'auto' ≡ 'averaged' by construction: the spread row is **NOT APPLICABLE
+   (inert)** and is not run. Jurin as written.
