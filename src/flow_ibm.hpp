@@ -1379,6 +1379,17 @@ class Solver {
                                                     const std::vector<double>& v,
                                                     const std::vector<double>& w,
                                                     const std::vector<double>& p);
+  // A7 steady (route C, Amendment T): the device side of steadyResidual for SteadyStokes, defined
+  // in flow_ibm_steady.hpp (A7-owned). steadyRequireScope throws, naming the first feature outside
+  // steadyResidual's scope. steadyResidualLive runs steadyResidual's kernel sequence on the LIVE
+  // fields (C[c].u, P_; u^n = u) into `out`: nothing restored, no host transfer, the momentum
+  // operator must be current (no set_rho/set_mu/set_dt since the last step or steadyResidual).
+  // steadyAccess: read-only views of that operator, the geometry, properties, metric, partition.
+  struct SteadyResidualOut;
+  struct SteadyAccess;
+  void steadyRequireScope(const char* who) const;
+  void steadyResidualLive(const SteadyResidualOut& out);
+  SteadyAccess steadyAccess() const;
 
 
   // Residual of the volume-averaged continuity, max|div(open*eps*u) + d(eps)/dt| — the quantity the
@@ -5735,6 +5746,7 @@ using IbmSolver = Solver<Staggered>;
 #include "flow_ibm_bc.hpp"
 #include "flow_ibm_mpi.hpp"
 #include "flow_ibm_diagnostics.hpp"
+#include "flow_ibm_steady.hpp"
 #include "policy.hpp"
 #endif  // PECLET_FLOW_INSTANTIATING
 
