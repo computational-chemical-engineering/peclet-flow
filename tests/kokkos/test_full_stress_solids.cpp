@@ -469,6 +469,42 @@ int cmdCompare(const std::string& npz, const std::string& rec) {
   return failures ? 1 : 0;
 }
 
+// The S1.3 debug check (countMuRefViolations, run by the solver under !NDEBUG): 0 violations on
+// this geometry, and >= 1 once a sentinel is planted in a cell mu* reads on an incomplete row.
+void muRefCheck(const Block& b, const std::vector<double>& muInner,
+                const std::vector<std::uint8_t>* reg) {
+  RegConst rr[3];
+  for (int a = 0; a < 3; ++a) {
+    RegMask r("reg", b.cells);
+    auto m = Kokkos::create_mirror_view(r);
+    for (long i = 0; i < b.cells; ++i)
+      m(i) = reg[a][i];
+    Kokkos::deep_copy(r, m);
+    rr[a] = r;
+  }
+  auto count = [&](const std::vector<double>& muG) {
+    const CCField mu = toDev(muG, "mu");
+    double lo = 0.0, hi = 0.0;
+    muRangeFluid(CCConst(mu), rr, b.c3(), b.g, lo, hi);
+    long bad = 0;
+    for (int c = 0; c < 3; ++c)
+      bad += countMuRefViolations(c, CCConst(mu), rr, b.c3(), b.g, false, lo, hi);
+    return bad;
+  };
+  std::vector<double> muG = b.wrap(muInner);
+  const long clean = count(muG);
+  long first = -1;  // the first incomplete u-row
+  for (long i = 0; i < b.cells && first < 0; ++i)
+    if (b.inner(i) && reg[0][i] && !rowComplete(b, reg, 0, i))
+      first = i;
+  muG[first] = -1.0;  // a solid sentinel (mu <= 0) in cell i of that row; an inner read
+  const long planted = count(muG);
+  std::printf("    S1.3 mu* check: violations %ld clean, %ld with a planted sentinel\n", clean,
+              planted);
+  check(clean == 0, "S1.3: mu* reads the fluid's mu on every incomplete row");
+  check(planted >= 1, "S1.3: the check sees a planted sentinel (sensitivity)");
+}
+
 // ---- G-A0(i) -----------------------------------------------------------------------------------
 // One geometry: count nonzero incomplete rows outside the bumped cell's stencil.
 void uniformCase(const char* name, int nx, int ny, int nz, const std::vector<double>& sdf) {
@@ -528,6 +564,7 @@ void uniformCase(const char* name, int nx, int ny, int nz, const std::vector<dou
   check(sdf[kb] >= 6.0, "the bumped cell is >= 6 cells from the solid");
   check(nInc > 0, "incomplete rows exist");
   check(nNz == 0, "G-A0(i): every incomplete row outside the bump's stencil is exactly 0.0");
+  muRefCheck(b, mu, reg);
 }
 
 int cmdUniform() {

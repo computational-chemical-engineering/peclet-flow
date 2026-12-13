@@ -638,6 +638,9 @@ struct SharpFaceProps {
       return base.beta(i, j);
     return geo.mu(f);
   }
+  // The full-stress excess-rule reference (doc/vof_viscous_stress_solids.md §3.4): the base
+  // two-cell mean, never the explicit role's zeroed cell link.
+  KOKKOS_INLINE_FUNCTION double muRef(long i) const { return base.muRef(i); }
 };
 
 /// The band classes over the WHOLE solver block (§5.2, §5.7 Q-B). Reads the colour on a 7-point

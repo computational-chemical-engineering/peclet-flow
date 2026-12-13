@@ -220,6 +220,42 @@ void Solver<Grid>::fullStressPrelude() {
   // 4. The regular-node masks of a static solid geometry, rebuilt after every geometry build.
   if (hasSolid_ && regDirty_)
     buildFullStressRegMasks();
+#ifndef NDEBUG
+  // Amendment S1.3 (doc/vof_viscous_stress_solids.md): the excess rule's mu* on incomplete rows
+  // must read the fluid's mu, never a solid sentinel or extension value. Debug builds only.
+  if (hasSolid_) {
+    const RegConst reg[3] = {fsReg_[0], fsReg_[1], fsReg_[2]};
+    double flo = 0.0, fhi = 0.0;
+    muRangeFluid(CCConst(muField_), reg, e_, G, flo, fhi);
+#ifdef PECLET_FLOW_MPI
+    if (distributed_) {
+      double g[2] = {flo, -fhi}, r[2];
+      MPI_Allreduce(g, r, 2, MPI_DOUBLE, MPI_MIN, comm_);
+      flo = r[0];
+      fhi = -r[1];
+    }
+#endif
+    long bad = 0;
+    for (int c = 0; c < 3; ++c)
+      bad += countMuRefViolations(c, CCConst(muField_), reg, e_, G,
+                                  bc_[2 * c] != 0 && touchesGlobalFace(2 * c), flo, fhi);
+#ifdef PECLET_FLOW_MPI
+    if (distributed_) {
+      long gb = 0;
+      MPI_Allreduce(&bad, &gb, 1, MPI_LONG, MPI_SUM, comm_);
+      bad = gb;
+    }
+#endif
+    if (bad > 0) {
+      std::fprintf(
+          stderr,
+          "peclet::flow full stress: %ld incomplete rows read a mu outside the fluid range "
+          "[%.17g, %.17g] for the excess-rule reference (S1.3)\n",
+          bad, flo, fhi);
+      std::abort();
+    }
+  }
+#endif
 }
 
 template <class Grid>
@@ -260,9 +296,17 @@ void Solver<Grid>::addFullStressRhsComp(int c) {
   const bool skipLo = bc_[2 * c] != 0 && touchesGlobalFace(2 * c);
   const CCConst v[3] = {CCConst(old_[0]), CCConst(old_[1]), CCConst(old_[2])};
   if (sharpActive_) {  // the band transpose with the row's own face mu, then the band terms
-    addFullStressRhs<vof::SharpFaceProps, false>(c, C[c].b, CCConst(C[c].rscale), v,
-                                                 makeSharpFaceProps(c, vof::SvRole::kExplicit), e_,
-                                                 G, u_.w[c], skipLo);
+    if (hasSolid_) {   // regular-node masks + the near-wall excess rule (vof_viscous_stress_solids
+                       // §3.4)
+      const RegConst reg[3] = {fsReg_[0], fsReg_[1], fsReg_[2]};
+      addFullStressRhs<vof::SharpFaceProps, true>(c, C[c].b, CCConst(C[c].rscale), v,
+                                                  makeSharpFaceProps(c, vof::SvRole::kExplicit), e_,
+                                                  G, u_.w[c], skipLo, reg);
+    } else {
+      addFullStressRhs<vof::SharpFaceProps, false>(c, C[c].b, CCConst(C[c].rscale), v,
+                                                   makeSharpFaceProps(c, vof::SvRole::kExplicit),
+                                                   e_, G, u_.w[c], skipLo);
+    }
     const CCConst t[3] = {CCConst(svTau_[0]), CCConst(svTau_[1]), CCConst(svTau_[2])};
     vof::addSharpViscousRhs(c, C[c].b, CCConst(C[c].rscale), v, sharpGeom_, t, CCConst(svDnn_), G,
                             u_.w[c], skipLo, svRhsList_, svRhsN_);

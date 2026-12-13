@@ -98,6 +98,12 @@ struct VarFaceProps {
       return mu(j);
     return 0.5 * (mean2(i, j) + mean2(i - msc, j - msc));
   }
+  // The reference viscosity mu* of the full-stress excess rule on an incomplete row (unknown i):
+  // the arithmetic mean of the two cells the unknown sits between, read from the row's own cells
+  // only (doc/vof_viscous_stress_solids.md §3.2/§3.4). Harmonic mu is refused with full stress.
+  KOKKOS_INLINE_FUNCTION double muRef(long i) const {
+    return haveMu ? 0.5 * (mu(i - msc) + mu(i)) : muC;
+  }
 };
 
 }  // namespace peclet::flow

@@ -1,9 +1,10 @@
 // flow — the transpose half of the full viscous stress (src/full_stress.hpp): kernel vs a host
 // oracle, and the a-priori operator gate G1 of doc/full_viscous_stress.md §13:
 //
-//   (o) the kernel against a straightforward host transcription of §5.1/§5.4 (random fields,
-//       isotropic + anisotropic metric, all-fluid + random solid mask, BC row skip): bitwise on a
-//       host backend, <= 1e-13 relative on a device backend (FMA contraction);
+//   (o) the kernel against a straightforward host transcription of §5.1/§5.4, with the
+//       near-wall excess rule on incomplete rows (doc/vof_viscous_stress_solids.md eq. 2) (random
+//       fields, isotropic + anisotropic metric, all-fluid + random solid mask, BC row skip):
+//       bitwise on a host backend, <= 1e-13 relative on a device backend (FMA contraction);
 //   (a) rigid rotation, h ratio 1 : 1 : 1 and 1 : 1.5 : 2, mu sharp (cell-sampled sphere,
 //       kappa = 0.1) and smeared (tanh, width 2h): max|L+T| <= 1e-12 max|L| and
 //       max|L| > 1e3 max|L+T| (the defect exists and is cancelled);
@@ -12,7 +13,8 @@
 //   (c) simple shear u_x = g y: T_y = w_y g' (h_y/h_x)(beta_y(i,i+s_x) - beta_y(i,i-s_x)), L_y = 0;
 //   (d) 100 random periodic (u, mu), mu ratio up to 1e3: telescoping |sum T_c| <= 1e-13 sum|T_c|,
 //       W-symmetry |<v,Tu> - <u,Tv>| <= 1e-12 |<v,Tu>|, <u,(K+-T)u> >= -1e-12 <u,Ku> with K the
-//       ibmBuildDiffusionVar bands at idiag = 0; with a random solid mask, T symmetry only;
+//       ibmBuildDiffusionVar bands at idiag = 0; with a random solid mask the symmetry is reported
+//       only (the excess rule of doc/vof_viscous_stress_solids.md §3.2 is not symmetric);
 //   (e) smooth mu and a solenoidal trigonometric u on the unit periodic cube: max-norm truncation
 //       error of (L+T) against the analytic div(2 mu D), order >= 1.9 for 32->64 and 64->128; the
 //       Laplacian alone does not converge (order < 0.5 on both pairs);
@@ -148,7 +150,8 @@ std::vector<double> kernelT(const Box& b, int c, const std::vector<double>* v, c
   return toHost(bb);
 }
 
-// Host oracle: §5.1 / §5.4 transcribed literally.
+// Host oracle: §5.1 / §5.4 transcribed literally; incomplete rows by eq. (2) of
+// doc/vof_viscous_stress_solids.md (the near-wall excess rule, WO-A1).
 std::vector<double> oracleT(const Box& b, int c, const std::vector<double>* v,
                             const std::vector<double>& mu,
                             const std::vector<std::uint8_t>* reg = nullptr, bool skipLo = false) {
@@ -185,6 +188,27 @@ std::vector<double> oracleT(const Box& b, int c, const std::vector<double>* v,
         const long i = b.idx(x, y, z);
         if (!R(c, i))
           continue;
+        if (reg) {  // doc/vof_viscous_stress_solids.md eq. (2): the excess rule on incomplete rows
+          const long s1 = b.st[a1], s2 = b.st[a2];
+          const bool fP = R(c, i + sc), fM = R(c, i - sc);
+          const bool f1p = R(c, i + s1) && R(a1, i + s1) && R(a1, i + s1 - sc);
+          const bool f1m = R(c, i - s1) && R(a1, i) && R(a1, i - sc);
+          const bool f2p = R(c, i + s2) && R(a2, i + s2) && R(a2, i + s2 - sc);
+          const bool f2m = R(c, i - s2) && R(a2, i) && R(a2, i - sc);
+          if (!(fP && fM && f1p && f1m && f2p && f2m)) {
+            const double ms = 0.5 * (mu[i - sc] + mu[i]);
+            const double nP = fP ? (beta(i, i + sc) - ms) * (v[c][i + sc] - v[c][i]) : 0.0;
+            const double nM = fM ? (beta(i - sc, i) - ms) * (v[c][i] - v[c][i - sc]) : 0.0;
+            const double p1 =
+                f1p ? (beta(i, i + s1) - ms) * (v[a1][i + s1] - v[a1][i + s1 - sc]) : 0.0;
+            const double m1 = f1m ? (beta(i, i - s1) - ms) * (v[a1][i] - v[a1][i - sc]) : 0.0;
+            const double p2 =
+                f2p ? (beta(i, i + s2) - ms) * (v[a2][i + s2] - v[a2][i + s2 - sc]) : 0.0;
+            const double m2 = f2m ? (beta(i, i - s2) - ms) * (v[a2][i] - v[a2][i - sc]) : 0.0;
+            T[i] = b.w[c] * (((nP - nM) + (p1 - m1)) + (p2 - m2));
+            continue;
+          }
+        }
         T[i] = b.w[c] * (((N(i) - N(i - sc)) + (Sp(i, a1) - Sm(i, a1))) + (Sp(i, a2) - Sm(i, a2)));
       }
   return T;
@@ -450,12 +474,13 @@ void testRandom() {
   }
   std::printf(
       "(d) 100 random periodic: telescoping %.3e (<=1e-13)  W-symmetry %.3e (<=1e-12)  "
-      "min <u,(K+-T)u>/<u,Ku> %.3e (>=-1e-12)  solid-mask symmetry %.3e (<=1e-12)\n",
+      "min <u,(K+-T)u>/<u,Ku> %.3e (>=-1e-12)  solid-mask symmetry %.3e (report only)\n",
       wTel, wSym, wEn, wSymS);
   CHECK(wTel <= 1e-13, "telescoping");
   CHECK(wSym <= 1e-12, "W-symmetry");
   CHECK(wEn >= -1e-12, "energy bound");
-  CHECK(wSymS <= 1e-12, "solid-mask symmetry");
+  // Not a check since WO-A1: the near-wall excess rule on incomplete rows uses a per-row reference
+  // mu*, which is not symmetric by design (doc/vof_viscous_stress_solids.md §3.2, Stability).
 }
 
 // --- (e) smooth convergence ---------------------------------------------------------------------

@@ -124,6 +124,7 @@ add_executable(test_full_stress_solids test_full_stress_solids.cpp)
 target_include_directories(test_full_stress_solids PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../../src
                            ${PECLET_CORE_INCLUDE})
 target_link_libraries(test_full_stress_solids PRIVATE Kokkos::kokkos)
+add_test(NAME full_stress_solids_operator COMMAND test_full_stress_solids)
 
 # Variable-density projection: hydrostatic acid test (ratio 3 + 1e3) + uniform-rho reduction.
 add_executable(test_vardensity_projection test_vardensity_projection.cpp)
