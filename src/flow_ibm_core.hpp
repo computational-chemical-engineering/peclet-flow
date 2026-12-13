@@ -1057,6 +1057,12 @@ long Solver<Grid>::strideOf(int c) const {
 
 template <class Grid>
 void Solver<Grid>::rebuildStencils() {
+#ifdef PECLET_FLOW_MPI
+  // The build below also writes the ghost-ring rows from this rank's own (non-owner) data: the CA
+  // momentum sweep must re-exchange the stencil + mask ring before it reads them again.
+  for (bool& d : momStencilDirty_)
+    d = true;
+#endif
   // Per-axis viscous coefficient b_a = mu' * w_a (doc/anisotropic_metric.md §2); w == 1.0 on
   // the isotropic path, so this is literally `beta = mu_` there.
   const double idiag = rho_ / dt_, bx = mu_ * u_.w[0], by = mu_ * u_.w[1], bz = mu_ * u_.w[2];
@@ -1396,6 +1402,9 @@ bool Solver<Grid>::ensureAdvStash(int c, bool adv) {
 
 template <class Grid>
 void Solver<Grid>::buildAdvStencil(int c) {
+#ifdef PECLET_FLOW_MPI
+  momStencilDirty_[c] = true;  // ring rows rewritten: the CA momentum sweep re-exchanges them
+#endif
   // b_a = mu' * w_a (doc/anisotropic_metric.md §2); the FOU part is index-native and unchanged.
   const double idiag = rho_ / dt_, fouw = rho_, bx = mu_ * u_.w[0], by = mu_ * u_.w[1],
                bz = mu_ * u_.w[2];
@@ -1440,6 +1449,9 @@ void Solver<Grid>::buildAdvStencil(int c) {
 
 template <class Grid>
 void Solver<Grid>::buildAdvStencilVar(int c) {
+#ifdef PECLET_FLOW_MPI
+  momStencilDirty_[c] = true;  // ring rows rewritten: the CA momentum sweep re-exchanges them
+#endif
   C3 e = e_;
   if (c == 0) {
     if (varProps_)
@@ -1919,7 +1931,8 @@ void Solver<Grid>::smoothComp(int c) {
     // which equal what a fresh exchange would have delivered — bit-identical at half the halo
     // events. The tolerance stop's colour-1 kernel is the ORIGINAL full-inner fused reduction
     // (host pencil form intact), so du matches the blocking path exactly.
-    // Stencil + mask ring exchange: once per (re)build. The per-step machinery (implicit-FOU
+    // Stencil + mask ring exchange: once per (re)build (momStencilDirty_, marked by every stencil
+    // builder and by the geometry upload). The per-step machinery (implicit-FOU
     // Picard rebuilds, variable properties, implicit drag, eps-conservative porous) rewrites the
     // stencil every solve, so those paths re-exchange every solve — mirrors the step() rebuild
     // gates; a false positive costs 8 extra exchanges, a false negative would break the np>1
