@@ -571,3 +571,36 @@ a brute-force falsifier). Binding additions:
    order) and be ≤ 2 % at N = 64. Miss → STOP back to the architect (the STOP rule of Q-S8 applies to this test too).
 Not checked by the checker (stay with the gates): the WO-A1/B1 C++, the cut-list criterion against Cs, fsReg_ on domain-wall
 nodes, whether `redistribute` rebuilds svElig_, MPI numerically, G-A2/G-B1/G-B2.
+
+## Amendment S2 (coordinator, 2026-12-13): WO-A0 findings — G-A2 sensitivity, G-A0(ii), Q-S8 measure, G-A3 D = 1e4
+
+WO-A0 (harness `tests/study/full_stress_solids.py`, 0acf43a; numbers in `organize/LOG.md`) found four premises of
+§10–§11 and S1.4 false at 18ee83d. The gates below replace the named ones. Everything else stands.
+
+1. **G-A2 cannot see the defect against the analytic solution.** The staircase channel makes 'laplacian' itself
+   first order (e_lap 4.66e-2, 2.38e-2, 1.20e-2 at N = 32/64/128), and the old rule gives e_full,old(128)/e_lap(128)
+   = 1.00 (1.03 on active nodes). The A0 sensitivity bar (≥ 3) was a false premise. The shared discretization
+   error cancels in the difference, and for layered flow the continuum transpose vanishes, so
+   **e_diff(N) = max over fluid nodes |u_full − u_lap| / max u_ex is a pure artifact of the rule**.
+   Old rule (coordinator falsifier, same harness): e_diff = 1.944e-2 (N = 32), 1.137e-2 (N = 64); fall 1.71×.
+   - G-A2 keeps its no-harm bars (order and e_full(128) ≤ 1.5·e_lap(128)).
+   - **Added:** e_diff falls by ≥ 1.8× from N = 32 to N = 64, e_diff(64) ≤ 2 %, and e_diff ≤ e_diff,old at each N.
+   - The discriminating gate for the A4 defect itself is G-A1 (old 4.110e-2 against the bar 1e-6). G-A2 is the
+     accuracy guard on a non-trivial geometry, not the detector.
+2. **S1.4 / Q-S8 pass number re-based.** The reaction is not measurable: `hydro_force_torque_reaction()` is empty on
+   a `set_solid` geometry, and `hydroReactionChecks` refuses variable properties (`src/flow_ibm_hydro.hpp:167`).
+   The spurious net body force of the rule is exactly what e_diff measures on the layered channel, since both
+   forms carry the same continuum force there. **The S1.4 bars move to e_diff of item 1:** fall ≥ 1.8× from
+   N = 32 to N = 64 and ≤ 2 % at N = 64. The old rule gives 1.71× and 1.14 %, so it fails the fall bar. Miss →
+   STOP back to the architect, as before.
+3. **G-A0(ii) moves into WO-A1.** T is added into `C[c].b` and no diagnostic exposes it, so Python cannot dump it.
+   WO-A1 writes the C++ T evaluator test first, builds it on 0acf43a, and records T on the 10× μ(x) sphere array
+   (3 steps from the WO-A0 dump's initial state). It then implements §3.4 and checks that complete rows are
+   bitwise equal to that record. The WO-A0 state dump (517010674fd1…) stays as the input.
+4. **G-A3 D = 1e4 bar re-based.** From rest, 2000 steps do not converge: the old rule gives d_2000/d_0 =
+   1.39e-7 for laplacian and 1.37e-7 for full, against the bar 1e-8, which no form can pass. The no-growth bar
+   d_n ≤ 2 d_0 for all n stays. **d_2000 ≤ 1e-8 d_0 is replaced by d_2000(full) ≤ 2·d_2000(laplacian)**, from the
+   same start.
+
+WO-A0 is accepted with these amendments: item 1 of its acceptance passed, item 2 is superseded by S2.1, and item 3
+is met (hashes and dump bitwise over 3 runs).
