@@ -24,7 +24,13 @@ modes ('sharp' gated, 'averaged' the comparison), mu = LinearMix(C) with mu_B = 
   gb6  G-B6 G-B3 at N = 32, 20 production steps from rest, run under mpirun -np 1/2/4 --bind-to none;
        per step census (summed over ranks) and the gathered state to --dump-dir; 'gb6cmp' compares.
   gb7  G-B7 G-B3 at N = 64, production steps: median of 50 steps after 10 warm-up, per configuration.
-Not implemented: G-B5 and the G-B3 dynamic smoke (open set-up questions, see the WO-G report).
+  gb3c G-B3 control alone (S3.3: sharp vs averaged at ratio 1 bitwise; vs 'laplacian' <= 1e-12 relative).
+  gb3d G-B3 dynamic smoke (S3.4, reported only): sigma = mu_l U_ref/1e-3, 60 deg, relax()'s dt rule.
+  gb5  G-B5 stability (S3.5): the G-SV9(b) box (gsv9.py) plus G-A2's slab; 'cross' = the G-SV9(b)
+       plane, 'layer' = phase A within 4 cells of the slab surface in each gap; FVS A3 no-growth.
+G-B1 verdicts use the S3.1 bar (order >= order('laplacian', ratio 1) - 0.2): `--ratios 1` runs that
+baseline; `--load a.jsonl b.jsonl --ratios` (empty run list via --gb1-n kept) judges split runs.
+Amendment S3 of the note rules G-B1..G-B5's open points.
 
 Run:  OMP_NUM_THREADS=4 OMP_PROC_BIND=false PYTHONPATH=<build> \\
           python tests/study/sharp_viscous_solids.py <cmd> [--out rows.jsonl] [...]
@@ -239,7 +245,7 @@ def channel_errors(vel, N, nz, P, H, U):
     return ea / umax, eact / umax, held, umax
 
 
-def gb1_case(N, ratio, mode, d=None, nz=4):
+def gb1_case(N, ratio, mode, d=None, nz=4, form="full"):
     P = N / SQ5
     H = 0.7 * P
     d = 0.5 * H if d is None else d
@@ -255,45 +261,85 @@ def gb1_case(N, ratio, mode, d=None, nz=4):
     U = two_layer_exact(H, d, muA, muB)
     u1 = float(np.max(U(np.linspace(0, H, 2001))))
     G = 1e-3 / (dt * u1)  # colour CFL ~ 1e-3 at the analytic peak (linear problem)
-    s = vof_solid((N, N, nz), sdf, C, muA, muB, dt, mode)
+    s = vof_solid((N, N, nz), sdf, C, muA, muB, dt, mode, form)
     s.set_body_force((G * 2.0 / SQ5, -G / SQ5, 0.0))
     vel, row = steady(s, C, (N, N, nz), G * u1)
     Ug = lambda nn: G * U(nn)
     ea, eact, held, _ = channel_errors(vel, N, nz, P, H, Ug)
-    return {"N": N, "ratio": ratio, "mode": mode, "d": d, "d_cells_from_wall": d, "e_all": ea,
+    return {"N": N, "ratio": ratio, "mode": mode, "form": form, "d": d, "d_cells_from_wall": d, "e_all": ea,
             "e_active": eact, "held_nodes": held, **row}
 
 
+GB1_BASE = "laplacian ratio=1"  # S3.1: the order baseline, 'laplacian' at ratio 1 on the same channel
+
+
+def gb1_key(r):
+    if r.get("ratio") == 1.0 and r.get("form") == "laplacian":
+        return (GB1_BASE, r["N"], r.get("d"))
+    return (r["ratio"], r["N"], r["mode"], r.get("d"))
+
+
 def cmd_gb1(a):
+    """Case rows for each --ratios entry (1 = the S3.1 baseline, 'laplacian' + 'averaged' at ratio 1,
+    no interface stress); --load reads rows of earlier gb1 runs (split jobs) and only judges. A
+    verdict is written for every ratio != 1 whose sharp/averaged rows and baseline rows all exist."""
+    import json
     rows = {}
+    for path in a.load or []:
+        with open(path) as fh:
+            for x in fh:
+                r = json.loads(x)
+                if r.get("gate", "").startswith("G-B1") and "e_all" in r:
+                    rows[gb1_key(r)] = r
+    Ns = a.gb1_n
     for ratio in a.ratios:
-        for N in a.gb1_n:
+        for N in Ns:
+            if ratio == 1.0:
+                r = gb1_case(N, 1.0, "averaged", form="laplacian")
+                emit({"gate": "G-B1", "case": f"{GB1_BASE} N={N}", **r})
+                rows[gb1_key(r)] = r
+                continue
             for mode in ("sharp", "averaged"):
                 r = gb1_case(N, ratio, mode)
-                rows[(ratio, N, mode)] = r
+                rows[gb1_key(r)] = r
                 emit({"gate": "G-B1", "case": f"ratio={ratio:g} N={N} {mode}", **r})
-        Ns = a.gb1_n
-        for w in ("all", "active"):
-            es = [rows[(ratio, N, "sharp")]["e_" + w] for N in Ns]
-            ea = [rows[(ratio, N, "averaged")]["e_" + w] for N in Ns]
-            osh, oav = ls_order(Ns, es), ls_order(Ns, ea)
-            excl = [rows[(ratio, N, "sharp")].get("num_solid_excluded_cells", -1) for N in Ns]
-            fb = [rows[(ratio, N, "sharp")].get("fit_fallbacks", -1) for N in Ns]
-            capped = [rows[(ratio, N, m)]["status"] for N in Ns for m in ("sharp", "averaged")]
-            v = {"order_sharp": osh, "order_averaged": oav, "e_sharp": es, "e_averaged": ea,
-                 "ratio_e_finest": es[-1] / ea[-1], "solid_excluded": excl, "fit_fallbacks": fb,
-                 "statuses": capped,
-                 "pass_order": bool(osh >= 1.7), "pass_e": bool(es[-1] <= 0.5 * ea[-1]),
-                 "pass_excluded": all(x == 0 for x in excl), "pass_fallbacks": all(x == 0 for x in fb),
-                 "all_certified": all(c == "ok" for c in capped)}
-            v["PASS"] = bool(v["pass_order"] and v["pass_e"] and v["pass_excluded"] and v["pass_fallbacks"]
-                             and v["all_certified"])
-            emit({"gate": "G-B1", "case": f"verdict ratio={ratio:g} nodes={w}",
-                  "bars": "order>=1.7; e_sharp(Nmax)<=0.5 e_avg(Nmax); excluded=0; fallbacks=0", **v})
-        if a.film:
-            f = {m: gb1_case(96, ratio, m, d=2.5) for m in ("sharp", "averaged")}
-            for m, r in f.items():
+        if a.film and ratio != 1.0:
+            for m in ("sharp", "averaged"):
+                r = gb1_case(96, ratio, m, d=2.5)
+                rows[gb1_key(r)] = r
                 emit({"gate": "G-B1 film", "case": f"ratio={ratio:g} N=96 d=2.5 {m}", **r})
+    ratios = sorted({k[0] for k in rows if k[0] != GB1_BASE})
+    for ratio in ratios:
+        keys = {(N, m): next((k for k in rows if k[0] == ratio and k[1] == N and k[2] == m and k[3] != 2.5), None)
+                for N in Ns for m in ("sharp", "averaged")}
+        base = {N: next((k for k in rows if k[0] == GB1_BASE and k[1] == N), None) for N in Ns}
+        if all(keys.values()) and all(base.values()):
+            R = {km: rows[k] for km, k in keys.items()}
+            B = {N: rows[k] for N, k in base.items()}
+            for w in ("all", "active"):
+                es = [R[(N, "sharp")]["e_" + w] for N in Ns]
+                ea = [R[(N, "averaged")]["e_" + w] for N in Ns]
+                e1 = [B[N]["e_" + w] for N in Ns]
+                osh, oav, o1 = ls_order(Ns, es), ls_order(Ns, ea), ls_order(Ns, e1)
+                excl = [R[(N, "sharp")].get("num_solid_excluded_cells", -1) for N in Ns]
+                fb = [R[(N, "sharp")].get("fit_fallbacks", -1) for N in Ns]
+                capped = [R[(N, m)]["status"] for N in Ns for m in ("sharp", "averaged")] + [B[N]["status"] for N in Ns]
+                v = {"order_sharp": osh, "order_averaged": oav, "order_laplacian_ratio1": o1,
+                     "order_bar": o1 - 0.2, "e_sharp": es, "e_averaged": ea, "e_ratio1": e1,
+                     "e_sharp_minus_e_ratio1": [x - y for x, y in zip(es, e1)],
+                     "ratio_e_finest": es[-1] / ea[-1], "solid_excluded": excl, "fit_fallbacks": fb,
+                     "statuses": capped,
+                     "pass_order": bool(osh >= o1 - 0.2), "pass_e": bool(es[-1] <= 0.5 * ea[-1]),
+                     "pass_excluded": all(x == 0 for x in excl), "pass_fallbacks": all(x == 0 for x in fb),
+                     "all_certified": all(c == "ok" for c in capped)}
+                v["PASS"] = bool(v["pass_order"] and v["pass_e"] and v["pass_excluded"] and v["pass_fallbacks"]
+                                 and v["all_certified"])
+                emit({"gate": "G-B1", "case": f"verdict ratio={ratio:g} nodes={w}",
+                      "bars": "order_sharp >= order(laplacian, ratio 1) - 0.2 (S3.1); e_sharp(Nmax) <= 0.5 e_avg(Nmax); "
+                              "excluded=0; fallbacks=0", **v})
+        f = {m: next((rows[k] for k in rows if k[0] == ratio and k[1] == 96 and k[2] == m and k[3] == 2.5), None)
+             for m in ("sharp", "averaged")}
+        if all(f.values()):
             for w in ("all", "active"):
                 q = f["sharp"]["e_" + w] / f["averaged"]["e_" + w]
                 emit({"gate": "G-B1 film", "case": f"verdict ratio={ratio:g} nodes={w}",
@@ -423,11 +469,14 @@ def gb3_case(N, mode, ratio=GB3_RATIO):
 
 
 def gb3_control(N):
-    """Ratio 1 (sharp inert) vs the single-phase solids 'laplacian' run (the Zick-Homsy path), same
-    steady procedure. Bitwise comparison of M and of the state."""
-    sv, C, sdf, dt = gb3_solver(N, "sharp", ratio=1.0)
-    G = GB3_G * 1e-3 / dt
-    v1, r1 = steady(sv, C, (N, N, N), G * N * N)
+    """S3.3: ratio 1 (sharp inert). Bar: M(sharp, ratio 1) bitwise equal to M(averaged, ratio 1).
+    Against the single-phase solids 'laplacian' run (the Zick-Homsy path; a different projection
+    path): relative difference <= 1e-12. Same steady procedure for all three."""
+    res = {}
+    for mode in ("sharp", "averaged"):
+        sv, C, sdf, dt = gb3_solver(N, mode, ratio=1.0)
+        G = GB3_G * 1e-3 / dt
+        res[mode] = steady(sv, C, (N, N, N), G * N * N)
     sl = single_phase_solid((N, N, N), sdf, 1.0, dt, "laplacian")
     sl.set_body_force((0.0, G, 0.0))
     gsv1.converge_momentum(sl)
@@ -435,11 +484,63 @@ def gb3_control(N):
     W = PlainMap(sl, (N, N, N))
     xs, status, steps, _, _ = gsv1.gmres_steady(W, np.zeros(4 * n), 3 * n, G * N * N)
     vl = [xs[c * n:(c + 1) * n].reshape((N, N, N), order="F") for c in range(3)]
-    M1, Ml = float(np.mean(v1[1])) / G, float(np.mean(vl[1])) / G
-    same = all(np.array_equal(a, b) for a, b in zip(v1, vl))
-    return {"N": N, "M_vof_ratio1_sharp": M1, "M_laplacian": Ml, "M_bitwise": bool(M1 == Ml),
-            "state_bitwise": bool(same), "max_abs_du": max(float(np.max(np.abs(a - b))) for a, b in zip(v1, vl)),
-            "status_vof": r1["status"], "status_lap": status, "steps_vof": r1["steps"], "steps_lap": steps}
+    (vs, rs), (va, ra) = res["sharp"], res["averaged"]
+    Ms, Ma, Ml = (float(np.mean(v[1])) / G for v in (vs, va, vl))
+    rel_lap = abs(Ms - Ml) / abs(Ml)
+    return {"N": N, "M_sharp_ratio1": Ms, "M_averaged_ratio1": Ma, "M_laplacian": Ml,
+            "M_sharp_eq_averaged_bitwise": bool(Ms == Ma),
+            "state_sharp_eq_averaged_bitwise": all(np.array_equal(x, y) for x, y in zip(vs, va)),
+            "rel_M_sharp_vs_laplacian": rel_lap, "pass_bitwise": bool(Ms == Ma), "pass_laplacian_1e-12": bool(rel_lap <= 1e-12),
+            "max_abs_du_vs_laplacian": max(float(np.max(np.abs(x - y))) for x, y in zip(vs, vl)),
+            "status_sharp": rs["status"], "status_averaged": ra["status"], "status_lap": status,
+            "steps_sharp": rs["steps"], "steps_averaged": ra["steps"], "steps_lap": steps, "resolved_sharp": rs["resolved"]}
+
+
+def slug_velocity(s):
+    """C-weighted mean of the cell-centred u_y (the y-face mean of each cell), periodic in y."""
+    v = np.asarray(s.get_v())
+    C = np.asarray(s.get_vof())
+    vc = 0.5 * (v + np.roll(v, -1, axis=1))
+    return float(np.sum(C * vc)) / float(np.sum(C))
+
+
+def gb3_dynamic(N, steps, uref):
+    """S3.4 (reported only): G as the static case; sigma = mu_l U_ref / 1e-3; static contact angle 60
+    deg (set_contact_angle, no dynamic model); dt from vof_wetting_dynamic.relax (0.5 capillary_dt cap,
+    interface CFL 0.15, ramp); the colour advects; AUTO vs 'averaged'. D_hi = mu_l dt/(rho h^2)."""
+    spec = importlib.util.spec_from_file_location("vwd", os.path.join(HERE, "vof_wetting_dynamic.py"))
+    vwd = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(vwd)
+    sigma = GB3_RATIO * uref / 1e-3
+    out = {}
+    for mode in ("auto", "averaged"):
+        s, C, _, _ = gb3_solver(N, mode)
+        s.set_surface_tension(sigma)
+        s.set_contact_angle(60.0)
+        d0 = s.diagnostics.vof_diagnostics()
+        v0 = d0["volume"]
+        r = {"mode": mode, "N": N, "steps": steps, "sigma": sigma, "U_ref": uref}
+        try:
+            dt, maxit, capped, trace, tend = vwd.relax(s, steps, probe=max(1, steps // 10), cb=slug_velocity)
+            d = s.diagnostics.vof_diagnostics()
+            Cn = np.asarray(s.get_vof())
+            r.update({"blowup": False, "dt_last": dt, "D_hi": GB3_RATIO * dt, "t_end": tend,
+                      "U_slug": slug_velocity(s), "Ca_measured": GB3_RATIO * slug_velocity(s) / sigma,
+                      "dV_over_V": abs(d["volume"] - v0) / v0, "solid_sum": float(d["solid_sum"]),
+                      "C_min": float(Cn.min()), "C_max": float(Cn.max()), "max_p_it": maxit, "p_capped": capped,
+                      "max_u": float(vwd.max_u(s)), "trace": trace, **census(s)})
+        except RuntimeError as ex:
+            r.update({"blowup": True, "error": str(ex)[:200]})
+        out[mode] = r
+        emit({"gate": "G-B3 dynamic", "case": f"N={N} {mode}", **r})
+    A, V = out["auto"], out["averaged"]
+    ok = not A["blowup"] and not V["blowup"]
+    q = abs(A["U_slug"] / V["U_slug"] - 1.0) if ok else float("nan")
+    emit({"gate": "G-B3 dynamic", "case": "verdict (reported only)", "no_blowup": bool(ok),
+          "U_slug_rel": q, "pass_5pc": bool(ok and q <= 0.05),
+          "dV_over_V": [A.get("dV_over_V"), V.get("dV_over_V")], "mass_floor_bar": "dV/V <= 1e-11 (V5a)",
+          "pass_mass_floor": bool(ok and max(A["dV_over_V"], V["dV_over_V"]) <= 1e-11),
+          "solid_sum": [A.get("solid_sum"), V.get("solid_sum")], "D_hi": [A.get("D_hi"), V.get("D_hi")]})
 
 
 def cmd_gb3(a):
@@ -479,8 +580,29 @@ def cmd_gb3(a):
     if a.control:
         for N in a.control_n:
             r = gb3_control(N)
-            emit({"gate": "G-B3 control", "case": f"ratio 1 vs laplacian N={N}", **r,
-                  "PASS": bool(r["M_bitwise"])})
+            emit({"gate": "G-B3 control", "case": f"ratio 1: sharp vs averaged (bitwise), vs laplacian N={N}", **r,
+                  "bars": "M(sharp,1) == M(averaged,1) bitwise; |M(sharp,1)-M_lap|/M_lap <= 1e-12 (S3.3)",
+                  "PASS": bool(r["pass_bitwise"] and r["pass_laplacian_1e-12"])})
+
+
+def cmd_gb3c(a):
+    """The G-B3 control alone (S3.3)."""
+    for N in a.control_n:
+        r = gb3_control(N)
+        emit({"gate": "G-B3 control", "case": f"ratio 1: sharp vs averaged (bitwise), vs laplacian N={N}", **r,
+              "bars": "M(sharp,1) == M(averaged,1) bitwise; |M(sharp,1)-M_lap|/M_lap <= 1e-12 (S3.3)",
+              "PASS": bool(r["pass_bitwise"] and r["pass_laplacian_1e-12"])})
+
+
+def cmd_gb3d(a):
+    """The G-B3 dynamic smoke (S3.4). U_ref = mean u_y of the frozen N = 32 run: --uref, or the
+    static N = 32 run under AUTO (resolves to 'sharp') computed here."""
+    uref = a.uref
+    if uref is None:
+        r = gb3_case(32, "sharp")
+        uref = r["M"] * r["G"] / 1.0  # M = <v> mu_g / G, mu_g = 1
+        emit({"gate": "G-B3 dynamic", "case": "U_ref from the frozen N=32 sharp run", "U_ref": uref, **r})
+    gb3_dynamic(32, a.dyn_steps, uref)
 
 
 # ---------------------------------------------------------------------------------------------
@@ -534,12 +656,127 @@ def cmd_gb4(a):
         emit({"gate": "G-B4", "case": f"verdict {name}", "level_diff_rel": q, "pass_1pc": bool(q <= 0.01),
               "jurin_err_auto": A["err"], "pass_jurin_5pc": bool(abs(A["err"]) <= 0.05),
               "max_u_ratio": A["max_u"] / V["max_u"], "pass_parasitic_1p5": bool(A["max_u"] <= 1.5 * V["max_u"])})
+    if not a.spread:
+        emit({"gate": "G-B4", "case": "verdict spread", "VERDICT": "NOT APPLICABLE (inert)",
+              "why": "mu uniform: 'auto' == 'averaged' by construction (S3.6); not run"})
     if a.spread:
         A, V = res[("auto", "spread")], res[("averaged", "spread")]
         q = abs(A["slope"] / V["slope"] - 1.0)
         emit({"gate": "G-B4", "case": "verdict spread", "slope_rel": q, "pass_5pc": bool(q <= 0.05)})
     if log:
         log.close()
+
+
+# ---------------------------------------------------------------------------------------------
+# G-B5: stability (G-SV9(b) box + G-A2's periodic slab, S3.5).
+
+GB5_PAIRS = ((1e-3, 1e-4), (1e3, 1e4))
+GB5_DS = (0.3, 3.0, 100.0)
+GB5_CFG = (("sharp", "full"), ("averaged", "full"), ("averaged", "laplacian"))
+
+
+def gb5_slab(N):
+    """G-A2's periodic slab on the N^3 G-SV9(b) box (S3.5): normal (1, 2, 0)/sqrt5, period P = N/sqrt5
+    cells, solid thickness 0.3P; SDF in cells (fluid > 0), the box walls kept. Returns (sdf, P, H)."""
+    P = N / SQ5
+    H = 0.7 * P
+    nprime = fss.channel_coords(N, P, H)
+    xc = np.arange(N) + 0.5
+    npc = nprime(*np.meshgrid(xc, xc, indexing="ij"))
+    return np.repeat(np.minimum(npc, H - npc)[:, :, None], N, axis=2), P, H
+
+
+def gb5_colour(variant, lowA, N, P, H):
+    """'cross': the G-SV9(b) plane (gsv9.colour('plane'), crossing the slab: contact lines).
+    'layer': S3.5's wall-parallel layer, a plane parallel to the slab surface 4 cells from it inside
+    each fluid gap, phase A (C = 1) between the solid and the plane (G-B1's construction, d = 4)."""
+    import gsv9
+    if variant == "cross":
+        return np.asarray(gsv9.colour("plane", lowA))
+    o = H + 0.15 * P
+    return np.repeat(layer_frac_2d(N, P, o, P - o + 4.0)[:, :, None], N, axis=2)
+
+
+def gb5_run(variant, muR, rhoR, Dn, mode, form, steps):
+    """gsv9.run's (b) set-up (unit box, walls on all faces, Stokes, frozen colour, the random
+    solenoidal start at colour CFL 1e-3, the rho model's Chebyshev driver at rtol 1e-12 and a cap
+    that must not bind) plus the slab. FVS A3 no-growth: d_n = max|u_n - u_end| <= 2 d_0 for all n."""
+    import gsv9
+    N = gsv9.N
+    lowA = muR < 1.0
+    muA, muB = (muR, 1.0) if lowA else (1.0, 1.0 / muR)
+    rA, rB = (rhoR, 1.0) if lowA else (1.0, 1.0 / rhoR)
+    h = 1.0 / N
+    dt = Dn * h * h
+    sdf, P, H = gb5_slab(N)
+    C0 = F(gb5_colour(variant, lowA, N, P, H))
+    s = pf.Solver((N, N, N), extent=(1.0, 1.0, 1.0))
+    s.set_dt(dt)
+    for f in ("-x", "+x", "-y", "+y", "-z", "+z"):
+        s.set_domain_bc(f, "wall")
+    s.set_rho(1.0)
+    s.set_mu(1.0)
+    s.set_solid(F(sdf * h), cutcell_pressure=True)
+    s.enable_vof()
+    s.set_vof(C0)
+    s.set_property_model("mu", "linear", "C", [muB, muA - muB])
+    s.set_property_model("rho", "linear", "C", [rB, rA - rB])
+    s.set_advection(False)
+    s.set_pressure_chebyshev(True, gsv9.PCAP, gsv9.PRTOL)
+    s.set_viscous_stress(form)
+    s.set_vof_viscous_interface(mode)
+    rho = rB + (rA - rB) * np.asarray(C0)
+    u, v, w = gsv9.solenoidal(12345)
+    amp = 1e-3 * h / (dt * max(np.max(np.abs(q)) for q in (u, v, w)))
+    for c, q in enumerate((u, v, w)):
+        s.set_velocity(c, F(amp * q))
+    get = lambda: np.stack([np.asarray(s.get_u()), np.asarray(s.get_v()), np.asarray(s.get_w())])
+    hist = [get()]
+    E = [gsv9.energy(list(hist[0]), rho)]
+    pmax, capped, blow = 0, 0, None
+    for n in range(steps):
+        try:
+            s.step()
+        except RuntimeError as ex:
+            blow = f"step {n + 1}: {str(ex)[:80]}"
+            break
+        s.set_vof(C0)
+        pit = s.diagnostics.last_pressure_iterations()
+        pmax = max(pmax, pit)
+        capped += int(pit >= gsv9.PCAP)
+        hist.append(get())
+        E.append(gsv9.energy(list(hist[-1]), rho))
+    ref = hist[-1]
+    dd = np.array([float(np.abs(q - ref).max()) for q in hist[:-1]]) if blow is None else np.array([np.inf])
+    fin = bool(blow is None and np.isfinite(dd).all() and dd[0] > 0)
+    peak = float(dd.max() / dd[0]) if fin else float("inf")
+    E = np.array(E)
+    return {"variant": variant, "mu_ratio": muR, "rho_ratio": rhoR, "D_hi": Dn, "mode": mode, "form": form,
+            "steps": len(hist) - 1, "blowup": blow, "max_dn_over_d0": peak,
+            "d_last_over_d0": float(dd[-1] / dd[0]) if fin else float("inf"), "no_growth": bool(fin and peak <= 2.0),
+            "E_end_over_E0": float(E[-1] / E[0]) if np.isfinite(E).all() else float("inf"),
+            "E_max_over_E0": float(np.max(E) / E[0]) if np.isfinite(E).all() else float("inf"),
+            "max_p_it": pmax, "p_capped_steps": capped, "judged": bool(capped == 0), **census(s)}
+
+
+def cmd_gb5(a):
+    res = {}
+    for variant in a.gb5_variants:
+        for muR, rhoR in GB5_PAIRS:
+            for Dn in a.gb5_d:
+                for mode, form in GB5_CFG:
+                    r = gb5_run(variant, muR, rhoR, Dn, mode, form, a.gb5_steps)
+                    res[(variant, muR, Dn, mode, form)] = r
+                    emit({"gate": "G-B5", "case": f"{variant} mu={muR:g} rho={rhoR:g} D={Dn:g} {mode}+{form}", **r})
+                S, A, L = (res[(variant, muR, Dn, m, f)] for m, f in GB5_CFG)
+                judged = S["judged"] and A["judged"] and L["judged"]
+                miss = A["no_growth"] and not S["no_growth"]
+                q23 = L["no_growth"] and not A["no_growth"]
+                emit({"gate": "G-B5", "case": f"verdict {variant} mu={muR:g} rho={rhoR:g} D={Dn:g}",
+                      "sharp": S["no_growth"], "averaged_full": A["no_growth"], "averaged_laplacian": L["no_growth"],
+                      "bar": "sharp no-growth wherever averaged+full has none (A3: d_n <= 2 d_0)",
+                      "VERDICT": "NOT JUDGED (pressure cap bound)" if not judged else ("MISS: STOP, architect" if miss else "PASS"),
+                      "Q23_averaged_full_grows_where_laplacian_not": bool(q23)})
 
 
 # ---------------------------------------------------------------------------------------------
@@ -626,10 +863,10 @@ def cmd_gb7(a):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("cmd", choices=["gb1", "gb2", "gb3", "gb4", "gb6", "gb6cmp", "gb7"])
+    ap.add_argument("cmd", choices=["gb1", "gb2", "gb3", "gb3c", "gb3d", "gb4", "gb5", "gb6", "gb6cmp", "gb7"])
     ap.add_argument("--out", default=None)
     ap.add_argument("--dump-dir", default=".")
-    ap.add_argument("--ratios", type=float, nargs="+", default=[1e-2, 1e2])
+    ap.add_argument("--ratios", type=float, nargs="*", default=[1e-2, 1e2])
     ap.add_argument("--gb1-n", type=int, nargs="+", default=[48, 96, 192])
     ap.add_argument("--film", type=int, default=1)
     ap.add_argument("--kappas", type=float, nargs="+", default=[1e-2, 1e2])
@@ -637,7 +874,13 @@ def main():
     ap.add_argument("--gb3-n", type=int, nargs="+", default=[32, 48, 64])
     ap.add_argument("--control", type=int, default=1)
     ap.add_argument("--control-n", type=int, nargs="+", default=[32])
-    ap.add_argument("--spread", type=int, default=1)
+    ap.add_argument("--spread", type=int, default=0)  # S3.6: NOT APPLICABLE (inert)
+    ap.add_argument("--load", nargs="+", default=None)
+    ap.add_argument("--gb5-variants", nargs="+", default=["cross", "layer"])
+    ap.add_argument("--gb5-d", type=float, nargs="+", default=list(GB5_DS))
+    ap.add_argument("--gb5-steps", type=int, default=2000)
+    ap.add_argument("--uref", type=float, default=None)
+    ap.add_argument("--dyn-steps", type=int, default=2000)
     ap.add_argument("--gb4-log", default=None)
     ap.add_argument("--gb6-rows", default=None)
     a = ap.parse_args()
