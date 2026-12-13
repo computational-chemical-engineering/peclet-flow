@@ -180,6 +180,18 @@ foreach(np 1 2)
            COMMAND ${MPIEXEC_EXECUTABLE} -np ${np} ${MPIEXEC_PREFLAGS} $<TARGET_FILE:test_ca_odd_periodic_mpi>)
 endforeach()
 
+# The CA momentum pair's stencil + mask ring after a MID-RUN operator change (set_dt / set_mu on a
+# constant-property, no-advection, no-drag run): CA on memcmp == off after the change, np 1 memcmp
+# == single rank, np > 1 within 1e-12; a same-operator rebuild memcmp == the uninterrupted run.
+add_executable(test_ca_stale_ring_mpi test_ca_stale_ring_mpi.cpp)
+target_include_directories(test_ca_stale_ring_mpi PRIVATE
+  ${CMAKE_CURRENT_SOURCE_DIR}/../../src ${PECLET_CORE_INCLUDE})
+target_link_libraries(test_ca_stale_ring_mpi PRIVATE Kokkos::kokkos MPI::MPI_CXX peclet_flow_solver_mpi)
+foreach(np 1 2 4)
+  add_test(NAME ca_stale_ring_mpi_np${np}
+           COMMAND ${MPIEXEC_EXECUTABLE} -np ${np} ${MPIEXEC_PREFLAGS} $<TARGET_FILE:test_ca_stale_ring_mpi>)
+endforeach()
+
 # DIAGNOSTIC PROBE (no ctest): the lockstep np vs single-rank colour curve of the packing case.
 add_executable(probe_vof_packing EXCLUDE_FROM_ALL probe_vof_packing.cpp)
 target_include_directories(probe_vof_packing PRIVATE
