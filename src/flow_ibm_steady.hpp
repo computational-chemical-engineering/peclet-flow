@@ -55,34 +55,43 @@ void Solver<Grid>::steadyRequireScope(const char* who) const {
   // Scope: the configurations whose steady equations are exactly "the predictor's residual at
   // u^n = u, plus the projection's divergence" with the RHS kernels buildRhs / buildRhsForced.
   // Everything else is refused by name rather than answered with a residual of other equations.
-  const auto refuse = [who](const char* why) {
-    throw std::runtime_error(std::string(who) + ": " + why);
+  // One row per refusal, in the order they are tested; the first that holds is named. Rows that
+  // share a message refuse the same feature in its different forms.
+  const char* const vof = "single phase only (VoF is not supported)";
+  const char* const props = "constant density and viscosity only";
+  const char* const porous = "porous continuity and implicit drag are not supported";
+  const char* const plain =
+      "the plain cut-cell projection only (ghost projection / fluid-only constraint)";
+  const char* const source = "no phase change or divergence source";
+  const struct {
+    bool refused;
+    const char* why;
+  } rows[] = {
+      {Grid::collocated, "the staggered Solver only (SolverColocated is not supported)"},
+      {!cutcellPressure_,
+       "needs the cut-cell pressure operator: call set_solid(...) or set_pressure_geometry(...)"},
+      {advectsMomentum(), "Stokes only: call set_advection(False)"},
+      {vofEnabled_, vof},
+      {vofMomEnabled_, vof},
+      {csfActive(), vof},
+      {sharpActive_, vof},
+      {varProps_, props},
+      {varRho_, props},
+      {effVarRho(), props},
+      {porous_, porous},
+      {hasDrag_, porous},
+      {hasBc_, "a periodic box only (domain boundary conditions are not supported)"},
+      {ghostProjection_, plain},
+      {fluidOnlyMode_ != 0, plain},
+      {!incremental_, "the incremental pressure scheme only"},
+      {hasMovingInstance(), "static geometry only"},
+      {pcEnabled_, source},
+      {pcHasUser_, source},
+      {superficialAxis_ >= 0, "not with set_superficial_velocity"},
   };
-  if constexpr (Grid::collocated)
-    refuse("the staggered Solver only (SolverColocated is not supported)");
-  if (!cutcellPressure_)
-    refuse(
-        "needs the cut-cell pressure operator: call set_solid(...) or set_pressure_geometry(...)");
-  if (advectsMomentum())
-    refuse("Stokes only: call set_advection(False)");
-  if (vofEnabled_ || vofMomEnabled_ || csfActive() || sharpActive_)
-    refuse("single phase only (VoF is not supported)");
-  if (varProps_ || varRho_ || effVarRho())
-    refuse("constant density and viscosity only");
-  if (porous_ || hasDrag_)
-    refuse("porous continuity and implicit drag are not supported");
-  if (hasBc_)
-    refuse("a periodic box only (domain boundary conditions are not supported)");
-  if (ghostProjection_ || fluidOnlyMode_ != 0)
-    refuse("the plain cut-cell projection only (ghost projection / fluid-only constraint)");
-  if (!incremental_)
-    refuse("the incremental pressure scheme only");
-  if (hasMovingInstance())
-    refuse("static geometry only");
-  if (pcEnabled_ || pcHasUser_)
-    refuse("no phase change or divergence source");
-  if (superficialAxis_ >= 0)
-    refuse("not with set_superficial_velocity");
+  for (const auto& row : rows)
+    if (row.refused)
+      throw std::runtime_error(std::string(who) + ": " + row.why);
 }
 
 template <class Grid>
@@ -92,10 +101,11 @@ std::array<std::vector<double>, 4> Solver<Grid>::steadyResidual(const std::vecto
                                                                 const std::vector<double>& p) {
   steadyRequireScope("diagnostics.steady_residual");
   const std::size_t ni = (std::size_t)nx_ * ny_ * nz_;
-  if (u.size() != ni || v.size() != ni || w.size() != ni || p.size() != ni)
-    throw std::runtime_error(
-        "diagnostics.steady_residual: each field must be an (nx, ny, nz) array of this rank's "
-        "block");
+  for (const std::vector<double>* f : {&u, &v, &w, &p})
+    if (f->size() != ni)
+      throw std::runtime_error(
+          "diagnostics.steady_residual: each field must be an (nx, ny, nz) array of this rank's "
+          "block");
 
   // A set_rho/set_mu/set_dt since the momentum operator was built: fold it in exactly as the
   // head of the next step() would (identical operator, so the next step is unchanged).
@@ -120,12 +130,12 @@ std::array<std::vector<double>, 4> Solver<Grid>::steadyResidual(const std::vecto
 
   // z -> the live fields; the residual itself is steadyResidualLive's.
   const std::vector<double>* in[3] = {&u, &v, &w};
-  for (int c = 0; c < 3; ++c)
-    scatterInner(C[c].u, *in[c]);
-  scatterInner(P_, p);
   SteadyResidualOut r;
-  for (int c = 0; c < 3; ++c)
+  for (int c = 0; c < 3; ++c) {
+    scatterInner(C[c].u, *in[c]);
     r.mom[c] = CCField(Kokkos::view_alloc(Kokkos::WithoutInitializing, "steadyResidual"), n_);
+  }
+  scatterInner(P_, p);
   r.con = CCField(Kokkos::view_alloc(Kokkos::WithoutInitializing, "steadyResidual"), n_);
   steadyResidualLive(r);
   std::array<std::vector<double>, 4> out;
