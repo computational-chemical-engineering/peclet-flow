@@ -1356,6 +1356,29 @@ class Solver {
 
   /// The same diagnostic in INDEX units (per tRef), which is what the solver's own guards read.
   double maxOpenDivergenceInternal();
+  // The residual of the STEADY discrete equations that march_to_steady drives to zero, for given
+  // fields: r(z) = K z - b(f) with z = (u, v, w, p) in the INTERNAL units and layout of
+  // get_field / set_field (x-fastest inner region of this rank's block). Returns {r_u, r_v, r_w,
+  // r_c}:
+  //   * momentum, on every face: the predictor's operator without its rho/dt term, plus the
+  //     predictor's pressure gradient, minus the body and cell force currently set -- the residual
+  //     A u - b of the implicit momentum solve at u^n = u, rows scaled as the solver scales them
+  //     (the Robust-Scaled D_rescale at cut faces); 0 on a pinned (solid) face, as the solve's own
+  //     residual;
+  //   * continuity, on every cell: the projection's divergence of the face field.
+  // At a steady state of the march (u^{n+1} = u^n, P^{n+1} = P^n) the projection potential
+  // vanishes, so u* = u and both rows are the march's own residuals. It calls the step's kernels
+  // (stepStencils, stepPressureGhosts, stepPredictorRhs, residualVarPin, constraintDivergence)
+  // and re-implements nothing. Inert: every field it writes is restored, and the one state
+  // change it may make -- folding a set_rho/set_mu/set_dt made since the momentum operator was
+  // built into that operator -- is the one the next step() makes at its head, with the same
+  // result. Affine in z (Stokes). Scope: the staggered Solver, cut-cell pressure, Stokes
+  // (set_advection(False)), single phase, constant rho and mu, a periodic box, static geometry;
+  // the rest is refused by name. Collective under MPI (ghost exchanges).
+  std::array<std::vector<double>, 4> steadyResidual(const std::vector<double>& u,
+                                                    const std::vector<double>& v,
+                                                    const std::vector<double>& w,
+                                                    const std::vector<double>& p);
 
 
   // Residual of the volume-averaged continuity, max|div(open*eps*u) + d(eps)/dt| — the quantity the

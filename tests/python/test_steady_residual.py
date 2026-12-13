@@ -164,7 +164,9 @@ def fixed_point():
     def monitor():
         return float(sum(np.sum(F[c] * np.asarray(g())) for c, g in enumerate((s.get_uf, s.get_vf, s.get_wf))))
 
-    res = pf.march_to_steady(s, monitor, rtol=1e-10, max_steps=4000, accelerate=True)
+    # rtol 1e-12: r_u measures the march's remaining distance (at rtol 1e-10 it stops at r_u 2.3e-7, and
+    # further plain steps shrink it at the march's slowest rate; at 1e-12 it is 3.7e-9, 734 steps).
+    res = pf.march_to_steady(s, monitor, rtol=1e-12, max_steps=4000, accelerate=True)
     z = fields(s)
     r, b = residual(s, z), residual(s, zero())
     ru = max(float(np.abs(x).max()) for x in r[:3]) / max(float(np.abs(x).max()) for x in b[:3])

@@ -314,6 +314,11 @@ class SolverDiagnostics:
         A new Anderson accelerator of this solver's steady march (doc/steady_acceleration.md; the public driver is peclet.flow.march_to_steady). window in [1, 8] (default 5), mixing in (0, 1] (default 1.0). Raises on an unsupported configuration (a collocated scheme other than 'ghost', VoF, phase change, scalars, porous, variable properties, drag, a closure writing a cell force field, moving scenes, superficial velocity, pressure warm start, the balanced-force projection) and when the history, (2m+3) * n_fields * 8 * n_padded bytes, does not fit. Static cell force fields (force_x/y/z written once, before the march) are accelerated. Collective under MPI.
         """
 
+    def steady_residual(self, u: Annotated[NDArray[numpy.float64], dict(order='F')], v: Annotated[NDArray[numpy.float64], dict(order='F')], w: Annotated[NDArray[numpy.float64], dict(order='F')], p: Annotated[NDArray[numpy.float64], dict(order='F')]) -> tuple:
+        """
+        (r_u, r_v, r_w, r_c): the residual r(z) = K z - b of the STEADY discrete equations that march_to_steady drives to zero, at z = (u, v, w, p) in the INTERNAL units and layout of get_field/set_field ((nx, ny, nz) arrays of this rank's block). r_u, r_v, r_w: momentum on every face -- the implicit predictor's operator without its rho/dt term, plus its pressure gradient, minus the body and cell force currently set, rows scaled as the solver scales them; 0 on a pinned (solid) face. r_c: the projection's divergence on every cell. Affine in z; at a steady state of the march both vanish. Calls the step's own kernels; inert (every field it writes is restored). Scope: the staggered Solver, cut-cell pressure, Stokes (set_advection(False)), single phase, constant rho and mu, a periodic box, static geometry, incremental pressure; the rest raises by name. Collective under MPI.
+        """
+
     def last_pressure_iterations(self) -> int:
         """
         Return the pressure-solver iteration count from the last step().
@@ -2104,6 +2109,11 @@ class SolverColocatedDiagnostics:
     def anderson_accelerator(self, window: int = 5, mixing: float = 1.0) -> _AndersonAcceleratorColocated:
         """
         A new Anderson accelerator of this solver's steady march (doc/steady_acceleration.md; the public driver is peclet.flow.march_to_steady). window in [1, 8] (default 5), mixing in (0, 1] (default 1.0). Raises on an unsupported configuration (a collocated scheme other than 'ghost', VoF, phase change, scalars, porous, variable properties, drag, a closure writing a cell force field, moving scenes, superficial velocity, pressure warm start, the balanced-force projection) and when the history, (2m+3) * n_fields * 8 * n_padded bytes, does not fit. Static cell force fields (force_x/y/z written once, before the march) are accelerated. Collective under MPI.
+        """
+
+    def steady_residual(self, u: Annotated[NDArray[numpy.float64], dict(order='F')], v: Annotated[NDArray[numpy.float64], dict(order='F')], w: Annotated[NDArray[numpy.float64], dict(order='F')], p: Annotated[NDArray[numpy.float64], dict(order='F')]) -> tuple:
+        """
+        (r_u, r_v, r_w, r_c): the residual r(z) = K z - b of the STEADY discrete equations that march_to_steady drives to zero, at z = (u, v, w, p) in the INTERNAL units and layout of get_field/set_field ((nx, ny, nz) arrays of this rank's block). r_u, r_v, r_w: momentum on every face -- the implicit predictor's operator without its rho/dt term, plus its pressure gradient, minus the body and cell force currently set, rows scaled as the solver scales them; 0 on a pinned (solid) face. r_c: the projection's divergence on every cell. Affine in z; at a steady state of the march both vanish. Calls the step's own kernels; inert (every field it writes is restored). Scope: the staggered Solver, cut-cell pressure, Stokes (set_advection(False)), single phase, constant rho and mu, a periodic box, static geometry, incremental pressure; the rest raises by name. Collective under MPI.
         """
 
     def last_pressure_iterations(self) -> int:

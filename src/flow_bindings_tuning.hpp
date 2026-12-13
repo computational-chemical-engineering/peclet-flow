@@ -606,6 +606,27 @@ inline void bindDiagnosticsPressure(C& cls) {
       "force fields (force_x/y/z written once, before the march) are accelerated. Collective "
       "under MPI.");
   cls.def(
+      "steady_residual",
+      [](D& diag, nb::ndarray<double, nb::f_contig> u, nb::ndarray<double, nb::f_contig> v,
+         nb::ndarray<double, nb::f_contig> w, nb::ndarray<double, nb::f_contig> p) {
+        auto r = diag.s->steadyResidual(grid_in(u), grid_in(v), grid_in(w), grid_in(p));
+        return nb::make_tuple(
+            field_out(*diag.s, std::move(r[0])), field_out(*diag.s, std::move(r[1])),
+            field_out(*diag.s, std::move(r[2])), field_out(*diag.s, std::move(r[3])));
+      },
+      nb::arg("u"), nb::arg("v"), nb::arg("w"), nb::arg("p"),
+      "(r_u, r_v, r_w, r_c): the residual r(z) = K z - b of the STEADY discrete equations that "
+      "march_to_steady drives to zero, at z = (u, v, w, p) in the INTERNAL units and layout of "
+      "get_field/set_field ((nx, ny, nz) arrays of this rank's block). r_u, r_v, r_w: momentum "
+      "on every face -- the implicit predictor's operator without its rho/dt term, plus its "
+      "pressure gradient, minus the body and cell force currently set, rows scaled as the solver "
+      "scales them; 0 on a pinned (solid) face. r_c: the projection's divergence on every cell. "
+      "Affine in z; at a steady state of the march both vanish. Calls the step's own kernels; "
+      "inert (every field it writes is restored). Scope: the staggered Solver, cut-cell "
+      "pressure, Stokes (set_advection(False)), single phase, constant rho and mu, a periodic "
+      "box, static geometry, incremental pressure; the rest raises by name. Collective under "
+      "MPI.");
+  cls.def(
       "last_pressure_iterations", [](D& diag) { return diag.s->lastPressureIterations(); },
       "Return the pressure-solver iteration count from the last step().\n\n"
       "A solve that BROKE DOWN (non-finite preconditioner output) reports the iteration "

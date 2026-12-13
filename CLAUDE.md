@@ -501,6 +501,8 @@ Design and numbers: [`doc/steady_acceleration.md`](doc/steady_acceleration.md); 
 - **Scope:** staggered, or collocated `'ghost'`; the rest is refused by name — pass
   `accelerate=False`. Memory 416 B per inner cell at window 5.
 - **Checkpoint with `get_field`/`set_field` of u, v, w, p** — not `set_state` (loses P).
+- `diagnostics.steady_residual(u, v, w, p)` returns the residual r = K z − b of the steady equations
+  the march solves (internal units; staggered Stokes, periodic, single phase; ctest `steady_residual`).
 
 ## Open items
 
