@@ -721,8 +721,6 @@ void Solver<Grid>::resolveSharpViscous() {
     why = "is staggered-only (doc/vof_sharp_viscous_stress.md §8)";
   else if (harmonicMu_)
     why = "replaces the harmonic face viscosity; it does not combine with it";
-  else if (hasSolid_)
-    why = "does not support immersed solids (v1)";
   else if (porous_)
     why = "does not support porous (eps-weighted) momentum";
   else if (hasMotion_)
