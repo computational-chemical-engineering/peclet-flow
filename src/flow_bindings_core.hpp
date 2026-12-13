@@ -140,13 +140,12 @@ inline void bindSolverSetup(C& cls) {
           "viscosity jump (an "
           "h-independent interface force: +19.5 % rise velocity for a drop at viscosity ratio "
           "0.1). 'auto' resolves at each step to 'full' on the staggered Solver with the "
-          "arithmetic face viscosity, no porous momentum, no moving scene instances and no "
-          "immersed solid, else to 'laplacian' with a one-time stderr notice. Inert for a "
+          "arithmetic face viscosity, no porous momentum and no moving scene instances, else to "
+          "'laplacian' with a one-time stderr notice. Inert for a "
           "constant mu. An explicit 'full' is staggered-only (SolverColocated raises) and is "
           "refused at step() with the harmonic face viscosity, porous momentum or moving scene "
-          "instances. With solids it stays allowed, but it drops the transpose flux across the "
-          "staircase face: an O(gamma h) near-wall error on oblique walls (gamma the wall shear "
-          "rate), present for any non-uniform mu; the repair is open. "
+          "instances. AUTO includes immersed solids since the near-wall excess rule "
+          "(doc/vof_viscous_stress_solids.md section 3.4). "
           "The form is a name, not a physical quantity.");
 }
 
