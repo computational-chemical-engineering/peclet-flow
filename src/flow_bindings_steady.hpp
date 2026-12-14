@@ -204,6 +204,35 @@ inline void bind_steady_operator(nb::class_<BoundSteadyRegion<Grid>>& cls) {
           "data = in D (s > data_floor * total), total = S = ||W b||. Collective under MPI.");
 }
 
+// _SteadyRegion.schur_weights's dict (T.3a.6): t (the probe, 'darcy' only), s, omega per component
+// on this rank's block, ds on the compact p entries, the probe cycles/residuals and the metric.
+template <class Grid>
+inline nb::dict steady_schur_weights(BoundSteadyRegion<Grid>& r, const std::string& schur) {
+  r.requireCurrent("_SteadyRegion.schur_weights");
+  auto& pc = r.preconditioner(true);
+  pc.setSchur(steady_schur(schur));
+  const steady::SchurWeights w = pc.schurWeights();
+  const auto& b = r.region.block();
+  const auto& acc = r.region.access();
+  nb::dict d;
+  nb::list t, sc, om;
+  for (int a = 0; a < 3; ++a) {
+    if (w.t[a].extent(0) != 0)
+      t.append(steady_inner_out<double>(b, w.t[a]));
+    sc.append(steady_inner_out<double>(b, acc.mom[a].rscale));
+    om.append(steady_inner_out<double>(b, w.omega[a]));
+  }
+  const steady::ProbeInfo& p = pc.probeInfo();
+  d["t"] = nb::tuple(t);
+  d["s"] = nb::tuple(sc);
+  d["omega"] = nb::tuple(om);
+  d["ds"] = steady_compact_out(w.ds);
+  d["probe_cycles"] = std::vector<int>(p.cycles.begin(), p.cycles.end());
+  d["probe_residual"] = std::vector<double>(p.residual.begin(), p.residual.end());
+  d["metric"] = std::vector<double>(acc.units.w, acc.units.w + 3);
+  return d;
+}
+
 template <class Grid>
 inline void bind_steady_preconditioner(nb::class_<BoundSteadyRegion<Grid>>& cls) {
   using R = BoundSteadyRegion<Grid>;
@@ -225,31 +254,7 @@ inline void bind_steady_preconditioner(nb::class_<BoundSteadyRegion<Grid>>& cls)
          "'simple' (a change rebuilds the Schur weights); cycles: k of the Schur inverse.")
       .def(
           "schur_weights",
-          [](R& r, const std::string& schur) {
-            r.requireCurrent("_SteadyRegion.schur_weights");
-            auto& pc = r.preconditioner(true);
-            pc.setSchur(steady_schur(schur));
-            const steady::SchurWeights w = pc.schurWeights();
-            const auto& b = r.region.block();
-            const auto& acc = r.region.access();
-            nb::dict d;
-            nb::list t, sc, om;
-            for (int a = 0; a < 3; ++a) {
-              if (w.t[a].extent(0) != 0)
-                t.append(steady_inner_out<double>(b, w.t[a]));
-              sc.append(steady_inner_out<double>(b, acc.mom[a].rscale));
-              om.append(steady_inner_out<double>(b, w.omega[a]));
-            }
-            const steady::ProbeInfo& p = pc.probeInfo();
-            d["t"] = nb::tuple(t);
-            d["s"] = nb::tuple(sc);
-            d["omega"] = nb::tuple(om);
-            d["ds"] = steady_compact_out(w.ds);
-            d["probe_cycles"] = std::vector<int>(p.cycles.begin(), p.cycles.end());
-            d["probe_residual"] = std::vector<double>(p.residual.begin(), p.residual.end());
-            d["metric"] = std::vector<double>(acc.units.w, acc.units.w + 3);
-            return d;
-          },
+          [](R& r, const std::string& schur) { return steady_schur_weights(r, schur); },
           nb::arg("schur") = "darcy",
           "Test view of the Schur block (T.3a.6): dict t (the probe t_a = A_pc^-1 s_a, 'darcy' "
           "only), s (rscale), omega (the CutcellMG face weights before the metric w_a), each a "

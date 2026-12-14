@@ -3715,6 +3715,11 @@ class SteadyStokes:
         'darcy' (default: D_s^-1 + one V-cycle of the pressure multigrid on the probed network weights) or 'simple' (the same with tau = 1, the probe skipped: the ablation arm). After set_region a change rebuilds the Schur weights. Collective under MPI.
         """
 
+    def set_schur_cycles(self, k: int) -> None:
+        """
+        k FCG iterations of the Schur block's pressure multigrid (1 <= k <= 16; 1 = one V-cycle, the default; k >= 2 a fixed count, no stop decision). Collective under MPI.
+        """
+
     @property
     def probe_cycles(self) -> list[int]:
         """
