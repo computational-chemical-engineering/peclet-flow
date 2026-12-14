@@ -18,15 +18,18 @@
 /// Compact vectors hold the unknown faces and the unknown pressure cells, gauges included, in
 /// natural flat order: u faces, v faces, w faces, p cells, each x fastest over this rank's inner
 /// block (offsets()). The same index set numbers the active rows, so a compact residual and a
-/// compact unknown share one layout; the gauge entry of an unknown is ignored (held: scatter writes
-/// 0 there). Segments partition the compact entries for per-component norms: a pressure entry
+/// compact unknown share one layout (square). At a gauge the INPUT slot is a zero column (its
+/// pressure is held: scatter writes 0 there, zeroUnknowns keeps the input value) and the OUTPUT
+/// slot carries the gauge's continuity row, which stays active (T.2 (c): consistent, square up to
+/// the n_comp redundant rows; no row dropped). Segments partition the compact entries for per-component norms: a pressure entry
 /// belongs to its component; a face entry to the component of its unknown pressure cells (the lower
 /// id when they differ, possible only across a closed face), or to the extra segment numComponents()
 /// when neither cell is an unknown pressure.
 ///
 /// Consistency (Amendment S.8 (3)(ii), T.2 (c)): per component c,
-/// delta_c = |sum_{rows p in c} b_p| / sum_{rows p in c} |b_p| over its continuity rows (0 when the
-/// component carries no data); a right-hand side with max delta_c > rtol is inconsistent.
+/// delta_c = |sum_{rows p in c} b_p| / sum_{rows p in c} |b_p| over all its continuity rows, the
+/// gauge's included (0 when the component carries no data); a right-hand side with
+/// max delta_c > rtol is inconsistent.
 /// Per-component sums are array reductions with a fixed launch (no floating atomics): a rerun at
 /// fixed rank count and backend is bitwise.
 #ifndef PECLET_FLOW_STEADY_REGION_HPP
@@ -205,7 +208,8 @@ class SteadyRegion {
 
   // y = f on the compact entries (rows or unknowns).
   void gather(const Fields4C& f, CCField y) const;
-  // f = x on the unknowns and 0 everywhere else (gauges included: they are held).
+  // f = x on the unknowns and 0 everywhere else (the gauge's input slot included: its pressure is
+  // held, a zero column of K; its row is still gathered).
   void scatter(CCConst x, const Fields4& f) const;
   // f = 0 on the unknowns (gauges keep their value); held entries untouched.
   void zeroUnknowns(const Fields4& f) const;

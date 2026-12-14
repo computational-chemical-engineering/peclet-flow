@@ -4,7 +4,8 @@
 /// `b = -r(z_H)` of held data, both through the Solver's own steady residual
 /// (`steadyResidualLive`, the step's kernels on the live fields).
 ///
-/// x̄ is x on the region's unknowns and 0 on every held DoF (gauges included). r(0) = -b(f) is
+/// x̄ is x on the region's unknowns and 0 on every held DoF (the gauge pressures included; their
+/// continuity rows are active and part of the output). r(0) = -b(f) is
 /// cached by refresh(): zero without forcing, the body and cell force otherwise; call it once per
 /// solve, after the force is set. Every call overwrites the Solver's live velocity, pressure, uⁿ
 /// and predictor right-hand side (the caller owns that state; nothing is restored).
