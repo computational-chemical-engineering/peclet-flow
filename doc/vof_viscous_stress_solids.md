@@ -650,3 +650,9 @@ Binding rulings of the WO-G2 brief; everything else in §11 and S3 stands.
 3. **S4.3 Platform.** A GPU row may join a host Richardson sequence only if the GPU rerun of that sequence's
    coarsest level agrees with the stored host row: |ΔM|/|M| (G-B3) or |ΔU_d|/|U_d| (G-B2) ≤ 1e-6 and status ok.
    Otherwise the whole sequence runs on one platform.
+4. **S4.4 G-B3 mobility units.** The harness works in cell units (h = 1, box L = N), so the raw row value
+   M_cell = ⟨u_y⟩ μ_gas/G grows as N² at fixed geometry, and a Richardson fit on it has no solution. The gate's M
+   is the mobility of the unit box (h = 1/N): **M = M_cell/N²**. Measured (sharp): 1.04838e-2 (N 32),
+   1.07730e-2 (48), 1.08356e-2 (64): apparent order 3.32, outside [1, 3], so by the bar **N = 96 is added**
+   and the fit uses N ∈ {48, 64, 96}. The verdict script applies the normalization to the stored rows; the
+   harness's cmd_gb3 gets the same fix after the battery (no edit while gate jobs import it).
