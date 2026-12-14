@@ -3620,6 +3620,101 @@ class SolverColocated:
     def size(self) -> int:
         """The number of ranks in MPI_COMM_WORLD."""
 
+class SteadyStokesResult:
+    """The outcome of one SteadyStokes.solve (read-only)."""
+
+    @property
+    def converged(self) -> bool: ...
+
+    @property
+    def iterations(self) -> int: ...
+
+    @property
+    def restarts(self) -> int: ...
+
+    @property
+    def residual(self) -> float:
+        """
+        max over the components with data of ||W r||_c / ||W b||_c (last true residual)
+        """
+
+    @property
+    def consistency(self) -> float:
+        """max_c delta_c of the right-hand side"""
+
+    @property
+    def reason(self) -> str:
+        """'converged', 'max_iterations' or 'inconsistent'"""
+
+    @property
+    def seconds(self) -> float: ...
+
+    @property
+    def floor_segments(self) -> int:
+        """components with data accepted at the 1e-13 ||W b|| floor"""
+
+    @property
+    def no_data_segments(self) -> int:
+        """segments without data (the extra velocity segment included)"""
+
+    @property
+    def pressure_offset(self) -> float:
+        """p0 subtracted from the input pressure (internal units)"""
+
+    @property
+    def data(self) -> list[bool]:
+        """
+        per segment (components, then the extra segment): in D, the components with data
+        """
+
+    @property
+    def estimate(self) -> list[float]:
+        """Arnoldi residual estimate per iteration"""
+
+    @property
+    def true_norm(self) -> list[float]:
+        """||W r|| at the end of every FGMRES cycle"""
+
+class SteadyStokes:
+    """
+    Steady Stokes solve of a region with held data (study A7, Amendment T): every DoF outside the region's unknowns is held at its input value; FGMRES(m) with a lower block-triangular preconditioner. Scope as diagnostics.steady_residual. Working names (Q-T1).
+    """
+
+    @overload
+    def __init__(self, solver: Solver) -> None:
+        """Raises by name outside the steady scope."""
+
+    @overload
+    def __init__(self, solver: SolverColocated) -> None:
+        """SolverColocated: refused by name."""
+
+    def set_region(self, cells: Annotated[NDArray[numpy.uint8], dict(order='F')]) -> None:
+        """
+        cells: uint8 (nx, ny, nz) region mask of this rank's block. Builds the unknowns, components, gauges and the preconditioner. Collective under MPI.
+        """
+
+    def solve(self, u: Annotated[NDArray[numpy.float64], dict(order='F')], v: Annotated[NDArray[numpy.float64], dict(order='F')], w: Annotated[NDArray[numpy.float64], dict(order='F')], p: Annotated[NDArray[numpy.float64], dict(order='F')], rtol: float = 1e-10, max_iterations: int = 400, restart: int = 40) -> tuple:
+        """
+        (u, v, w, p, result): the held data in (physical units, (nx, ny, nz)), the fields with the region's unknowns solved out (held entries returned as given). Overwrites the Solver's live fields. Raises if rho, mu or dt changed since set_region. Collective under MPI.
+        """
+
+    @property
+    def num_components(self) -> int: ...
+
+    def gauge_cells(self) -> list[int]:
+        """Global flat index (x + NX (y + NY z)) of each component's gauge cell."""
+
+    def component_ids(self) -> NDArray[numpy.int32]:
+        """int32 (nx, ny, nz): component id of an unknown pressure, -1 elsewhere."""
+
+    def unknown_masks(self) -> tuple:
+        """(u, v, w, p) uint8 (nx, ny, nz): 1 = unknown; p: 2 = gauge."""
+
+    def set_schur_approximation(self, approximation: str) -> None:
+        """
+        'darcy' (default: D_loc^-1 + one V-cycle on the Darcy face weights) or 'mass' (D_loc^-1 alone, the ablation arm).
+        """
+
 def mpi_block(gnx: int, gny: int, gnz: int, levels: int = 0, max_imbalance: float = 1.05) -> tuple[list[int], list[int]]:
     """
     Return this MPI rank's ORB block of the global (gnx,gny,gnz) grid as (origin, size), each a length-3 list [x,y,z]. Use it to slice the global SDF into this rank's local block for a distributed Solver, in this order: Solver(*size), init_mpi(gnx, gny, gnz), then the geometry (init_mpi raises after set_solid / set_pressure_geometry). MPI_Init is called if needed.
