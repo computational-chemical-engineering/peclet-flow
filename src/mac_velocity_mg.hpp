@@ -556,6 +556,22 @@ class VelocityMG {
     Kokkos::deep_copy(f.AT, AT);
   }
 
+  // level-0 fine operator ALIASED, not copied (study A7, Amendment T.3): level 0 reads the
+  // caller's 7 arrays from now on and its own copies are released. The V-cycle only reads level
+  // 0's stencil, so the result is bitwise setFineStencil's on the same values. The caller keeps the
+  // arrays alive and unchanged while this hierarchy is used, and pairs it with setStaircase only:
+  // setStaircaseBc / setDomainBcOp write level 0 and would write through the alias.
+  // `stencil` = {AC, AW, AE, AS, AN, AB, AT}.
+  void bindFineStencil(const std::array<FPC, 7>& stencil) {
+    Level& f = lv_[0];
+    FPV* out[7] = {&f.AC, &f.AW, &f.AE, &f.AS, &f.AN, &f.AB, &f.AT};
+    for (int k = 0; k < 7; ++k) {
+      if (stencil[k].extent(0) != f.n)
+        throw std::runtime_error("VelocityMG::bindFineStencil: each array must span level 0");
+      *out[k] = FPV(const_cast<MReal*>(stencil[k].data()), f.n);  // unmanaged alias, read only
+    }
+  }
+
   // staircase coarse op: level-0 pin = fine solid mask, resMask = clean-fluid mask; coarse levels
   // classify by restricted theta and build a const-coeff Helmholtz. nu_dt = mu, idiag = rho/dt, h0
   // = 1.
