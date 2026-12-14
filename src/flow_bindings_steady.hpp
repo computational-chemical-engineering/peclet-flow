@@ -149,11 +149,24 @@ inline void bind_steady_operator(nb::class_<BoundSteadyRegion<Grid>>& cls) {
           "consistency",
           [](R& r, nb::ndarray<double, nb::c_contig> b) {
             CCField bd = steady_compact_in(b, r.region.size(), "_SteadyRegion.consistency");
-            return r.region.consistency(bd);
+            const steady::Consistency c = r.region.consistency(bd);
+            nb::dict d;
+            d["delta"] = c.delta;
+            d["scale"] = c.scale;
+            d["rows"] = c.rows;
+            nb::list data;
+            for (const std::uint8_t m : c.data)
+              data.append(m != 0);
+            d["data"] = data;
+            d["total"] = c.total;
+            d["data_floor"] = steady::SteadyRegion<Grid>::dataFloor;
+            return d;
           },
           nb::arg("b"),
-          "delta_c = |sum b| / sum |b| over each component's continuity rows (0 without data). "
-          "Collective under MPI.");
+          "Q-T2a (design/CLAIM_QT2a.md), per segment (components, then the extra segment): "
+          "delta = |sum b| / (sqrt(n) s) over a component's continuity rows on D (0 elsewhere), "
+          "scale = s = ||W b|| (W = 1/mu on momentum rows, 1 on continuity rows), rows = n, "
+          "data = in D (s > data_floor * total), total = S = ||W b||. Collective under MPI.");
 }
 
 template <class Grid>

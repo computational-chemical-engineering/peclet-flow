@@ -26,18 +26,24 @@
 /// id when they differ, possible only across a closed face), or to the extra segment numComponents()
 /// when neither cell is an unknown pressure.
 ///
-/// Consistency (Amendment S.8 (3)(ii), T.2 (c)): per component c,
-/// delta_c = |sum_{rows p in c} b_p| / sum_{rows p in c} |b_p| over all its continuity rows, the
-/// gauge's included (0 when the component carries no data); a right-hand side with
-/// max delta_c > rtol is inconsistent.
-/// The continuity entries are sorted by component once (unique keys component * n + entry), and
-/// delta_c is one team per component reducing its contiguous range: a fixed launch with no floating
+/// Consistency (Amendment S.8 (3)(ii), Q-T2a (design/CLAIM_QT2a.md)): W = 1/mu (internal) on the
+/// momentum rows and 1 on the continuity rows; per segment t, s_t = ||W b||_2 over all its compact
+/// entries; S = ||W b||_2 over the whole compact vector; n_c = the number of continuity rows of
+/// component c (its gauge's included). The components with data are D = {c : s_c > dataFloor S};
+/// for c in D, delta_c = |sum_{continuity rows p in c} b_p| / (sqrt(n_c) s_c), else 0 (the extra
+/// segment: 0). A right-hand side with max delta_c > rtol is inconsistent. delta_c is the
+/// reachability ratio of the per-component acceptance ||W r||_c <= rtol s_c: 1_c is a left null
+/// vector of K, so ||W r||_c >= |1_c^T b| / sqrt(n_c) for every x. The consistency measure and
+/// T-3's acceptance test share s_t, S and D.
+/// The compact entries are sorted by segment once (unique keys segment * n + entry), and the sums
+/// are one team per segment reducing its contiguous range: a fixed launch with no floating
 /// atomics, so a rerun at fixed rank count and backend is bitwise, and the scratch is independent
 /// of the number of components.
 #ifndef PECLET_FLOW_STEADY_REGION_HPP
 #define PECLET_FLOW_STEADY_REGION_HPP
 
 #include <array>
+#include <cmath>
 #include <cstdint>
 #include <Kokkos_Core.hpp>
 #include <Kokkos_Sort.hpp>
@@ -155,11 +161,14 @@ inline IdView segments(const BlockIndex& b, const CompactMap& m, const Component
   return seg;
 }
 
-// The continuity entries [lo, hi) of the compact layout grouped by component, natural order
-// within each: order(j) = the compact entry, entries of component c at [off(c), off(c + 1)).
-struct ComponentOrder {
+// The compact entries [0, n) grouped by segment, natural order within each: order(j) = the
+// compact entry; segment t's entries at [off(t), off(t + 1)), its continuity entries the tail
+// [con(t), off(t + 1)) (entries >= o3 sort last within a segment).
+struct SegmentOrder {
   IndexView order;
-  IndexView off;  // count + 1
+  IndexView off;  // segments + 1
+  IndexView con;  // segments
+  long o3 = 0;    // the first continuity entry of the compact layout
 };
 
 // The first position in the sorted keys [0, n) whose key is >= v.
@@ -175,44 +184,57 @@ KOKKOS_INLINE_FUNCTION long lowerBound(const IndexView& key, long n, long v) {
   return lo;
 }
 
-inline ComponentOrder componentOrder(Kokkos::View<const int*, CCMem> seg, long lo, long hi,
-                                     int count) {
-  const long n = hi - lo;
-  ComponentOrder co{IndexView(Kokkos::view_alloc(Kokkos::WithoutInitializing, "steady_con_order"),
-                              n),
-                    IndexView("steady_con_off", (long)count + 1)};
-  const IndexView key = co.order, off = co.off;
+inline SegmentOrder segmentOrder(Kokkos::View<const int*, CCMem> seg, long o3, int segments) {
+  const long n = (long)seg.extent(0);
+  SegmentOrder so{IndexView(Kokkos::view_alloc(Kokkos::WithoutInitializing, "steady_seg_order"), n),
+                  IndexView("steady_seg_off", (long)segments + 1),
+                  IndexView("steady_seg_con", (long)segments), o3};
+  const IndexView key = so.order, off = so.off, con = so.con;
   Kokkos::parallel_for(
-      "peclet::flow::steady_con_keys", Kokkos::RangePolicy<CCExec>(0, n),
-      KOKKOS_LAMBDA(long j) { key(j) = (long)seg(lo + j) * n + j; });
+      "peclet::flow::steady_seg_keys", Kokkos::RangePolicy<CCExec>(0, n),
+      KOKKOS_LAMBDA(long k) { key(k) = (long)seg(k) * n + k; });
   Kokkos::sort(key);  // unique keys: the result does not depend on the sort's order
   Kokkos::parallel_for(
-      "peclet::flow::steady_con_off", Kokkos::RangePolicy<CCExec>(0, (long)count + 1),
-      KOKKOS_LAMBDA(long c) { off(c) = lowerBound(key, n, c * n); });  // empty components too
+      "peclet::flow::steady_seg_off", Kokkos::RangePolicy<CCExec>(0, (long)segments + 1),
+      KOKKOS_LAMBDA(long t) {
+        off(t) = lowerBound(key, n, t * n);  // empty segments too
+        if (t < segments)
+          con(t) = lowerBound(key, n, t * n + o3);
+      });
   Kokkos::parallel_for(
-      "peclet::flow::steady_con_index", Kokkos::RangePolicy<CCExec>(0, n),
-      KOKKOS_LAMBDA(long j) { key(j) = lo + key(j) % n; });
-  return co;
+      "peclet::flow::steady_seg_index", Kokkos::RangePolicy<CCExec>(0, n),
+      KOKKOS_LAMBDA(long j) { key(j) = key(j) % n; });
+  return so;
 }
 
-// sums(2c) = sum b, sums(2c + 1) = sum |b| over component c's continuity entries.
-inline void componentSums(const ComponentOrder& co, CCConst b, int count,
-                          Kokkos::View<double*, CCMem> sums) {
+// Per segment t: sums(3t) = sum b over its continuity entries, sums(3t + 1) = sum (W b)^2 over all
+// its entries (W = wm below so.o3, 1 from it on), sums(3t + 2) = its number of continuity entries.
+inline void segmentSums(const SegmentOrder& so, CCConst b, double wm,
+                        Kokkos::View<double*, CCMem> sums) {
   using Member = Kokkos::TeamPolicy<CCExec>::member_type;
-  const IndexView order = co.order, off = co.off;
+  const IndexView order = so.order, off = so.off, con = so.con;
+  const long o3 = so.o3;
+  const int segments = (int)con.extent(0);
   Kokkos::parallel_for(
-      "peclet::flow::steady_consistency", Kokkos::TeamPolicy<CCExec>(count, Kokkos::AUTO),
+      "peclet::flow::steady_consistency", Kokkos::TeamPolicy<CCExec>(segments, Kokkos::AUTO),
       KOKKOS_LAMBDA(const Member& t) {
         const int c = t.league_rank();
-        const auto range = Kokkos::TeamThreadRange(t, off(c), off(c + 1));
-        double sum = 0.0, mag = 0.0;
+        double sum = 0.0, sq = 0.0;
         Kokkos::parallel_reduce(
-            range, [&](long j, double& acc) { acc += b(order(j)); }, sum);
+            Kokkos::TeamThreadRange(t, con(c), off(c + 1)),
+            [&](long j, double& acc) { acc += b(order(j)); }, sum);
         Kokkos::parallel_reduce(
-            range, [&](long j, double& acc) { acc += Kokkos::abs(b(order(j))); }, mag);
+            Kokkos::TeamThreadRange(t, off(c), off(c + 1)),
+            [&](long j, double& acc) {
+              const long k = order(j);
+              const double wb = (k < o3 ? wm : 1.0) * b(k);
+              acc += wb * wb;
+            },
+            sq);
         Kokkos::single(Kokkos::PerTeam(t), [&] {
-          sums(2 * c) = sum;
-          sums(2 * c + 1) = mag;
+          sums(3 * c) = sum;
+          sums(3 * c + 1) = sq;
+          sums(3 * c + 2) = (double)(off(c + 1) - con(c));
         });
       });
 }
@@ -222,9 +244,22 @@ inline void componentSums(const ComponentOrder& co, CCConst b, int count,
 // The unknown/held split of one region on one Solver, with its compact layout. Built once per
 // region (collective under MPI); the views stay valid while the Solver's geometry, properties and
 // partition are unchanged (it holds a SteadyAccess bundle).
+// The consistency of a compact right-hand side b (file comment), per segment t (components, then
+// the extra segment numComponents()): all vectors have numSegments() entries.
+struct Consistency {
+  std::vector<double> delta;       // delta_t; 0 off D and on the extra segment
+  std::vector<double> scale;       // s_t = ||W b||_2 over segment t's entries
+  std::vector<long> rows;          // n_t, segment t's continuity rows (0 on the extra segment)
+  std::vector<std::uint8_t> data;  // 1 = t in D (components with data)
+  double total = 0.0;              // S = ||W b||_2 over the whole compact vector
+};
+
 template <class Grid>
 class SteadyRegion {
  public:
+  // D's floor: a segment carries data iff s_t > dataFloor * S (Q-T2a, design/CLAIM_QT2a.md).
+  static constexpr double dataFloor = 1e-13;
+
   using Access = typename Solver<Grid>::SteadyAccess;
 
   // `cells`: this rank's inner block, x fastest, nonzero = in the region.
@@ -254,8 +289,8 @@ class SteadyRegion {
   void scatter(CCConst x, const Fields4& f) const;
   // f = 0 on the unknowns (gauges keep their value); held entries untouched.
   void zeroUnknowns(const Fields4& f) const;
-  // delta_c of a compact right-hand side b, per component. Collective under MPI.
-  std::vector<double> consistency(CCConst b) const;
+  // The consistency of a compact right-hand side b (delta_c, s_t, n_t, D, S). Collective under MPI.
+  Consistency consistency(CCConst b) const;
 
  private:
   Access acc_;
@@ -265,7 +300,7 @@ class SteadyRegion {
   Components comp_;
   CompactMap map_;
   IdView seg_;
-  detail::ComponentOrder conOrder_;  // the continuity entries grouped by component
+  detail::SegmentOrder segOrder_;  // the compact entries grouped by segment
 };
 
 template <class Grid>
@@ -302,7 +337,7 @@ SteadyRegion<Grid>::SteadyRegion(Solver<Grid>& solver, const std::vector<std::ui
   detail::addInto(pm_, comp_.isGauge);  // 2 on the gauge cells
   map_ = detail::compactMap(blk_, {ukc[0], ukc[1], ukc[2], CCConst(pm_)});
   seg_ = detail::segments(blk_, map_, comp_);
-  conOrder_ = detail::componentOrder(seg_, map_.off[3], map_.off[4], comp_.count);
+  segOrder_ = detail::segmentOrder(seg_, map_.off[3], numSegments());
 }
 
 template <class Grid>
@@ -363,26 +398,36 @@ void SteadyRegion<Grid>::zeroUnknowns(const Fields4& f) const {
 }
 
 template <class Grid>
-std::vector<double> SteadyRegion<Grid>::consistency(CCConst b) const {
-  const int nc = comp_.count;
-  std::vector<double> sums(2 * (std::size_t)nc, 0.0);
-  if (nc > 0) {
-    Kokkos::View<double*, CCMem> d("steady_component_sums", 2L * nc);
-    detail::componentSums(conOrder_, b, nc, d);
-    Kokkos::deep_copy(Kokkos::View<double*, Kokkos::HostSpace, Kokkos::MemoryUnmanaged>(
-                          sums.data(), sums.size()),
-                      d);
-  }
+Consistency SteadyRegion<Grid>::consistency(CCConst b) const {
+  const int ns = numSegments();
+  std::vector<double> sums(3 * (std::size_t)ns, 0.0);
+  Kokkos::View<double*, CCMem> d("steady_segment_sums", 3L * ns);
+  detail::segmentSums(segOrder_, b, 1.0 / acc_.mu, d);
+  Kokkos::deep_copy(Kokkos::View<double*, Kokkos::HostSpace, Kokkos::MemoryUnmanaged>(
+                        sums.data(), sums.size()),
+                    d);
 #ifdef PECLET_FLOW_MPI
-  if (acc_.comm != MPI_COMM_NULL && nc > 0)
-    MPI_Allreduce(MPI_IN_PLACE, sums.data(), 2 * nc, MPI_DOUBLE, MPI_SUM, acc_.comm);
+  if (acc_.comm != MPI_COMM_NULL)
+    MPI_Allreduce(MPI_IN_PLACE, sums.data(), 3 * ns, MPI_DOUBLE, MPI_SUM, acc_.comm);
 #endif
-  std::vector<double> delta((std::size_t)nc, 0.0);
-  for (int c = 0; c < nc; ++c) {
-    const double s = sums[2 * (std::size_t)c], a = sums[2 * (std::size_t)c + 1];
-    delta[(std::size_t)c] = a > 0.0 ? (s < 0.0 ? -s : s) / a : 0.0;
+  Consistency out{std::vector<double>((std::size_t)ns, 0.0), std::vector<double>((std::size_t)ns),
+                  std::vector<long>((std::size_t)ns), std::vector<std::uint8_t>((std::size_t)ns, 0),
+                  0.0};
+  double sq = 0.0;
+  for (int t = 0; t < ns; ++t) {
+    sq += sums[3 * (std::size_t)t + 1];
+    out.scale[(std::size_t)t] = std::sqrt(sums[3 * (std::size_t)t + 1]);
+    out.rows[(std::size_t)t] = (long)sums[3 * (std::size_t)t + 2];
   }
-  return delta;
+  out.total = std::sqrt(sq);
+  for (int t = 0; t < comp_.count; ++t) {  // the extra segment stays 0, off D
+    const double s = out.scale[(std::size_t)t], sum = sums[3 * (std::size_t)t];
+    if (!(s > dataFloor * out.total))
+      continue;
+    out.data[(std::size_t)t] = 1;
+    out.delta[(std::size_t)t] = std::abs(sum) / (std::sqrt((double)out.rows[(std::size_t)t]) * s);
+  }
+  return out;
 }
 
 }  // namespace peclet::flow::steady
