@@ -78,6 +78,7 @@ class SteadyStokes {
   steady::SteadyPreconditioner<Grid>& preconditioner();
   // Held data in, solution out (physical units). Collective.
   SteadyStokesResult solve(Fields& f, const SteadyStokesParams& p);
+  // The Schur arm (T.3a.6); after set_region a change rebuilds the Schur weights (collective).
   void setSchurApproximation(steady::SchurApproximation a);
   steady::SchurApproximation schurApproximation() const { return schur_; }
 
@@ -155,8 +156,7 @@ void SteadyStokes<Grid>::setRegion(const std::vector<std::uint8_t>& cells) {
   krylov_.reset();
   region_ = std::make_unique<steady::SteadyRegion<Grid>>(s_, cells);
   op_ = std::make_unique<steady::SteadyOperator<Grid>>(s_, *region_);
-  pc_ = std::make_unique<steady::SteadyPreconditioner<Grid>>(s_, *region_);
-  pc_->setSchur(schur_);
+  pc_ = std::make_unique<steady::SteadyPreconditioner<Grid>>(s_, *region_, true, schur_);
   work_ = CCField("steady_stokes_work", region_->size());
   // Host masks of the solved entries, and the gauges this rank owns.
   const steady::BlockIndex& b = region_->block();

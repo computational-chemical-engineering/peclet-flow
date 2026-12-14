@@ -59,8 +59,8 @@ struct BoundSteadyStokes final : peclet::flow::SteadyStokes<Grid>,
 };
 
 inline steady::SchurApproximation steady_schur(const std::string& name) {
-  const int i = enum_index(name, {"darcy", "mass"}, "set_schur_approximation", "approximation");
-  return i == 0 ? steady::SchurApproximation::darcy : steady::SchurApproximation::mass;
+  const int i = enum_index(name, {"darcy", "simple"}, "set_schur_approximation", "approximation");
+  return i == 0 ? steady::SchurApproximation::darcy : steady::SchurApproximation::simple;
 }
 
 // A padded device field -> this rank's inner block as an (nx, ny, nz) Fortran-order array of T.
