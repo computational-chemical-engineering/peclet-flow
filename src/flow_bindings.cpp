@@ -194,7 +194,7 @@ NB_MODULE(_flow, m) {
   bind_solver<peclet::flow::Colocated>(m, "SolverColocated", "SolverColocatedDiagnostics");
   bind_accelerator<peclet::flow::Staggered>(m, "_AndersonAccelerator");
   bind_accelerator<peclet::flow::Colocated>(m, "_AndersonAcceleratorColocated");
-  bind_steady_region<peclet::flow::Staggered>(m, "_SteadyRegion");  // study A7 T-2 test hook
+  fb::bind_steady_region<peclet::flow::Staggered>(m, "_SteadyRegion");  // study A7 T-2 test hook
 
 #ifdef PECLET_FLOW_MPI
   // Module-level: this rank's ORB block of the global (gnx,gny,gnz) grid, matching the

@@ -20,6 +20,7 @@
 #include <array>
 #include <Kokkos_Core.hpp>
 #include <stdexcept>
+#include <string>
 #include <utility>
 #include <vector>
 
@@ -88,7 +89,7 @@ struct Keys {
 
 inline Keys allocKeys(long n) {
   const auto alloc = [n](const char* name) {
-    return CCField(Kokkos::view_alloc(Kokkos::WithoutInitializing, name), n);
+    return CCField(Kokkos::view_alloc(Kokkos::WithoutInitializing, std::string(name)), n);
   };
   return {alloc("steady_lab"), alloc("steady_gsdf"), alloc("steady_gidx")};
 }

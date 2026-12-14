@@ -42,6 +42,7 @@
 #include <vector>
 
 #include "flow_ibm.hpp"
+#include "steady_access.hpp"
 #include "steady_components.hpp"
 
 namespace peclet::flow::steady {
@@ -327,7 +328,8 @@ std::vector<double> SteadyRegion<Grid>::consistency(CCConst b) const {
     const detail::ComponentSums red{2L * nc, b, seg_, map_.off[3]};
     Kokkos::parallel_reduce("peclet::flow::steady_consistency",
                             Kokkos::RangePolicy<CCExec>(0, map_.off[4] - map_.off[3]), red,
-                            sums.data());
+                            Kokkos::View<double*, Kokkos::HostSpace, Kokkos::MemoryUnmanaged>(
+                                sums.data(), sums.size()));
   }
 #ifdef PECLET_FLOW_MPI
   if (acc_.comm != MPI_COMM_NULL && nc > 0)
