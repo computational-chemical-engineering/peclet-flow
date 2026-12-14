@@ -14,8 +14,14 @@ continuity data removed through its outer held faces). Checks (WO T-3 gates):
   G-T3.5  refusals by name: advection, SolverColocated, a domain BC, and set_dt / set_rho / set_mu
           after set_region (SteadyStokes.solve and _SteadyRegion.apply / rhs);
   G-T3.8  the velocity-block V-cycle with the aliased stencil (bindFineStencil) equals the copying
-          one (setFineStencil) bitwise.
-Reported, not gated: iterations of the 'mass' Schur arm.
+          one (setFineStencil) bitwise;
+  G-T3a.1 the Schur weights (Amendment T.3a.3 (b), (c)) against K's probed blocks B, Bt, A_ff with
+          flow's probe t and row scale s: the graph Laplacian of omega_a w_a vs that of
+          w^P = w^S max(1, A_ff t / s) (w^S = -b bt / A_ff) on the faces joining two unknown
+          pressures, and D_s vs diag(-B diag(A)^-1 Bt), both <= 1e-12 relative (max entry);
+  G-T3a.2 the probe: max|r|/max|b| <= 1e-2 within 30 V-cycles per component, and flow's t vs
+          spsolve(A_a, s_a) on the unknown faces <= 1e-2 relative (max).
+Reported, not gated: iterations of the 'simple' Schur arm.
 
 Run: OMP_NUM_THREADS=4 PYTHONPATH=<build> python tests/python/test_steady_stokes.py
 Exit 0 pass, 1 fail, 77 skipped (no module).
@@ -223,7 +229,8 @@ def g31_g34(s, sdf):
     print(f"  G-T3.1 components {st.num_components}, iterations {res.iterations}, restarts "
           f"{res.restarts}, residual {res.residual:.2e}, consistency {res.consistency:.2e}, floor "
           f"{res.floor_segments}, reason {res.reason}, {res.seconds:.2f} s", flush=True)
-    ref = reference(s, h, z, probe_k(s))
+    entries = probe_k(s)
+    ref = reference(s, h, z, entries)
     eu, ep = block_err(out[:4], ref, (0, 1, 2)), block_err(out[:4], ref, (3,))
     print(f"  G-T3.1 max error vs spsolve: velocity {eu:.2e}, pressure {ep:.2e}", flush=True)
     check(res.converged and res.iterations <= 60 and eu <= 1e-9 and ep <= 1e-9,
@@ -231,10 +238,79 @@ def g31_g34(s, sdf):
     again = st.solve(*z, rtol=1e-12)
     check(all(np.array_equal(np.asarray(a), np.asarray(b)) for a, b in zip(out[:4], again[:4]))
           and again[4].iterations == res.iterations, "G-T3.4 rerun bitwise")
-    st.set_schur_approximation("mass")
+    print(f"  probe cycles {st.probe_cycles}, residual "
+          f"{[f'{x:.1e}' for x in st.probe_residual]}", flush=True)
+    st.set_schur_approximation("simple")
     rm = st.solve(*z, rtol=1e-12, max_iterations=400)[4]
-    print(f"  INFO mass arm: iterations {rm.iterations}, reason {rm.reason}", flush=True)
-    return h, z
+    print(f"  INFO simple arm: iterations {rm.iterations}, reason {rm.reason}", flush=True)
+    return h, z, entries
+
+
+def k_blocks(entries):
+    """K's blocks from the lattice probe, one sparse matrix per (row field, col field) over all
+    N^3 cells (flat index x + N (y + N z))."""
+    n = N ** 3
+    acc = {}
+    for q, ri, t, ci, val in entries:
+        acc.setdefault((q, t), ([], [], []))
+        r, c, v = acc[(q, t)]
+        r.append(ri)
+        c.append(ci)
+        v.append(val)
+    return {k: sp.csr_matrix((v, (r, c)), shape=(n, n)) for k, (r, c, v) in acc.items()}
+
+
+def laplacian(i, j, w):
+    n = N ** 3
+    return sp.csr_matrix((np.concatenate([w, w, -w, -w]),
+                          (np.concatenate([i, j, i, j]), np.concatenate([i, j, j, i]))),
+                         shape=(n, n))
+
+
+def gt3a(h, entries):
+    """G-T3a.1 and G-T3a.2 on the ball region (T.3a.2 definitions 1-4)."""
+    kb = k_blocks(entries)
+    sw = h.schur_weights()
+    masks = [np.asarray(m).ravel(order="F") for m in h.unknown_masks()]
+    pk = masks[3] > 0  # unknown pressures, gauges included
+    cell = np.arange(N ** 3)
+    x, y, zz = cell % N, (cell // N) % N, cell // (N * N)
+    lp_np, lp_fl, ds_np, terr, pres = [], [], np.zeros(N ** 3), 0.0, []
+    for a in range(3):
+        uk = np.flatnonzero(masks[a] == 1)
+        lo = [x, y, zz]
+        lo = [((c - 1) % N if ax == a else c) for ax, c in enumerate(lo)]
+        lo = (lo[0] + N * (lo[1] + N * lo[2]))[uk]
+        hi = uk
+        A = kb[(a, a)]
+        dA = A.diagonal()[uk]
+        B, Bt = kb[(3, a)].tocsc(), kb[(a, 3)].tocsr()
+        b_lo, b_hi = np.asarray(B[lo, uk]).ravel(), np.asarray(B[hi, uk]).ravel()
+        t_lo, t_hi = np.asarray(Bt[uk, lo]).ravel(), np.asarray(Bt[uk, hi]).ravel()
+        np.add.at(ds_np, lo, -b_lo * t_lo / dA)
+        np.add.at(ds_np, hi, -b_hi * t_hi / dA)
+        f2 = pk[lo] & pk[hi] & (b_hi != 0.0)
+        ws = -b_hi * t_hi / dA
+        s_f = np.asarray(sw["s"][a]).ravel(order="F")[uk]
+        t_f = np.asarray(sw["t"][a]).ravel(order="F")[uk]
+        om = np.asarray(sw["omega"][a]).ravel(order="F")[uk] * sw["metric"][a]
+        wp = ws * np.maximum(1.0, dA * t_f / s_f)
+        lp_np.append(laplacian(lo[f2], hi[f2], wp[f2]))
+        lp_fl.append(laplacian(lo[f2], hi[f2], om[f2]))
+        # G-T3a.2: A_a on the unknown faces (held faces Dirichlet 0), t = A_a^-1 s_a
+        tref = spla.spsolve(A[uk][:, uk].tocsc(), s_f)
+        terr = max(terr, float(np.abs(t_f - tref).max()) / float(np.abs(t_f).max()))
+        pres.append((sw["probe_cycles"][a], sw["probe_residual"][a]))
+    Lnp, Lfl = sum(lp_np), sum(lp_fl)
+    el = float(abs(Lfl - Lnp).max()) / float(abs(Lnp).max())
+    ds_fl = np.asarray(sw["ds"])
+    ds_ref = ds_np[pk]
+    ed = float(np.abs(ds_fl - ds_ref).max()) / float(np.abs(ds_ref).max())
+    print(f"  G-T3a.1 ball: L(omega w) vs L_P {el:.2e}, D_s vs diag(-S_simple) {ed:.2e}", flush=True)
+    check(el <= 1e-12 and ed <= 1e-12, "G-T3a.1 omega w = w^P and D_s = diag(-S_simple) (1e-12)")
+    print(f"  G-T3a.2 ball: probe (cycles, residual) {pres}, t vs spsolve {terr:.2e}", flush=True)
+    check(all(c <= 30 and 0.0 <= r <= 1e-2 for c, r in pres) and terr <= 1e-2,
+          "G-T3a.2 probe residual <= 1e-2 in <= 30 cycles, t vs A^-1 s <= 1e-2")
 
 
 def g32(s, sdf):
@@ -309,8 +385,9 @@ def g38(s, h):
 def main():
     sdf = spheres_sdf()
     s = solver(sdf)
-    h, _ = g31_g34(s, sdf)
+    h, _, entries = g31_g34(s, sdf)
     g38(s, h)
+    gt3a(h, entries)
     g32(s, sdf)
     g35(sdf)
     if FAILS:

@@ -3712,7 +3712,19 @@ class SteadyStokes:
 
     def set_schur_approximation(self, approximation: str) -> None:
         """
-        'darcy' (default: D_loc^-1 + one V-cycle on the Darcy face weights) or 'mass' (D_loc^-1 alone, the ablation arm).
+        'darcy' (default: D_s^-1 + one V-cycle of the pressure multigrid on the probed network weights) or 'simple' (the same with tau = 1, the probe skipped: the ablation arm). After set_region a change rebuilds the Schur weights. Collective under MPI.
+        """
+
+    @property
+    def probe_cycles(self) -> list[int]:
+        """
+        V-cycles of the set-up probe solve per velocity component (0 for 'simple').
+        """
+
+    @property
+    def probe_residual(self) -> list[float]:
+        """
+        max|r|/max|b| of the probe solve at exit per velocity component (-1 for 'simple').
         """
 
 def mpi_block(gnx: int, gny: int, gnz: int, levels: int = 0, max_imbalance: float = 1.05) -> tuple[list[int], list[int]]:

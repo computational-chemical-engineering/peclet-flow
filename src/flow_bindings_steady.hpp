@@ -219,8 +219,43 @@ inline void bind_steady_preconditioner(nb::class_<BoundSteadyRegion<Grid>>& cls)
            return steady_compact_out(z);
          },
          nb::arg("v"), nb::arg("schur") = "darcy",
-         "z = M^-1 v, the lower block-triangular preconditioner of Amendment T.3 on a compact "
-         "vector of K's rows (internal units, unscaled: no W).")
+         "z = M^-1 v, the lower block-triangular preconditioner of Amendments T.3/T.3a on a "
+         "compact vector of K's rows (internal units, unscaled: no W). schur: 'darcy' or "
+         "'simple' (a change rebuilds the Schur weights).")
+      .def(
+          "schur_weights",
+          [](R& r, const std::string& schur) {
+            r.requireCurrent("_SteadyRegion.schur_weights");
+            auto& pc = r.preconditioner(true);
+            pc.setSchur(steady_schur(schur));
+            const steady::SchurWeights w = pc.schurWeights();
+            const auto& b = r.region.block();
+            const auto& acc = r.region.access();
+            nb::dict d;
+            nb::list t, sc, om;
+            for (int a = 0; a < 3; ++a) {
+              if (w.t[a].extent(0) != 0)
+                t.append(steady_inner_out<double>(b, w.t[a]));
+              sc.append(steady_inner_out<double>(b, acc.mom[a].rscale));
+              om.append(steady_inner_out<double>(b, w.omega[a]));
+            }
+            const steady::ProbeInfo& p = pc.probeInfo();
+            d["t"] = nb::tuple(t);
+            d["s"] = nb::tuple(sc);
+            d["omega"] = nb::tuple(om);
+            d["ds"] = steady_compact_out(w.ds);
+            d["probe_cycles"] = std::vector<int>(p.cycles.begin(), p.cycles.end());
+            d["probe_residual"] = std::vector<double>(p.residual.begin(), p.residual.end());
+            d["metric"] = std::vector<double>(acc.units.w, acc.units.w + 3);
+            return d;
+          },
+          nb::arg("schur") = "darcy",
+          "Test view of the Schur block (T.3a.6): dict t (the probe t_a = A_pc^-1 s_a, 'darcy' "
+          "only), s (rscale), omega (the CutcellMG face weights before the metric w_a), each a "
+          "3-tuple of (nx, ny, nz) fields of this rank's block; ds (D_s on the compact p entries); "
+          "probe_cycles, probe_residual (per component; residual -1 when skipped); metric (w_a, "
+          "so the CutcellMG weight is omega_a w_a). The probe is "
+          "rerun, bitwise as the build. Collective under MPI.")
       .def(
           "velocity_vcycle",
           [](R& r, int a, nb::ndarray<double, nb::c_contig> v, bool alias) {
@@ -380,8 +415,23 @@ inline void bind_steady_stokes_queries(nb::class_<BoundSteadyStokes<Grid>>& cls)
           "set_schur_approximation",
           [](T& t, const std::string& name) { t.setSchurApproximation(steady_schur(name)); },
           nb::arg("approximation"),
-          "'darcy' (default: D_loc^-1 + one V-cycle on the Darcy face weights) or 'mass' "
-          "(D_loc^-1 alone, the ablation arm).");
+          "'darcy' (default: D_s^-1 + one V-cycle of the pressure multigrid on the probed "
+          "network weights) or 'simple' (the same with tau = 1, the probe skipped: the ablation "
+          "arm). After set_region a change rebuilds the Schur weights. Collective under MPI.")
+      .def_prop_ro(
+          "probe_cycles",
+          [](T& t) {
+            const auto& c = t.preconditioner().probeInfo().cycles;
+            return std::vector<int>(c.begin(), c.end());
+          },
+          "V-cycles of the set-up probe solve per velocity component (0 for 'simple').")
+      .def_prop_ro(
+          "probe_residual",
+          [](T& t) {
+            const auto& c = t.preconditioner().probeInfo().residual;
+            return std::vector<double>(c.begin(), c.end());
+          },
+          "max|r|/max|b| of the probe solve at exit per velocity component (-1 for 'simple').");
 }
 
 template <class Grid>
