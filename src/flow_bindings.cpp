@@ -138,6 +138,7 @@ static void bind_diagnostics(nb::module_& m, const char* name) {
   fb::bindDiagnosticsSharpViscous<Grid>(cls);
   fb::bindDiagnosticsVofMomentum<Grid>(cls);
   fb::bindDiagnosticsPorousMpi<Grid>(cls);
+  fb::bindDiagnosticsSteady<Grid>(cls);
 }
 
 // Register a solver class for the given GridLayout policy (Staggered -> "Solver", Colocated ->

@@ -1,7 +1,8 @@
 /// @file
 /// @brief peclet.flow binding of the steady region (study A7, route C, Amendment T, WO T-2): the
 /// private class `_SteadyRegion`, the test hook through which the region's masks, components,
-/// gauges, compact K apply and consistency are checked against numpy/scipy references.
+/// gauges, compact K apply and consistency are checked against numpy/scipy references, and
+/// `diagnostics.steady_residual` (T-1).
 ///
 /// Binding-only: included by src/flow_bindings.cpp alone. The public steady Stokes surface
 /// (SteadyStokes) is a later work order (T-3); this hook carries no public name.
@@ -167,6 +168,33 @@ inline void bind_steady_operator(nb::class_<BoundSteadyRegion<Grid>>& cls) {
           "delta = |sum b| / (sqrt(n) s) over a component's continuity rows on D (0 elsewhere), "
           "scale = s = ||W b|| (W = 1/mu on momentum rows, 1 on continuity rows), rows = n, "
           "data = in D (s > data_floor * total), total = S = ||W b||. Collective under MPI.");
+}
+
+// diagnostics.steady_residual (T-1; moved here from flow_bindings_tuning.hpp in T-3).
+template <class Grid, class C>
+inline void bindDiagnosticsSteady(C& cls) {
+  using D = Diagnostics<Grid>;
+  cls.def(
+      "steady_residual",
+      [](D& diag, nb::ndarray<double, nb::f_contig> u, nb::ndarray<double, nb::f_contig> v,
+         nb::ndarray<double, nb::f_contig> w, nb::ndarray<double, nb::f_contig> p) {
+        auto r = diag.s->steadyResidual(grid_in(u), grid_in(v), grid_in(w), grid_in(p));
+        return nb::make_tuple(
+            field_out(*diag.s, std::move(r[0])), field_out(*diag.s, std::move(r[1])),
+            field_out(*diag.s, std::move(r[2])), field_out(*diag.s, std::move(r[3])));
+      },
+      nb::arg("u"), nb::arg("v"), nb::arg("w"), nb::arg("p"),
+      "(r_u, r_v, r_w, r_c): the residual r(z) = K z - b of the STEADY discrete equations that "
+      "march_to_steady drives to zero, at z = (u, v, w, p) in the INTERNAL units and layout of "
+      "get_field/set_field ((nx, ny, nz) arrays of this rank's block). r_u, r_v, r_w: momentum "
+      "on every face -- the implicit predictor's operator without its rho/dt term, plus its "
+      "pressure gradient, minus the body and cell force currently set, rows scaled as the solver "
+      "scales them; 0 on a pinned (solid) face. r_c: the projection's divergence on every cell. "
+      "Affine in z; at a steady state of the march both vanish. Calls the step's own kernels; "
+      "inert (every field it writes is restored). Scope: the staggered Solver, cut-cell "
+      "pressure, Stokes (set_advection(False)), single phase, constant rho and mu, a periodic "
+      "box, static geometry, incremental pressure; the rest raises by name. Collective under "
+      "MPI.");
 }
 
 template <class Grid>
