@@ -209,19 +209,20 @@ inline void bind_steady_preconditioner(nb::class_<BoundSteadyRegion<Grid>>& cls)
   using R = BoundSteadyRegion<Grid>;
   cls.def(
          "precondition",
-         [](R& r, nb::ndarray<double, nb::c_contig> v, const std::string& schur) {
+         [](R& r, nb::ndarray<double, nb::c_contig> v, const std::string& schur, int cycles) {
            r.requireCurrent("_SteadyRegion.precondition");
            CCField vd = steady_compact_in(v, r.region.size(), "_SteadyRegion.precondition");
            CCField z("steady_precondition", r.region.size());
            auto& pc = r.preconditioner(true);
            pc.setSchur(steady_schur(schur));
+           pc.setCycles(cycles);
            pc.apply(vd, z);
            return steady_compact_out(z);
          },
-         nb::arg("v"), nb::arg("schur") = "darcy",
+         nb::arg("v"), nb::arg("schur") = "darcy", nb::arg("cycles") = 1,
          "z = M^-1 v, the lower block-triangular preconditioner of Amendments T.3/T.3a on a "
          "compact vector of K's rows (internal units, unscaled: no W). schur: 'darcy' or "
-         "'simple' (a change rebuilds the Schur weights).")
+         "'simple' (a change rebuilds the Schur weights); cycles: k of the Schur inverse.")
       .def(
           "schur_weights",
           [](R& r, const std::string& schur) {
@@ -418,6 +419,10 @@ inline void bind_steady_stokes_queries(nb::class_<BoundSteadyStokes<Grid>>& cls)
           "'darcy' (default: D_s^-1 + one V-cycle of the pressure multigrid on the probed "
           "network weights) or 'simple' (the same with tau = 1, the probe skipped: the ablation "
           "arm). After set_region a change rebuilds the Schur weights. Collective under MPI.")
+      .def(
+          "set_schur_cycles", [](T& t, int k) { t.setSchurCycles(k); }, nb::arg("k"),
+          "k FCG iterations of the Schur block's pressure multigrid (1 <= k <= 16; 1 = one "
+          "V-cycle, the default; k >= 2 a fixed count, no stop decision). Collective under MPI.")
       .def_prop_ro(
           "probe_cycles",
           [](T& t) {

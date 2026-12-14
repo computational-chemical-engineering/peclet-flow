@@ -80,7 +80,10 @@ class SteadyStokes {
   SteadyStokesResult solve(Fields& f, const SteadyStokesParams& p);
   // The Schur arm (T.3a.6); after set_region a change rebuilds the Schur weights (collective).
   void setSchurApproximation(steady::SchurApproximation a);
-  steady::SchurApproximation schurApproximation() const { return schur_; }
+  steady::SchurApproximation schurApproximation() const { return schur_.arm; }
+  // k FCG iterations of the Schur inverse (T.3a.3 (d); 1 <= k <= 16, default 1).
+  void setSchurCycles(int k);
+  int schurCycles() const { return schur_.cycles; }
 
   // (public for nvcc extended lambdas) y *= s on the momentum entries of a compact vector.
   void scaleMomentum(CCField y, double s) const;
@@ -95,7 +98,7 @@ class SteadyStokes {
                  SteadyStokesResult& res);
 
   Solver<Grid>& s_;
-  steady::SchurApproximation schur_ = steady::SchurApproximation::darcy;
+  steady::SchurOptions schur_;
   std::unique_ptr<steady::SteadyRegion<Grid>> region_;
   std::unique_ptr<steady::SteadyOperator<Grid>> op_;
   std::unique_ptr<steady::SteadyPreconditioner<Grid>> pc_;
@@ -134,9 +137,18 @@ steady::SteadyPreconditioner<Grid>& SteadyStokes<Grid>::preconditioner() {
 
 template <class Grid>
 void SteadyStokes<Grid>::setSchurApproximation(steady::SchurApproximation a) {
-  schur_ = a;
+  schur_.arm = a;
   if (pc_)
     pc_->setSchur(a);
+}
+
+template <class Grid>
+void SteadyStokes<Grid>::setSchurCycles(int k) {
+  if (pc_)
+    pc_->setCycles(k);  // validates k
+  else if (k < 1 || k > steady::kSchurCyclesMax)
+    throw std::invalid_argument("SteadyStokes.set_schur_cycles: k must be in [1, 16]");
+  schur_.cycles = k;
 }
 
 template <class Grid>

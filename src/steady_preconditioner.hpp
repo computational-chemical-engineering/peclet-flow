@@ -4,8 +4,9 @@
 ///   1. z_u = Â^-1 v_u: one V-cycle per velocity component of its own VelocityMG on the
 ///      Solver's cut-cell stencil, diagonal shifted to kappa_pc ~ 2e6, the region pinned;
 ///   2. q = v_p - B z_u (divergOpen on the unknown pressure rows);
-///   3. z_p = q / D_s + V(q): D_s = diag(-B diag(A)^-1 Bt), V one symmetric V-cycle of a CutcellMG
-///      on the network weights ("darcy": probed, T.3a; "simple": tau = 1, the probe skipped);
+///   3. z_p = q / D_s + Lambda_k(q): D_s = diag(-B diag(A)^-1 Bt), Lambda_k the CutcellMG on the
+///      network weights ("darcy": probed, T.3a; "simple": tau = 1, the probe skipped): k = 1 one
+///      symmetric V-cycle, k >= 2 exactly k FCG iterations from 0 (set_schur_cycles, T.3a.3 (d));
 ///   4. the gauge projection z_p[i] -= z_p[gauge(component(i))].
 ///
 /// Velocity block. K's viscous rows carry no rho/dt; the preconditioner keeps its own diagonal
@@ -33,6 +34,7 @@
 #include <cmath>
 #include <Kokkos_Core.hpp>
 #include <memory>
+#include <stdexcept>
 #include <utility>
 #include <vector>
 
@@ -44,6 +46,15 @@ namespace peclet::flow::steady {
 // The Schur complement approximation (set_schur_approximation, T.3a.6): "darcy" = D_s^-1 + the
 // V-cycle on the probed weights; "simple" = the same with tau = 1 (the probe skipped, the ablation).
 enum class SchurApproximation { darcy, simple };
+
+// The Schur inverse's FCG iterations k (set_schur_cycles): 1 = one V-cycle, at most 16 (T.3a.6).
+constexpr int kSchurCyclesMax = 16;
+
+// The arm and k of the Schur block.
+struct SchurOptions {
+  SchurApproximation arm = SchurApproximation::darcy;
+  int cycles = 1;
+};
 
 // The probe solve (T.3a.3 (a)): VelocityMG V-cycles and the max|r|/max|b| stop.
 constexpr int kProbeCycles = 30;
@@ -176,12 +187,16 @@ class SteadyPreconditioner {
   // aliasStencils = false copies the fine stencil (setFineStencil) instead of aliasing it: the
   // G-T3.8 reference; results are bitwise equal.
   SteadyPreconditioner(Solver<Grid>& solver, const SteadyRegion<Grid>& region,
-                       bool aliasStencils = true,
-                       SchurApproximation schur = SchurApproximation::darcy);
+                       bool aliasStencils = true, SchurOptions schur = {});
 
   // A changed arm rebuilds the Schur weights (collective).
   void setSchur(SchurApproximation a);
   SchurApproximation schur() const { return schur_; }
+  // k FCG iterations of the Schur inverse (1 <= k <= 16; k >= 2 allocates its scratch once).
+  void setCycles(int k);
+  int cycles() const { return cycles_; }
+  // FCG iterations the Schur inverse ran since the build (k >= 2 only).
+  long schurInnerIterations() const { return innerIts_; }
   int velocityLevels() const { return levels_; }
   double velocityShift() const { return shift_; }
   const ProbeInfo& probeInfo() const { return probe_; }
@@ -203,6 +218,7 @@ class SteadyPreconditioner {
   void faceWeights(int a, CCField wf);
   void buildGauges();
   void schurBlock(CCConst v, CCField z);
+  void schurInverse(CCField px, CCField pr);
   void gaugeProjection(CCField z);
 
  private:
@@ -218,7 +234,10 @@ class SteadyPreconditioner {
   std::array<CCField, 3> zu_;    // padded z_u for B z_u
   CCField div_;                  // padded B z_u
   CutcellMG pmg_;
-  CCField prhs_, px_;            // the Schur V-cycle's g = 1 fields
+  CCField prhs_, px_;            // the Schur inverse's g = 1 fields
+  int cycles_ = 1;
+  std::array<CCField, 5> fcg_;   // k >= 2: solveFCG's r, p, z, zp, Ap (g = 1)
+  long innerIts_ = 0;
   IndexView p1_;                 // compact p entry -> g = 1 index
   CCField ds_;                   // compact p entry -> D_s
   ProbeInfo probe_;
@@ -230,8 +249,8 @@ class SteadyPreconditioner {
 template <class Grid>
 SteadyPreconditioner<Grid>::SteadyPreconditioner(Solver<Grid>& solver,
                                                  const SteadyRegion<Grid>& region,
-                                                 bool aliasStencils, SchurApproximation schur)
-    : s_(solver), r_(region), schur_(schur) {
+                                                 bool aliasStencils, SchurOptions schur)
+    : s_(solver), r_(region), schur_(schur.arm) {
   const auto& acc = r_.access();
   const auto& u = acc.units;
   shift_ = kVelocityShift * acc.mu * (u.w[0] + u.w[1] + u.w[2]);
@@ -253,6 +272,7 @@ SteadyPreconditioner<Grid>::SteadyPreconditioner(Solver<Grid>& solver,
   }
   div_ = CCField("steady_pc_div", n);
   buildSchur();
+  setCycles(schur.cycles);
   buildGauges();
 }
 
@@ -300,6 +320,17 @@ void SteadyPreconditioner<Grid>::setSchur(SchurApproximation a) {
     return;
   schur_ = a;
   buildSchurWeights();
+}
+
+template <class Grid>
+void SteadyPreconditioner<Grid>::setCycles(int k) {
+  if (k < 1 || k > kSchurCyclesMax)
+    throw std::invalid_argument("SteadyStokes.set_schur_cycles: k must be in [1, 16]");
+  cycles_ = k;
+  if (k < 2 || fcg_[0].extent(0) != 0)
+    return;
+  for (CCField& f : fcg_)
+    f = CCField("steady_pc_fcg", (long)prhs_.extent(0));
 }
 
 // The CutcellMG (metric, derived depth, FP64 V-cycles), its g = 1 fields and the compact p
@@ -485,10 +516,27 @@ void SteadyPreconditioner<Grid>::schurBlock(CCConst v, CCField z) {
         pr(p1(k)) = q;
         z(o3 + k) = q / dl(k);
       });
-  pmg_.precondVcycle(px, pr);
+  schurInverse(px, pr);
   Kokkos::parallel_for(
       "peclet::flow::steady_pc_vk", Kokkos::RangePolicy<CCExec>(0, np),
       KOKKOS_LAMBDA(long k) { z(o3 + k) += px(p1(k)); });
+}
+
+// px = Lambda_k(pr) from px = 0 (T.3a.3 (d)): one V-cycle, or exactly k FCG iterations with the
+// V-cycle defaults (rtol 1e-30: no stop decision, so the map is fixed). pr is scratch.
+template <class Grid>
+void SteadyPreconditioner<Grid>::schurInverse(CCField px, CCField pr) {
+  if (cycles_ == 1) {
+    pmg_.precondVcycle(px, pr);
+    return;
+  }
+  Kokkos::deep_copy(px, 0.0);
+  innerIts_ += pmg_.solveFCG(pr, px, fcg_[0], fcg_[1], fcg_[2], fcg_[3], fcg_[4], cycles_, 1e-30,
+                             2, 2, 4);
+  if (pmg_.lastSolveFailed())
+    throw std::runtime_error(
+        "SteadyStokes: the Schur inner solve (CutcellMG FCG, set_schur_cycles) failed: a "
+        "non-finite recurrence scalar");
 }
 
 template <class Grid>
