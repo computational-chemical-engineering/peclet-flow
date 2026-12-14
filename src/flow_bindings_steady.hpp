@@ -1,0 +1,178 @@
+/// @file
+/// @brief peclet.flow binding of the steady region (study A7, route C, Amendment T, WO T-2): the
+/// private class `_SteadyRegion`, the test hook through which the region's masks, components,
+/// gauges, compact K apply and consistency are checked against numpy/scipy references.
+///
+/// Binding-only: included by src/flow_bindings.cpp alone. The public steady Stokes surface
+/// (SteadyStokes) is a later work order (T-3); this hook carries no public name.
+#pragma once
+
+#include <array>
+#include <cstdint>
+#include <vector>
+
+#include "flow_bindings_common.hpp"
+#include "steady_operator.hpp"
+#include "steady_region.hpp"
+
+namespace peclet::flow::bindings {
+
+// The region and its operator on one bound Solver. It owns Kokkos Views, so it is a Releasable
+// (destroyed by the module's atexit hook before Kokkos::finalize if still alive).
+template <class Grid>
+struct BoundSteadyRegion final : peclet::core::python::Releasable {
+  BoundSteadyRegion(BoundSolver<Grid>& solver, const std::vector<std::uint8_t>& cells)
+      : s(solver), region(solver, cells), op(solver, region) {}
+  void release() noexcept override { peclet::core::python::destruct_bound_instance(this); }
+
+  BoundSolver<Grid>& s;
+  steady::SteadyRegion<Grid> region;
+  steady::SteadyOperator<Grid> op;
+};
+
+// A padded device field -> this rank's inner block as an (nx, ny, nz) Fortran-order array of T.
+template <class T, class V>
+inline nb::ndarray<nb::numpy, T> steady_inner_out(const steady::BlockIndex& b, V field) {
+  auto h = Kokkos::create_mirror_view_and_copy(Kokkos::HostSpace(), field);
+  std::vector<T> out((std::size_t)b.inner());
+  for (long n = 0; n < b.inner(); ++n)
+    out[(std::size_t)n] = static_cast<T>(h(b.padded(n)));
+  const auto nx = (std::size_t)(b.e.x - 2 * b.g), ny = (std::size_t)(b.e.y - 2 * b.g);
+  const auto nz = (std::size_t)(b.e.z - 2 * b.g);
+  return peclet::core::python::vector_to_ndarray(
+      std::move(out), {nx, ny, nz},
+      {1, static_cast<std::int64_t>(nx), static_cast<std::int64_t>(nx * ny)});
+}
+
+inline CCField steady_compact_in(nb::ndarray<double, nb::c_contig> a, long n, const char* who) {
+  auto v = peclet::core::python::ndarray_to_vector<double>(nb::ndarray<>(a));
+  if ((long)v.size() != n)
+    throw std::runtime_error(std::string(who) + ": a compact vector of _SteadyRegion.size entries");
+  CCField d(Kokkos::view_alloc(Kokkos::WithoutInitializing, "steady_compact"), n);
+  Kokkos::deep_copy(d, Kokkos::View<const double*, Kokkos::HostSpace>(v.data(), v.size()));
+  return d;
+}
+
+inline nb::ndarray<nb::numpy, double> steady_compact_out(CCField d) {
+  auto h = Kokkos::create_mirror_view_and_copy(Kokkos::HostSpace(), d);
+  const std::size_t n = h.extent(0);
+  std::vector<double> v(h.data(), h.data() + n);
+  return peclet::core::python::vector_to_ndarray(std::move(v), {n}, {1});
+}
+
+template <class Grid>
+inline void bind_steady_queries(nb::class_<BoundSteadyRegion<Grid>>& cls) {
+  using R = BoundSteadyRegion<Grid>;
+  cls.def_prop_ro("num_components", [](const R& r) { return r.region.numComponents(); })
+      .def_prop_ro("num_segments", [](const R& r) { return r.region.numSegments(); })
+      .def_prop_ro("sweeps", [](const R& r) { return r.region.sweeps(); },
+                   "Label-propagation sweeps to the fixed point.")
+      .def_prop_ro("size", [](const R& r) { return r.region.size(); },
+                   "Compact length on this rank: unknown u, v, w faces and p cells (gauges incl.).")
+      .def_prop_ro("offsets", [](const R& r) { return r.region.offsets(); },
+                   "Compact segment bounds [0, n_u, +n_v, +n_w, +n_p].")
+      .def("gauge_cells",
+           [](const R& r) {
+             std::vector<std::int64_t> g;
+             for (double v : r.region.gaugeCells())
+               g.push_back((std::int64_t)v);
+             return g;
+           },
+           "Global flat index (x + NX (y + NY z)) of each component's gauge, by component id.")
+      .def("component_ids",
+           [](const R& r) {
+             return steady_inner_out<std::int32_t>(r.region.block(), r.region.componentIds());
+           },
+           "int32 (nx, ny, nz): dense component id of an unknown pressure, -1 elsewhere.")
+      .def("unknown_masks",
+           [](const R& r) {
+             const auto& b = r.region.block();
+             return nb::make_tuple(steady_inner_out<std::uint8_t>(b, r.region.unknownFaces(0)),
+                                   steady_inner_out<std::uint8_t>(b, r.region.unknownFaces(1)),
+                                   steady_inner_out<std::uint8_t>(b, r.region.unknownFaces(2)),
+                                   steady_inner_out<std::uint8_t>(b, r.region.unknownCells()));
+           },
+           "(u, v, w, p) uint8 (nx, ny, nz): 1 = unknown (face a of cell i is i - e_a | i); "
+           "p: 2 = gauge.")
+      .def("pin_masks",
+           [](const R& r) {
+             const auto& b = r.region.block();
+             const auto& m = r.region.access().mom;
+             return nb::make_tuple(steady_inner_out<double>(b, m[0].mask),
+                                   steady_inner_out<double>(b, m[1].mask),
+                                   steady_inner_out<double>(b, m[2].mask));
+           },
+           "The Solver's velocity pin masks (u, v, w) float64 (nx, ny, nz); > 0.5 = pinned.")
+      .def("segments",
+           [](const R& r) {
+             auto h = Kokkos::create_mirror_view_and_copy(Kokkos::HostSpace(),
+                                                          r.region.segments());
+             const std::size_t n = h.extent(0);
+             std::vector<std::int32_t> v(h.data(), h.data() + n);
+             return peclet::core::python::vector_to_ndarray(std::move(v), {n}, {1});
+           },
+           "int32 compact: the segment of each entry (component id; num_components = faces "
+           "next to no unknown pressure).");
+}
+
+template <class Grid>
+inline void bind_steady_operator(nb::class_<BoundSteadyRegion<Grid>>& cls) {
+  using R = BoundSteadyRegion<Grid>;
+  cls.def(
+         "apply",
+         [](R& r, nb::ndarray<double, nb::c_contig> x) {
+           CCField xd = steady_compact_in(x, r.region.size(), "_SteadyRegion.apply");
+           CCField y("steady_apply", r.region.size());
+           r.op.refresh();
+           r.op.apply(xd, y);
+           return steady_compact_out(y);
+         },
+         nb::arg("x"),
+         "K x̄ = r(x̄) - r(0) on the rows (internal units; x̄ = x on the unknowns, 0 on the held "
+         "DoF and the gauges). Overwrites the Solver's live u, v, w, p.")
+      .def(
+          "rhs",
+          [](R& r, nb::ndarray<double, nb::f_contig> u, nb::ndarray<double, nb::f_contig> v,
+             nb::ndarray<double, nb::f_contig> w, nb::ndarray<double, nb::f_contig> p) {
+            const char* names[4] = {"u", "v", "w", "p"};
+            const nb::ndarray<double, nb::f_contig> in[4] = {u, v, w, p};
+            for (int t = 0; t < 4; ++t)
+              r.s.scatterInner(r.s.fieldView(names[t]), grid_in(in[t]));
+            CCField b("steady_rhs", r.region.size());
+            r.op.rhs(b);
+            return steady_compact_out(b);
+          },
+          nb::arg("u"), nb::arg("v"), nb::arg("w"), nb::arg("p"),
+          "b = -r(z_H) on the rows: z_H = the input z_bc (internal units, (nx, ny, nz)) with the "
+          "unknowns set to 0. Overwrites the Solver's live u, v, w, p.")
+      .def(
+          "consistency",
+          [](R& r, nb::ndarray<double, nb::c_contig> b) {
+            CCField bd = steady_compact_in(b, r.region.size(), "_SteadyRegion.consistency");
+            return r.region.consistency(bd);
+          },
+          nb::arg("b"),
+          "delta_c = |sum b| / sum |b| over each component's continuity rows (0 without data). "
+          "Collective under MPI.");
+}
+
+template <class Grid>
+inline void bind_steady_region(nb::module_& m, const char* name) {
+  using R = BoundSteadyRegion<Grid>;
+  nb::class_<R> cls(m, name,
+                    "Test hook of the steady region (study A7, Amendment T.2 (c)): unknown/held "
+                    "split, components, gauges, compact layout and K apply of one region on a "
+                    "Solver set up as for diagnostics.steady_residual. Not a public API.");
+  cls.def(
+      "__init__",
+      [](R* self, BoundSolver<Grid>& s, nb::ndarray<std::uint8_t, nb::f_contig> cells) {
+        s.steadyRequireScope("_SteadyRegion");
+        new (self) R(s, peclet::core::python::ndarray_to_vector<std::uint8_t>(nb::ndarray<>(cells)));
+      },
+      nb::arg("solver"), nb::arg("cells"), nb::keep_alive<1, 2>(),
+      "cells: uint8 (nx, ny, nz) region mask of this rank's block. Collective under MPI.");
+  bind_steady_queries<Grid>(cls);
+  bind_steady_operator<Grid>(cls);
+}
+
+}  // namespace peclet::flow::bindings

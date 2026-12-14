@@ -51,6 +51,7 @@
 #include "flow_bindings_phase_change.hpp"
 #include "flow_bindings_scalar.hpp"
 #include "flow_bindings_sharp_viscous.hpp"
+#include "flow_bindings_steady.hpp"
 #include "flow_bindings_tuning.hpp"
 #include "flow_bindings_vof.hpp"
 #include "flow_bindings_vof_blocks.hpp"
@@ -193,6 +194,7 @@ NB_MODULE(_flow, m) {
   bind_solver<peclet::flow::Colocated>(m, "SolverColocated", "SolverColocatedDiagnostics");
   bind_accelerator<peclet::flow::Staggered>(m, "_AndersonAccelerator");
   bind_accelerator<peclet::flow::Colocated>(m, "_AndersonAcceleratorColocated");
+  bind_steady_region<peclet::flow::Staggered>(m, "_SteadyRegion");  // study A7 T-2 test hook
 
 #ifdef PECLET_FLOW_MPI
   // Module-level: this rank's ORB block of the global (gnx,gny,gnz) grid, matching the
