@@ -504,6 +504,15 @@ Design and numbers: [`doc/steady_acceleration.md`](doc/steady_acceleration.md); 
 - `diagnostics.steady_residual(u, v, w, p)` returns the residual r = K z − b of the steady equations
   the march solves (internal units; staggered Stokes, periodic, single phase; ctest `steady_residual`).
 
+## Steady region solve (`SteadyStokes`, study A7 branch `steady-residual`, working names)
+
+`st = peclet.flow.SteadyStokes(s); st.set_region(cells); u, v, w, p, res = st.solve(u, v, w, p)`: the
+steady Stokes equations of `steady_residual` on a region's unknowns, every other DoF held at its input
+(physical units). FGMRES(40) (`src/fgmres.hpp`, generic) with the lower block-triangular preconditioner of
+`src/steady_preconditioner.hpp` (velocity V-cycles at κ ≈ 2e6 on the ALIASED stencil, Darcy-weighted
+Schur V-cycle); per-component stop rule and pressure offset in `src/steady_stokes.hpp`. Refuses after
+set_rho/set_mu/set_dt until `set_region` is called again. Ctests `steady_stokes`, `steady_stokes_mpi_np*`.
+
 ## Open items
 
 **Cut-cell scalar transport — pending FRANK** (evidence `doc/scalar_ibm_STATE.md`):

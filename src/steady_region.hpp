@@ -48,6 +48,7 @@
 #include <Kokkos_Core.hpp>
 #include <Kokkos_Sort.hpp>
 #include <stdexcept>
+#include <string>
 #include <vector>
 
 #include "flow_ibm.hpp"
@@ -281,6 +282,14 @@ class SteadyRegion {
   Kokkos::View<const int*, CCMem> segments() const { return seg_; }
   const BlockIndex& block() const { return blk_; }
   const Access& access() const { return acc_; }
+  // Refuses, naming `who` and `remedy`, when rho, mu or dt changed since this region was built
+  // (K, the views and everything built on them are those of the build; T-3 brief item 4).
+  void requireCurrent(const Solver<Grid>& solver, const char* who, const char* remedy) const {
+    const Access now = solver.steadyAccess();
+    if (now.rho != acc_.rho || now.mu != acc_.mu || now.dt != acc_.dt)
+      throw std::runtime_error(std::string(who) +
+                               ": rho, mu or dt changed since the region was set; " + remedy);
+  }
 
   // y = f on the compact entries (rows or unknowns).
   void gather(const Fields4C& f, CCField y) const;
@@ -291,8 +300,14 @@ class SteadyRegion {
   void zeroUnknowns(const Fields4& f) const;
   // The consistency of a compact right-hand side b (delta_c, s_t, n_t, D, S). Collective under MPI.
   Consistency consistency(CCConst b) const;
+  // ||W y||_2 per segment t (W = wm on the momentum entries, 1 on the continuity entries; the
+  // same sums as consistency's s_t). Collective under MPI.
+  std::vector<double> segmentNorms(CCConst y, double wm) const;
 
  private:
+  // The segment sums of detail::segmentSums, summed over the ranks (3 per segment).
+  std::vector<double> globalSums(CCConst b, double wm) const;
+
   Access acc_;
   BlockIndex blk_;
   std::array<CCField, 3> uk_;
@@ -398,11 +413,11 @@ void SteadyRegion<Grid>::zeroUnknowns(const Fields4& f) const {
 }
 
 template <class Grid>
-Consistency SteadyRegion<Grid>::consistency(CCConst b) const {
+std::vector<double> SteadyRegion<Grid>::globalSums(CCConst b, double wm) const {
   const int ns = numSegments();
   std::vector<double> sums(3 * (std::size_t)ns, 0.0);
   Kokkos::View<double*, CCMem> d("steady_segment_sums", 3L * ns);
-  detail::segmentSums(segOrder_, b, 1.0 / acc_.mu, d);
+  detail::segmentSums(segOrder_, b, wm, d);
   Kokkos::deep_copy(Kokkos::View<double*, Kokkos::HostSpace, Kokkos::MemoryUnmanaged>(
                         sums.data(), sums.size()),
                     d);
@@ -410,6 +425,22 @@ Consistency SteadyRegion<Grid>::consistency(CCConst b) const {
   if (acc_.comm != MPI_COMM_NULL)
     MPI_Allreduce(MPI_IN_PLACE, sums.data(), 3 * ns, MPI_DOUBLE, MPI_SUM, acc_.comm);
 #endif
+  return sums;
+}
+
+template <class Grid>
+std::vector<double> SteadyRegion<Grid>::segmentNorms(CCConst y, double wm) const {
+  const std::vector<double> sums = globalSums(y, wm);
+  std::vector<double> out((std::size_t)numSegments());
+  for (std::size_t t = 0; t < out.size(); ++t)
+    out[t] = std::sqrt(sums[3 * t + 1]);
+  return out;
+}
+
+template <class Grid>
+Consistency SteadyRegion<Grid>::consistency(CCConst b) const {
+  const int ns = numSegments();
+  const std::vector<double> sums = globalSums(b, 1.0 / acc_.mu);
   Consistency out{std::vector<double>((std::size_t)ns, 0.0), std::vector<double>((std::size_t)ns),
                   std::vector<long>((std::size_t)ns), std::vector<std::uint8_t>((std::size_t)ns, 0),
                   0.0};

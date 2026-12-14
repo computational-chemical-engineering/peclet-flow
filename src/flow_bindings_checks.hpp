@@ -128,6 +128,15 @@ inline void scalarArgs(double diffusivity, const std::optional<int>& iters) {
     count("add_scalar", "iters", *iters, 1);
   }
 }
+/// SteadyStokes.solve: rtol in (0, 1), at least one iteration, FGMRES(m) with m in [1, 63].
+inline void steadyStokesArgs(double rtol, int maxIterations, int restart) {
+  const char* who = "SteadyStokes.solve";
+  require(std::isfinite(rtol) && rtol > 0.0 && rtol < 1.0, who, "rtol",
+          "finite and in (0, 1) (dimensionless)", rtol);
+  count(who, "max_iterations", maxIterations, 1);
+  require(restart >= 1 && restart <= 63, who, "restart", "an integer in [1, 63]",
+          static_cast<double>(restart));
+}
 
 // --- checked setters (bound in place of a member pointer) -----------------------------------
 

@@ -1,0 +1,324 @@
+#!/usr/bin/env python
+"""SteadyStokes: the steady Stokes solve of a region with held data (study A7, Amendment T.3).
+
+Case: a periodic 32^3 box, 8 spheres (cut-cell), Stokes; region = the fluid cells in a ball of radius
+10 cells; held data = smooth u, v, w, p made zero-net-flux per component (each component's net
+continuity data removed through its outer held faces). Checks (WO T-3 gates):
+
+  G-T3.1  the solution vs scipy spsolve on K restricted to the unknowns, K probed through
+          diagnostics.steady_residual (a lattice probe, 4 * 4^3 calls; the gauge columns are zero and
+          their continuity rows redundant, both dropped): max error <= 1e-9 relative per block
+          (velocity, pressure) at rtol 1e-12 in <= 60 iterations;
+  G-T3.2  two disjoint regions (separation >= 1 cell) solved in one mask = each alone: <= 1e-10;
+  G-T3.4  a rerun is bitwise;
+  G-T3.5  refusals by name: advection, SolverColocated, a domain BC, and set_dt / set_rho / set_mu
+          after set_region (SteadyStokes.solve and _SteadyRegion.apply / rhs);
+  G-T3.8  the velocity-block V-cycle with the aliased stencil (bindFineStencil) equals the copying
+          one (setFineStencil) bitwise.
+Reported, not gated: iterations of the 'mass' Schur arm.
+
+Run: OMP_NUM_THREADS=4 PYTHONPATH=<build> python tests/python/test_steady_stokes.py
+Exit 0 pass, 1 fail, 77 skipped (no module).
+"""
+import sys
+
+import numpy as np
+
+try:
+    import peclet.flow as pf
+    from peclet.flow import _flow
+except ImportError:
+    print("SKIP: peclet.flow not importable")
+    sys.exit(77)
+try:
+    import scipy.sparse as sp
+    import scipy.sparse.linalg as spla
+except ImportError:
+    print("SKIP: scipy not importable")
+    sys.exit(77)
+
+N = 32
+L = 1.0
+RHO, MU = 1.0, 0.05
+FAILS = []
+AX = (0, 1, 2)  # field axis of velocity component a in (x, y, z) arrays
+
+
+def check(ok, what):
+    print(("PASS " if ok else "FAIL ") + what, flush=True)
+    if not ok:
+        FAILS.append(what)
+
+
+def centres():
+    x = (np.arange(N) + 0.5) * L / N
+    return np.meshgrid(x, x, x, indexing="ij")
+
+
+def spheres_sdf():
+    rng = np.random.default_rng(7)
+    X, Y, Z = centres()
+    sdf = np.full((N, N, N), np.inf)
+    for c in rng.uniform(0.0, 1.0, (8, 3)):
+        d2 = 0.0
+        for q, cq in zip((X, Y, Z), c):
+            dq = np.abs(q - cq)
+            d2 = d2 + np.minimum(dq, L - dq) ** 2
+        sdf = np.minimum(sdf, np.sqrt(d2) - 0.11)
+    return sdf
+
+
+def solver(sdf, cls=None, bc=False):
+    s = (cls or pf.Solver)((N, N, N), extent=(L, L, L))
+    h = L / N
+    s.set_rho(RHO)
+    s.set_mu(MU)
+    s.set_dt(6.0 * h * h * RHO / MU)
+    s.set_advection(False)
+    s.set_pressure_pcg(True, max_iter=400, rtol=1e-12)
+    if bc:
+        s.set_domain_bc("-x", "wall")
+        s.set_domain_bc("+x", "wall")
+    s.set_solid(np.asfortranarray(sdf), cutcell_pressure=True)
+    return s
+
+
+def ball(sdf, centre, radius):
+    idx = np.arange(N) + 0.5
+    X, Y, Z = np.meshgrid(idx, idx, idx, indexing="ij")
+    r2 = (X - centre[0]) ** 2 + (Y - centre[1]) ** 2 + (Z - centre[2]) ** 2
+    return ((r2 <= radius * radius) & (sdf > 0.0)).astype(np.uint8)
+
+
+def smooth_fields():
+    X, Y, Z = centres()
+    t = 2.0 * np.pi
+    u = 0.02 * np.sin(t * Y) * np.cos(t * Z) + 0.01
+    v = 0.015 * np.cos(t * X) * np.sin(t * Z)
+    w = 0.01 * np.sin(t * (X + Y))
+    p = 0.3 * np.cos(t * X) * np.cos(t * Y) + 0.1 * np.sin(t * Z)
+    return [np.asfortranarray(a) for a in (u, v, w, p)]
+
+
+def balanced(s, h, z):
+    """z (physical) with each component's net continuity data removed through its outer held faces
+    (faces whose other cell is in no component), in K's continuity weights (openness, internal)."""
+    vs = s.unit_scales["velocity_to_internal"]
+    z = [a.copy() for a in z]
+    cid = np.asarray(h.component_ids())
+    uk = h.unknown_masks()[:3]
+    o = [np.asarray(g()) for g in (s.get_ox, s.get_oy, s.get_oz)]
+    nc = h.num_components
+    S, Q, terms = np.zeros(nc), np.zeros(nc), []
+    for a in range(3):
+        uH = np.where(uk[a] > 0, 0.0, z[a] * vs[a])
+        lo, hi = np.roll(cid, 1, axis=AX[a]), cid  # face a of cell i: high face of i - e_a
+        for cell, sgn, other in ((lo, 1.0, hi), (hi, -1.0, lo)):
+            m = (cell >= 0) & (cell != other) & (o[a] > 0)
+            np.add.at(S, cell[m], sgn * o[a][m] * uH[m])
+            free = m & (other < 0) & (uk[a] == 0)
+            np.add.at(Q, cell[free], o[a][free] ** 2)
+            terms.append((a, free, cell, sgn))
+    alpha = np.where(Q > 0, -S / np.where(Q > 0, Q, 1.0), 0.0)
+    for a, free, cell, sgn in terms:
+        z[a][free] += alpha[cell[free]] * sgn * o[a][free] / vs[a]
+    return z
+
+
+def probe_k(s):
+    """K by the lattice probe of steady_residual (internal units): dict (row field, col field) of
+    (rows, cols, vals) over all cells; K z = r(z) - r(0)."""
+    zero = [np.zeros((N, N, N), order="F") for _ in range(4)]
+    r0 = s.diagnostics.steady_residual(*zero)
+    idx = np.arange(N)
+    entries = []
+    for t in range(4):
+        for ox in range(4):
+            for oy in range(4):
+                for oz in range(4):
+                    z = [np.zeros((N, N, N), order="F") for _ in range(4)]
+                    lat = np.zeros((N, N, N), bool)
+                    lat[ox::4, oy::4, oz::4] = True
+                    z[t][lat] = 1.0
+                    r = s.diagnostics.steady_residual(*z)
+                    for q in range(4):
+                        d = np.asarray(r[q]) - np.asarray(r0[q])
+                        rows = np.argwhere(d != 0.0)
+                        for x, y, zz in rows:
+                            # the unique lattice cell within one cell of the row (periodic)
+                            c = []
+                            for v, o in ((x, ox), (y, oy), (zz, oz)):
+                                cand = [w % N for w in (v - 1, v, v + 1) if (w % N) % 4 == o]
+                                c.append(cand[0])
+                            entries.append((q, x + N * (y + N * zz), t,
+                                            c[0] + N * (c[1] + N * c[2]), d[x, y, zz]))
+    del idx
+    return entries
+
+
+def reference(s, h, zphys, entries):
+    """x on the unknowns (internal) by spsolve; returns the solved physical fields."""
+    vs = s.unit_scales["velocity_to_internal"]
+    ps = s.unit_scales["pressure_to_internal"]
+    masks = [np.asarray(m).ravel(order="F") for m in h.unknown_masks()]
+    unk = [masks[a] == 1 for a in range(3)] + [masks[3] == 1]   # columns: gauges excluded
+    rowm = [masks[a] == 1 for a in range(3)] + [masks[3] == 1]  # rows: gauge rows dropped too
+    cmap, rmap, off = [], [], 0
+    for t in range(4):
+        m = np.full(N ** 3, -1)
+        m[unk[t]] = off + np.arange(unk[t].sum())
+        cmap.append(m)
+        off += int(unk[t].sum())
+    n = off
+    off = 0
+    for t in range(4):
+        m = np.full(N ** 3, -1)
+        m[rowm[t]] = off + np.arange(rowm[t].sum())
+        rmap.append(m)
+        off += int(rowm[t].sum())
+    R, C, V = [], [], []
+    for q, ri, t, ci, val in entries:
+        a, b = rmap[q][ri], cmap[t][ci]
+        if a >= 0 and b >= 0:
+            R.append(a)
+            C.append(b)
+            V.append(val)
+    K = sp.csr_matrix((V, (R, C)), shape=(n, n))
+    # b = -r(z_H): the held data with the unknowns zeroed (gauges keep their value).
+    zi = [zphys[a] * vs[a] for a in range(3)] + [zphys[3] * ps]
+    zH = []
+    for t in range(4):
+        f = zi[t].ravel(order="F").copy()
+        f[unk[t]] = 0.0
+        zH.append(np.asfortranarray(f.reshape((N, N, N), order="F")))
+    r = s.diagnostics.steady_residual(*zH)
+    b = np.zeros(n)
+    for q in range(4):
+        rq = np.asarray(r[q]).ravel(order="F")
+        b[rmap[q][rowm[q]]] = -rq[rowm[q]]
+    x = spla.spsolve(K.tocsc(), b)
+    out = []
+    for t in range(4):
+        f = zphys[t].ravel(order="F").copy()
+        scale = ps if t == 3 else vs[t]
+        f[unk[t]] = x[cmap[t][unk[t]]] / scale
+        out.append(f.reshape((N, N, N), order="F"))
+    return out
+
+
+def block_err(a, b, sel):
+    num = max(float(np.abs(a[t] - b[t]).max()) for t in sel)
+    den = max(float(np.abs(b[t]).max()) for t in sel)
+    return num / max(den, 1e-300)
+
+
+def g31_g34(s, sdf):
+    cells = ball(sdf, (16.0, 16.0, 16.0), 10.0)
+    h = _flow._SteadyRegion(s, np.asfortranarray(cells))
+    z = balanced(s, h, smooth_fields())
+    st = pf.SteadyStokes(s)
+    st.set_region(np.asfortranarray(cells))
+    out = st.solve(*z, rtol=1e-12)
+    res = out[4]
+    print(f"  G-T3.1 components {st.num_components}, iterations {res.iterations}, restarts "
+          f"{res.restarts}, residual {res.residual:.2e}, consistency {res.consistency:.2e}, floor "
+          f"{res.floor_segments}, reason {res.reason}, {res.seconds:.2f} s", flush=True)
+    ref = reference(s, h, z, probe_k(s))
+    eu, ep = block_err(out[:4], ref, (0, 1, 2)), block_err(out[:4], ref, (3,))
+    print(f"  G-T3.1 max error vs spsolve: velocity {eu:.2e}, pressure {ep:.2e}", flush=True)
+    check(res.converged and res.iterations <= 60 and eu <= 1e-9 and ep <= 1e-9,
+          "G-T3.1 SteadyStokes = spsolve(K) to 1e-9 in <= 60 iterations")
+    again = st.solve(*z, rtol=1e-12)
+    check(all(np.array_equal(np.asarray(a), np.asarray(b)) for a, b in zip(out[:4], again[:4]))
+          and again[4].iterations == res.iterations, "G-T3.4 rerun bitwise")
+    st.set_schur_approximation("mass")
+    rm = st.solve(*z, rtol=1e-12, max_iterations=400)[4]
+    print(f"  INFO mass arm: iterations {rm.iterations}, reason {rm.reason}", flush=True)
+    return h, z
+
+
+def g32(s, sdf):
+    a = ball(sdf, (9.0, 16.0, 16.0), 5.0)
+    b = ball(sdf, (22.0, 16.0, 16.0), 5.0)  # centres 13 apart: >= 1 cell between the balls
+    both = (a | b).astype(np.uint8)
+    # One held state for all three solves: balanced on the combined mask (the same components and
+    # outer faces as each region alone, the regions being separated).
+    z = balanced(s, _flow._SteadyRegion(s, np.asfortranarray(both)), smooth_fields())
+    outs = []
+    for cells in (both, a, b):
+        st = pf.SteadyStokes(s)
+        st.set_region(np.asfortranarray(cells))
+        outs.append((st.solve(*z, rtol=1e-12), [np.asarray(m) == 1 for m in st.unknown_masks()]))
+    # each alone vs the combined mask, on the alone region's unknowns
+    err = 0.0
+    for k in (1, 2):
+        sol, unk = outs[k]
+        for t in range(4):
+            d = np.abs(np.asarray(outs[0][0][t]) - np.asarray(sol[t]))[unk[t]]
+            ref = float(np.abs(np.asarray(sol[t])[unk[t]]).max())
+            err = max(err, float(d.max()) / max(ref, 1e-300))
+    print(f"  G-T3.2 iterations combined {outs[0][0][4].iterations}, alone "
+          f"{outs[1][0][4].iterations}/{outs[2][0][4].iterations}, max rel diff {err:.2e}")
+    check(all(o[0][4].converged for o in outs) and err <= 1e-10,
+          "G-T3.2 two disjoint regions in one mask = each alone (1e-10)")
+
+
+def raises(fn, word):
+    try:
+        fn()
+    except (RuntimeError, ValueError) as e:
+        return word in str(e)
+    return False
+
+
+def g35(sdf):
+    cells = np.asfortranarray(ball(sdf, (16.0, 16.0, 16.0), 6.0))
+    s = solver(sdf)
+    s.set_advection(True)
+    check(raises(lambda: pf.SteadyStokes(s), "set_advection(False)"), "G-T3.5 refuses advection")
+    sc = solver(sdf, cls=pf.SolverColocated)
+    check(raises(lambda: pf.SteadyStokes(sc), "staggered"), "G-T3.5 refuses SolverColocated")
+    sb = solver(sdf, bc=True)
+    check(raises(lambda: pf.SteadyStokes(sb), "periodic box"), "G-T3.5 refuses a domain BC")
+    z = smooth_fields()
+    for name, change in (("set_dt", lambda q: q.set_dt(2.0 * L / N)), ("set_rho", lambda q: q.set_rho(2.0)),
+                         ("set_mu", lambda q: q.set_mu(0.1))):
+        s = solver(sdf)
+        st = pf.SteadyStokes(s)
+        st.set_region(cells)
+        h = _flow._SteadyRegion(s, cells)
+        change(s)
+        ok = raises(lambda: st.solve(*z), "set_region")
+        ok = ok and raises(lambda: h.apply(np.zeros(h.size)), "_SteadyRegion")
+        ok = ok and raises(lambda: h.rhs(*z), "_SteadyRegion")
+        check(ok, f"G-T3.5 {name} after set_region refused by name (solve, apply, rhs)")
+
+
+def g38(s, h):
+    rng = np.random.default_rng(3)
+    ok = True
+    for a in range(3):
+        v = rng.standard_normal(h.size)
+        za = np.asarray(h.velocity_vcycle(a, v, alias=True))
+        zc = np.asarray(h.velocity_vcycle(a, v, alias=False))
+        ok = ok and np.array_equal(za, zc) and float(np.abs(za).max()) > 0.0
+    print(f"  G-T3.8 velocity levels {h.velocity_levels}")
+    check(ok, "G-T3.8 bindFineStencil V-cycle = setFineStencil bitwise (u, v, w)")
+
+
+def main():
+    sdf = spheres_sdf()
+    s = solver(sdf)
+    h, _ = g31_g34(s, sdf)
+    g38(s, h)
+    g32(s, sdf)
+    g35(sdf)
+    if FAILS:
+        print(f"FAILED {len(FAILS)}: " + "; ".join(FAILS))
+        return 1
+    print("ALL PASS")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

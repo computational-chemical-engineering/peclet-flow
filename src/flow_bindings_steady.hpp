@@ -1,20 +1,23 @@
 /// @file
-/// @brief peclet.flow binding of the steady region (study A7, route C, Amendment T, WO T-2): the
-/// private class `_SteadyRegion`, the test hook through which the region's masks, components,
-/// gauges, compact K apply and consistency are checked against numpy/scipy references, and
-/// `diagnostics.steady_residual` (T-1).
+/// @brief peclet.flow binding of the steady region solve (study A7, route C, Amendment T): the
+/// public class `SteadyStokes` (T-3, working names, Q-T1), `diagnostics.steady_residual` (T-1),
+/// and the private class `_SteadyRegion`, the test hook through which the region's masks,
+/// components, gauges, compact K apply, consistency and preconditioner blocks are checked against
+/// numpy/scipy references.
 ///
-/// Binding-only: included by src/flow_bindings.cpp alone. The public steady Stokes surface
-/// (SteadyStokes) is a later work order (T-3); this hook carries no public name.
+/// Binding-only: included by src/flow_bindings.cpp alone.
 #pragma once
 
 #include <array>
 #include <cstdint>
+#include <memory>
 #include <vector>
 
 #include "flow_bindings_common.hpp"
 #include "steady_operator.hpp"
+#include "steady_preconditioner.hpp"
 #include "steady_region.hpp"
+#include "steady_stokes.hpp"
 
 namespace peclet::flow::bindings {
 
@@ -26,10 +29,39 @@ struct BoundSteadyRegion final : peclet::core::python::Releasable {
       : s(solver), region(solver, cells), op(solver, region) {}
   void release() noexcept override { peclet::core::python::destruct_bound_instance(this); }
 
+  // The ρ/μ/dt stamp of the build (T-3 brief item 4).
+  void requireCurrent(const char* who) const {
+    region.requireCurrent(s, who, "build a new _SteadyRegion");
+  }
+  // The preconditioner on demand: alias = the production stencil aliasing, else the copying
+  // reference of G-T3.8.
+  steady::SteadyPreconditioner<Grid>& preconditioner(bool alias) {
+    auto& p = pc[alias ? 0 : 1];
+    if (!p)
+      p = std::make_unique<steady::SteadyPreconditioner<Grid>>(s, region, alias);
+    return *p;
+  }
+
   BoundSolver<Grid>& s;
   steady::SteadyRegion<Grid> region;
   steady::SteadyOperator<Grid> op;
+  std::unique_ptr<steady::SteadyPreconditioner<Grid>> pc[2];
 };
+
+// The public steady solve (SteadyStokes, a Releasable like the accelerator).
+template <class Grid>
+struct BoundSteadyStokes final : peclet::flow::SteadyStokes<Grid>,
+                                 peclet::core::python::Releasable {
+  explicit BoundSteadyStokes(BoundSolver<Grid>& solver)
+      : peclet::flow::SteadyStokes<Grid>(solver), s(solver) {}
+  void release() noexcept override { peclet::core::python::destruct_bound_instance(this); }
+  BoundSolver<Grid>& s;
+};
+
+inline steady::SchurApproximation steady_schur(const std::string& name) {
+  const int i = enum_index(name, {"darcy", "mass"}, "set_schur_approximation", "approximation");
+  return i == 0 ? steady::SchurApproximation::darcy : steady::SchurApproximation::mass;
+}
 
 // A padded device field -> this rank's inner block as an (nx, ny, nz) Fortran-order array of T.
 template <class T, class V>
@@ -122,6 +154,7 @@ inline void bind_steady_operator(nb::class_<BoundSteadyRegion<Grid>>& cls) {
   cls.def(
          "apply",
          [](R& r, nb::ndarray<double, nb::c_contig> x) {
+           r.requireCurrent("_SteadyRegion.apply");
            CCField xd = steady_compact_in(x, r.region.size(), "_SteadyRegion.apply");
            CCField y("steady_apply", r.region.size());
            r.op.refresh();
@@ -135,6 +168,7 @@ inline void bind_steady_operator(nb::class_<BoundSteadyRegion<Grid>>& cls) {
           "rhs",
           [](R& r, nb::ndarray<double, nb::f_contig> u, nb::ndarray<double, nb::f_contig> v,
              nb::ndarray<double, nb::f_contig> w, nb::ndarray<double, nb::f_contig> p) {
+            r.requireCurrent("_SteadyRegion.rhs");
             const char* names[4] = {"u", "v", "w", "p"};
             const nb::ndarray<double, nb::f_contig> in[4] = {u, v, w, p};
             for (int t = 0; t < 4; ++t)
@@ -170,6 +204,43 @@ inline void bind_steady_operator(nb::class_<BoundSteadyRegion<Grid>>& cls) {
           "data = in D (s > data_floor * total), total = S = ||W b||. Collective under MPI.");
 }
 
+template <class Grid>
+inline void bind_steady_preconditioner(nb::class_<BoundSteadyRegion<Grid>>& cls) {
+  using R = BoundSteadyRegion<Grid>;
+  cls.def(
+         "precondition",
+         [](R& r, nb::ndarray<double, nb::c_contig> v, const std::string& schur) {
+           r.requireCurrent("_SteadyRegion.precondition");
+           CCField vd = steady_compact_in(v, r.region.size(), "_SteadyRegion.precondition");
+           CCField z("steady_precondition", r.region.size());
+           auto& pc = r.preconditioner(true);
+           pc.setSchur(steady_schur(schur));
+           pc.apply(vd, z);
+           return steady_compact_out(z);
+         },
+         nb::arg("v"), nb::arg("schur") = "darcy",
+         "z = M^-1 v, the lower block-triangular preconditioner of Amendment T.3 on a compact "
+         "vector of K's rows (internal units, unscaled: no W).")
+      .def(
+          "velocity_vcycle",
+          [](R& r, int a, nb::ndarray<double, nb::c_contig> v, bool alias) {
+            chk::require(a >= 0 && a <= 2, "_SteadyRegion.velocity_vcycle", "a", "0, 1 or 2",
+                         (double)a);
+            r.requireCurrent("_SteadyRegion.velocity_vcycle");
+            CCField vd = steady_compact_in(v, r.region.size(), "_SteadyRegion.velocity_vcycle");
+            CCField z("steady_vcycle", r.region.size());
+            r.preconditioner(alias).velocityVcycle(a, vd, z);
+            return steady_compact_out(z);
+          },
+          nb::arg("a"), nb::arg("v"), nb::arg("alias") = true,
+          "One V-cycle of the velocity block of component a on v's a-entries (the rest of the "
+          "output is 0). alias=False copies the fine stencil (setFineStencil) instead of "
+          "aliasing it (bindFineStencil): G-T3.8 compares the two bitwise.")
+      .def_prop_ro(
+          "velocity_levels", [](R& r) { return r.preconditioner(true).velocityLevels(); },
+          "L_v, the velocity block's V-cycle depth (T.3 rule).");
+}
+
 // diagnostics.steady_residual (T-1; moved here from flow_bindings_tuning.hpp in T-3).
 template <class Grid, class C>
 inline void bindDiagnosticsSteady(C& cls) {
@@ -197,6 +268,135 @@ inline void bindDiagnosticsSteady(C& cls) {
       "MPI.");
 }
 
+inline void bind_steady_result(nb::module_& m) {
+  using Res = peclet::flow::SteadyStokesResult;
+  nb::class_<Res>(m, "SteadyStokesResult",
+                  "The outcome of one SteadyStokes.solve (read-only).")
+      .def_ro("converged", &Res::converged)
+      .def_ro("iterations", &Res::iterations)
+      .def_ro("restarts", &Res::restarts)
+      .def_ro("residual", &Res::residual,
+              "max over the components with data of ||W r||_c / ||W b||_c (last true residual)")
+      .def_ro("consistency", &Res::consistency, "max_c delta_c of the right-hand side")
+      .def_ro("reason", &Res::reason, "'converged', 'max_iterations' or 'inconsistent'")
+      .def_ro("seconds", &Res::seconds)
+      .def_ro("floor_segments", &Res::floorSegments,
+              "components with data accepted at the 1e-13 ||W b|| floor")
+      .def_ro("no_data_segments", &Res::noDataSegments,
+              "segments without data (the extra velocity segment included)")
+      .def_ro("pressure_offset", &Res::pressureOffset,
+              "p0 subtracted from the input pressure (internal units)")
+      .def_prop_ro(
+          "data",
+          [](const Res& r) {
+            std::vector<bool> d;
+            for (const std::uint8_t x : r.data)
+              d.push_back(x != 0);
+            return d;
+          },
+          "per segment (components, then the extra segment): in D, the components with data")
+      .def_ro("estimate", &Res::estimate, "Arnoldi residual estimate per iteration")
+      .def_ro("true_norm", &Res::trueNorm, "||W r|| at the end of every FGMRES cycle");
+}
+
+template <class Grid>
+inline void bind_steady_stokes_solve(nb::class_<BoundSteadyStokes<Grid>>& cls) {
+  using T = BoundSteadyStokes<Grid>;
+  cls.def(
+         "__init__",
+         [](T* self, BoundSolver<Grid>& s) { new (self) T(s); }, nb::arg("solver"),
+         nb::keep_alive<1, 2>(), "Raises by name outside the steady scope.")
+      .def(
+          "__init__",
+          [](T*, BoundSolver<peclet::flow::Colocated>& s) {
+            s.steadyRequireScope("SteadyStokes");  // names the staggered-only scope
+            throw std::runtime_error("SteadyStokes: the staggered Solver only");
+          },
+          nb::arg("solver"), "SolverColocated: refused by name.")
+      .def(
+          "set_region",
+          [](T& t, nb::ndarray<std::uint8_t, nb::f_contig> cells) {
+            t.setRegion(
+                peclet::core::python::ndarray_to_vector<std::uint8_t>(nb::ndarray<>(cells)));
+          },
+          nb::arg("cells"),
+          "cells: uint8 (nx, ny, nz) region mask of this rank's block. Builds the unknowns, "
+          "components, gauges and the preconditioner. Collective under MPI.")
+      .def(
+          "solve",
+          [](T& t, nb::ndarray<double, nb::f_contig> u, nb::ndarray<double, nb::f_contig> v,
+             nb::ndarray<double, nb::f_contig> w, nb::ndarray<double, nb::f_contig> p,
+             double rtol, int maxIterations, int restart) {
+            chk::steadyStokesArgs(rtol, maxIterations, restart);
+            typename T::Fields f{grid_in(u), grid_in(v), grid_in(w), grid_in(p)};
+            peclet::flow::SteadyStokesParams prm;
+            prm.rtol = rtol;
+            prm.maxIterations = maxIterations;
+            prm.restart = restart;
+            const peclet::flow::SteadyStokesResult res = t.solve(f, prm);
+            return nb::make_tuple(field_out(t.s, std::move(f[0])), field_out(t.s, std::move(f[1])),
+                                  field_out(t.s, std::move(f[2])), field_out(t.s, std::move(f[3])),
+                                  res);
+          },
+          nb::arg("u"), nb::arg("v"), nb::arg("w"), nb::arg("p"), nb::arg("rtol") = 1e-10,
+          nb::arg("max_iterations") = 400, nb::arg("restart") = 40,
+          "(u, v, w, p, result): the held data in (physical units, (nx, ny, nz)), the fields "
+          "with the region's unknowns solved out (held entries returned as given). Overwrites "
+          "the Solver's live fields. Raises if rho, mu or dt changed since set_region. "
+          "Collective under MPI.");
+}
+
+template <class Grid>
+inline void bind_steady_stokes_queries(nb::class_<BoundSteadyStokes<Grid>>& cls) {
+  using T = BoundSteadyStokes<Grid>;
+  cls.def_prop_ro("num_components", [](const T& t) { return t.region().numComponents(); })
+      .def(
+          "gauge_cells",
+          [](const T& t) {
+            std::vector<std::int64_t> g;
+            for (double v : t.region().gaugeCells())
+              g.push_back((std::int64_t)v);
+            return g;
+          },
+          "Global flat index (x + NX (y + NY z)) of each component's gauge cell.")
+      .def(
+          "component_ids",
+          [](const T& t) {
+            return steady_inner_out<std::int32_t>(t.region().block(), t.region().componentIds());
+          },
+          "int32 (nx, ny, nz): component id of an unknown pressure, -1 elsewhere.")
+      .def(
+          "unknown_masks",
+          [](const T& t) {
+            const auto& r = t.region();
+            const auto& b = r.block();
+            return nb::make_tuple(steady_inner_out<std::uint8_t>(b, r.unknownFaces(0)),
+                                  steady_inner_out<std::uint8_t>(b, r.unknownFaces(1)),
+                                  steady_inner_out<std::uint8_t>(b, r.unknownFaces(2)),
+                                  steady_inner_out<std::uint8_t>(b, r.unknownCells()));
+          },
+          "(u, v, w, p) uint8 (nx, ny, nz): 1 = unknown; p: 2 = gauge.")
+      .def(
+          "set_schur_approximation",
+          [](T& t, const std::string& name) { t.setSchurApproximation(steady_schur(name)); },
+          nb::arg("approximation"),
+          "'darcy' (default: D_loc^-1 + one V-cycle on the Darcy face weights) or 'mass' "
+          "(D_loc^-1 alone, the ablation arm).");
+}
+
+template <class Grid>
+inline void bind_steady_stokes(nb::module_& m, const char* name) {
+  bind_steady_result(m);
+  nb::class_<BoundSteadyStokes<Grid>> cls(
+      m, name,
+      "Steady Stokes solve of a region with held data (study A7, Amendment T): every DoF "
+      "outside the region's unknowns is held at its input value; FGMRES(m) with a lower "
+      "block-triangular preconditioner. Scope as diagnostics.steady_residual. Working names "
+      "(Q-T1).");
+  bind_steady_stokes_solve<Grid>(cls);
+  bind_steady_stokes_queries<Grid>(cls);
+}
+
 template <class Grid>
 inline void bind_steady_region(nb::module_& m, const char* name) {
   using R = BoundSteadyRegion<Grid>;
@@ -214,6 +414,7 @@ inline void bind_steady_region(nb::module_& m, const char* name) {
       "cells: uint8 (nx, ny, nz) region mask of this rank's block. Collective under MPI.");
   bind_steady_queries<Grid>(cls);
   bind_steady_operator<Grid>(cls);
+  bind_steady_preconditioner<Grid>(cls);
 }
 
 }  // namespace peclet::flow::bindings
