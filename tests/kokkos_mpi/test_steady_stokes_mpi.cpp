@@ -11,6 +11,8 @@
 //   * the components identical: count and gauge cells (global flat indices);
 //   * iterations within +-3 of the single-rank solve;
 //   * a second distributed solve bitwise equal to the first, same iteration count.
+// Optional argument: k, the Schur inverse's FCG iterations (set_schur_cycles, T.3a.3 (d)), default 1
+// (the registered ctests; study A7 WO T-3g.2 runs the same gates at its chosen k).
 #include <mpi.h>
 
 #include <algorithm>
@@ -165,8 +167,14 @@ static double blockError(const std::array<std::vector<double>, 4>& a,
   return m > 0.0 ? d / m : d;
 }
 
+// The optional positional k (argv[1]); 1 when absent.
+static int schurCycles(int argc, char** argv) {
+  return argc > 1 ? std::atoi(argv[1]) : 1;
+}
+
 int main(int argc, char** argv) {
   MPI_Init(&argc, &argv);
+  const int k = schurCycles(argc, argv);
   Kokkos::initialize(argc, argv);
   int fail = 0, size = 1, rank = 0;
   {
@@ -190,6 +198,7 @@ int main(int argc, char** argv) {
     sd.setSolid(b.local(gsdf), true);
     cellForce(sd, b.org, b.ln);
     SteadyStokes<Staggered> st(sd);
+    st.setSchurCycles(k);
     st.setRegion(b.local(greg));
     SteadyStokes<Staggered>::Fields fd, fd2;
     for (int t = 0; t < 4; ++t)
@@ -217,14 +226,15 @@ int main(int argc, char** argv) {
       const int o0[3] = {0, 0, 0}, nn[3] = {N, N, N};
       cellForce(ref, o0, nn);
       SteadyStokes<Staggered> sr(ref);
+      sr.setSchurCycles(k);
       sr.setRegion(greg);
       SteadyStokes<Staggered>::Fields fr = gz;
       const SteadyStokesResult rr = sr.solve(fr, prm);
       const double eu = blockError(zg, fr, 0, 3), ep = blockError(zg, fr, 3, 4);
       const bool sameComp = ncd == sr.region().numComponents() && gd == sr.region().gaugeCells();
-      std::printf("  np %d: components %d (serial %d, gauges %s), iterations %d (serial %d), "
+      std::printf("  np %d, k %d: components %d (serial %d, gauges %s), iterations %d (serial %d), "
                   "reason %s/%s, residual %.2e\n",
-                  size, ncd, sr.region().numComponents(), sameComp ? "identical" : "DIFFER",
+                  size, k, ncd, sr.region().numComponents(), sameComp ? "identical" : "DIFFER",
                   rd.iterations, rr.iterations, rd.reason.c_str(), rr.reason.c_str(), rd.residual);
       double umax = 0.0;
       for (int t = 0; t < 3; ++t)
