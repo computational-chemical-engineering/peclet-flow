@@ -632,3 +632,21 @@ premise and six readings that §11 leaves open. The rulings below are binding; e
    the slab surface, 4 cells from it inside the fluid gap, with phase A between the solid and the plane.
 6. **G-B4 spread.** μ is uniform, so 'auto' ≡ 'averaged' by construction: the spread row is **NOT APPLICABLE
    (inert)** and is not run. Jurin as written.
+
+## Amendment S4 (orchestrator, 2026-12-14): G-B5 at N = 32, G-B4 scope, GPU rows in host sequences
+
+Binding rulings of the WO-G2 brief; everything else in §11 and S3 stands.
+
+1. **S4.1 G-B5 at N=32.** At N=16 the slab gap (0.7P = 5.0 cells) lies wholly inside the 2-cell clearance:
+   band_cells = 0 in every sharp row, so sharp ≡ averaged and the gate tests nothing. The N=16 rows stay as
+   reported ("formally PASS, non-discriminating"). The judged G-B5 is the same construction (S3 item 5 + the WO-G
+   layer reading) at N=32 (gap 10 cells): same pairs, D_hi, modes, 2000 steps, same bars and STOP rule.
+   Precondition: band_cells > 0 in every sharp row, else NOT JUDGED (report, do not change the geometry).
+2. **S4.2 G-B4.** The flat-start θ30 Jurin run (vwd `g3_static(theta=30, steps=1200, flat_start=True)`) is not
+   part of the gate judged for B2: it fails identically in both modes (−86.96 % AUTO, −86.98 % averaged), and
+   averaged ≡ main (G-B8), so the failure predates this package. G-B4 = the two equilibrium-start rows + the
+   AUTO-vs-averaged level difference ≤ 1 % on all three runs: PASS. The flat-start failure is an open item outside
+   this package (orchestrator records it).
+3. **S4.3 Platform.** A GPU row may join a host Richardson sequence only if the GPU rerun of that sequence's
+   coarsest level agrees with the stored host row: |ΔM|/|M| (G-B3) or |ΔU_d|/|U_d| (G-B2) ≤ 1e-6 and status ok.
+   Otherwise the whole sequence runs on one platform.
