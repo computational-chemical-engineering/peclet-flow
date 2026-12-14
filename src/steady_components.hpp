@@ -114,6 +114,25 @@ inline void seedKeys(const ComponentInput& in, const Keys& k) {
       });
 }
 
+// True when face a of cell i (the face i - e_a | i) links two unknown pressure cells.
+KOKKOS_INLINE_FUNCTION bool linked(const CCConst& uk, const CCConst& open, long i) {
+  return uk(i) > 0.5 && open(i) > 0.0;
+}
+
+// The propagated key of one cell during a sweep: the minimum label and the lexicographic maximum
+// of (gauge sdf, -gauge index) seen so far.
+struct Key {
+  double lab, sdf, idx;
+  KOKKOS_INLINE_FUNCTION void absorb(const CCConst& sl, const CCConst& ss, const CCConst& si,
+                                     long j) {
+    lab = sl(j) < lab ? sl(j) : lab;
+    if (ss(j) > sdf || (ss(j) == sdf && si(j) < idx)) {
+      sdf = ss(j);
+      idx = si(j);
+    }
+  }
+};
+
 // One Jacobi sweep src -> dst over the inner cells; returns the number of cells that changed.
 inline long sweep(const ComponentInput& in, const Keys& src, const Keys& dst) {
   const BlockIndex b = in.blk;
@@ -128,28 +147,20 @@ inline long sweep(const ComponentInput& in, const Keys& src, const Keys& dst) {
       "peclet::flow::steady_sweep", Kokkos::RangePolicy<CCExec>(0, b.inner()),
       KOKKOS_LAMBDA(long n, long& acc) {
         const long i = b.padded(n);
-        double l = sl(i), s = ss(i), k = si(i);
+        Key key{sl(i), ss(i), si(i)};
         if (pk(i) > 0.0) {
-          const auto absorb = [&](long j) {
-            l = sl(j) < l ? sl(j) : l;
-            if (ss(j) > s || (ss(j) == s && si(j) < k)) {
-              s = ss(j);
-              k = si(j);
-            }
-          };
           const CCConst uk[3] = {u0, u1, u2}, op[3] = {o0, o1, o2};
           for (int a = 0; a < 3; ++a) {
-            if (uk[a](i) > 0.5 && op[a](i) > 0.0)
-              absorb(i - st[a]);
-            if (uk[a](i + st[a]) > 0.5 && op[a](i + st[a]) > 0.0)
-              absorb(i + st[a]);
+            if (linked(uk[a], op[a], i))
+              key.absorb(sl, ss, si, i - st[a]);
+            if (linked(uk[a], op[a], i + st[a]))
+              key.absorb(sl, ss, si, i + st[a]);
           }
-          if (l != sl(i) || k != si(i))
-            ++acc;
+          acc += (key.lab != sl(i) || key.idx != si(i)) ? 1 : 0;
         }
-        dl(i) = l;
-        ds(i) = s;
-        di(i) = k;
+        dl(i) = key.lab;
+        ds(i) = key.sdf;
+        di(i) = key.idx;
       },
       changed);
   return changed;
