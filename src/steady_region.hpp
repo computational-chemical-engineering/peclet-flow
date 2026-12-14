@@ -30,14 +30,17 @@
 /// delta_c = |sum_{rows p in c} b_p| / sum_{rows p in c} |b_p| over all its continuity rows, the
 /// gauge's included (0 when the component carries no data); a right-hand side with
 /// max delta_c > rtol is inconsistent.
-/// Per-component sums are array reductions with a fixed launch (no floating atomics): a rerun at
-/// fixed rank count and backend is bitwise.
+/// The continuity entries are sorted by component once (unique keys component * n + entry), and
+/// delta_c is one team per component reducing its contiguous range: a fixed launch with no floating
+/// atomics, so a rerun at fixed rank count and backend is bitwise, and the scratch is independent
+/// of the number of components.
 #ifndef PECLET_FLOW_STEADY_REGION_HPP
 #define PECLET_FLOW_STEADY_REGION_HPP
 
 #include <array>
 #include <cstdint>
 #include <Kokkos_Core.hpp>
+#include <Kokkos_Sort.hpp>
 #include <stdexcept>
 #include <vector>
 
@@ -152,30 +155,67 @@ inline IdView segments(const BlockIndex& b, const CompactMap& m, const Component
   return seg;
 }
 
-// Per-component (sum b, sum |b|) over the continuity entries [lo, lo + n) of b: an array
-// reduction of 2 * count values.
-struct ComponentSums {
-  using value_type = double[];
-  using size_type = long;
-  const size_type value_count;
-  CCConst b;
-  Kokkos::View<const int*, CCMem> seg;
-  long lo;
-  KOKKOS_INLINE_FUNCTION void operator()(long k, value_type acc) const {
-    const double v = b(lo + k);
-    const int c = seg(lo + k);
-    acc[2 * c] += v;
-    acc[2 * c + 1] += v < 0.0 ? -v : v;
-  }
-  KOKKOS_INLINE_FUNCTION void init(value_type acc) const {
-    for (size_type j = 0; j < value_count; ++j)
-      acc[j] = 0.0;
-  }
-  KOKKOS_INLINE_FUNCTION void join(value_type dst, const value_type src) const {
-    for (size_type j = 0; j < value_count; ++j)
-      dst[j] += src[j];
-  }
+// The continuity entries [lo, hi) of the compact layout grouped by component, natural order
+// within each: order(j) = the compact entry, entries of component c at [off(c), off(c + 1)).
+struct ComponentOrder {
+  IndexView order;
+  IndexView off;  // count + 1
 };
+
+// The first position in the sorted keys [0, n) whose key is >= v.
+KOKKOS_INLINE_FUNCTION long lowerBound(const IndexView& key, long n, long v) {
+  long lo = 0, hi = n;
+  while (lo < hi) {
+    const long mid = (lo + hi) / 2;
+    if (key(mid) < v)
+      lo = mid + 1;
+    else
+      hi = mid;
+  }
+  return lo;
+}
+
+inline ComponentOrder componentOrder(Kokkos::View<const int*, CCMem> seg, long lo, long hi,
+                                     int count) {
+  const long n = hi - lo;
+  ComponentOrder co{IndexView(Kokkos::view_alloc(Kokkos::WithoutInitializing, "steady_con_order"),
+                              n),
+                    IndexView("steady_con_off", (long)count + 1)};
+  const IndexView key = co.order, off = co.off;
+  Kokkos::parallel_for(
+      "peclet::flow::steady_con_keys", Kokkos::RangePolicy<CCExec>(0, n),
+      KOKKOS_LAMBDA(long j) { key(j) = (long)seg(lo + j) * n + j; });
+  Kokkos::sort(key);  // unique keys: the result does not depend on the sort's order
+  Kokkos::parallel_for(
+      "peclet::flow::steady_con_off", Kokkos::RangePolicy<CCExec>(0, (long)count + 1),
+      KOKKOS_LAMBDA(long c) { off(c) = lowerBound(key, n, c * n); });  // empty components too
+  Kokkos::parallel_for(
+      "peclet::flow::steady_con_index", Kokkos::RangePolicy<CCExec>(0, n),
+      KOKKOS_LAMBDA(long j) { key(j) = lo + key(j) % n; });
+  return co;
+}
+
+// sums(2c) = sum b, sums(2c + 1) = sum |b| over component c's continuity entries.
+inline void componentSums(const ComponentOrder& co, CCConst b, int count,
+                          Kokkos::View<double*, CCMem> sums) {
+  using Member = Kokkos::TeamPolicy<CCExec>::member_type;
+  const IndexView order = co.order, off = co.off;
+  Kokkos::parallel_for(
+      "peclet::flow::steady_consistency", Kokkos::TeamPolicy<CCExec>(count, Kokkos::AUTO),
+      KOKKOS_LAMBDA(const Member& t) {
+        const int c = t.league_rank();
+        const auto range = Kokkos::TeamThreadRange(t, off(c), off(c + 1));
+        double sum = 0.0, mag = 0.0;
+        Kokkos::parallel_reduce(
+            range, [&](long j, double& acc) { acc += b(order(j)); }, sum);
+        Kokkos::parallel_reduce(
+            range, [&](long j, double& acc) { acc += Kokkos::abs(b(order(j))); }, mag);
+        Kokkos::single(Kokkos::PerTeam(t), [&] {
+          sums(2 * c) = sum;
+          sums(2 * c + 1) = mag;
+        });
+      });
+}
 
 }  // namespace detail
 
@@ -225,6 +265,7 @@ class SteadyRegion {
   Components comp_;
   CompactMap map_;
   IdView seg_;
+  detail::ComponentOrder conOrder_;  // the continuity entries grouped by component
 };
 
 template <class Grid>
@@ -261,6 +302,7 @@ SteadyRegion<Grid>::SteadyRegion(Solver<Grid>& solver, const std::vector<std::ui
   detail::addInto(pm_, comp_.isGauge);  // 2 on the gauge cells
   map_ = detail::compactMap(blk_, {ukc[0], ukc[1], ukc[2], CCConst(pm_)});
   seg_ = detail::segments(blk_, map_, comp_);
+  conOrder_ = detail::componentOrder(seg_, map_.off[3], map_.off[4], comp_.count);
 }
 
 template <class Grid>
@@ -325,11 +367,11 @@ std::vector<double> SteadyRegion<Grid>::consistency(CCConst b) const {
   const int nc = comp_.count;
   std::vector<double> sums(2 * (std::size_t)nc, 0.0);
   if (nc > 0) {
-    const detail::ComponentSums red{2L * nc, b, seg_, map_.off[3]};
-    Kokkos::parallel_reduce("peclet::flow::steady_consistency",
-                            Kokkos::RangePolicy<CCExec>(0, map_.off[4] - map_.off[3]), red,
-                            Kokkos::View<double*, Kokkos::HostSpace, Kokkos::MemoryUnmanaged>(
-                                sums.data(), sums.size()));
+    Kokkos::View<double*, CCMem> d("steady_component_sums", 2L * nc);
+    detail::componentSums(conOrder_, b, nc, d);
+    Kokkos::deep_copy(Kokkos::View<double*, Kokkos::HostSpace, Kokkos::MemoryUnmanaged>(
+                          sums.data(), sums.size()),
+                      d);
   }
 #ifdef PECLET_FLOW_MPI
   if (acc_.comm != MPI_COMM_NULL && nc > 0)
