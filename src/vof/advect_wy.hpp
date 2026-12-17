@@ -261,6 +261,12 @@ class WyAdvector {
     cc_ = UCField("vof::cc", len_);
     listCap_ = static_cast<long>(n_.x + 2) * (n_.y + 2) * (n_.z + 2);
     list_ = LField("vof::worklist", listCap_);
+    // A re-init (a redistribute that resizes the block) drops the geometry and wetting views with
+    // the base ones: they are sized by `len_`, and `enableGeometry`/`enableWetting` allocate only
+    // when the flag is false. The caller re-enables and refills them (`buildVofGeometry`); none
+    // carries state between steps (fill/mark/wetBranch are reset at every band fill).
+    hasGeom_ = false;
+    hasWet_ = false;
   }
 
   // ---- geometry / storage ------------------------------------------------------------------
