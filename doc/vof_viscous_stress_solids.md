@@ -660,3 +660,23 @@ Binding rulings of the WO-G2 brief; everything else in §11 and S3 stands.
    G-B2 κ = 1e-2 rows (and G-B3 N = 48 averaged) it bound before the certificate (inc 1.4e-12 to 2.4e-11 against tol
    1e-12): such a row is NOT CONVERGED and is not judged. Those rows were rerun with cap 12000; the cap is a stop test only,
    so any row that converges below 3000 steps is bitwise unchanged. All judged G-B2/G-B3 rows are certified ('ok').
+
+## Amendment S5 (orchestrator, 2026-12-17): G-B7 judged on the solid-path overhead (USER, Desk vof-gb7-gate, A)
+
+Decided by the user on the Decision Desk (card vof-gb7-gate, option A, signed 2026-12-17T20:21Z, verified). Binding;
+everything else in §11 stands.
+
+1. **The original bar missed, and stays recorded as a miss.** On GPU (RTX 5080, build c74a407, run 12-14 06:15)
+   sharp-with-solids / averaged-with-solids = **1.59 against ≤ 1.15: MISS** (min-based 1.46; a repeat at 1.33 ran beside
+   a foreign GPU job and is not judged). full/laplacian with solids 1.012 ≤ 1.10 PASS; memory 1 B/cell PASS.
+2. **False premise.** The 1.15 bar rested on G-SV7's 1.07 (P1 rising bubble, band ≈ 0.4 % of cells). G-B3 at N = 64 has
+   4.85 % band cells and x-normal planes; the excess is in the landed sharp viscous stress (sharpFit, the two whole-grid
+   SharpFaceProps kernels, addSharpViscousRhs), not in the solids work (organize/reports/REPORT_WO_P_GB7.md, nsys
+   kernel sums).
+3. **G-B7 as amended:** solid-path overhead = (sharp/averaged with solids) / (sharp/averaged, same colour field, no
+   solid) ≤ 1.05. GPU: 1.509 / 1.500 = **1.006, PASS** (kernel-time sums, 20 steps after 10 warm-up). Host: the same
+   ratio from a quiet TRS2 run (OMP 8, median of 50 steps after 10 warm-up), both configurations in one job; the
+   original host ratio ≤ 1.15 is reported beside it.
+4. **Performance package R1/R2** for the sharp viscous stress is opened separately (not a condition for B2):
+   R1 split of the SharpFaceProps kernels (bulk faces on the averaged path, band cells from a compacted list; bitwise
+   gate), R2 occupancy of sharpFit / addSharpViscousRhs (needs GPU profiling counters, an admin setting on TRS2).
