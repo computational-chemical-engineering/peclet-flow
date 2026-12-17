@@ -68,6 +68,8 @@ records = ["**/DECISIONS*.md", "**/decisions/**", "CHANGELOG.md", "**/CHANGELOG.
 frozen = ["cmake/*", "CMakeLists.txt", "tests/regression/*", "CLAUDE.md", "AGENTS.md"]
 # tests/packaging/pyproject as in dem/pnm, then EVERY flow keep-out path of the vof session (RULES.md, 11-15).
 # The sharp-viscous block of src/flow_bindings.cpp is not a path: it is in the playbook's keep-out.
+# forbid = paths a peclet-health round may not touch (vof's keep-out). A vof-owned round (src/vof, tests/,
+# packaging/) fails forbid/scope by design and is judged by hand, base vs head (vof RULES.md, 12-13).
 forbid = ["tests/*", "packaging/*", "pyproject.toml",
           "src/vof/sharp_viscous.hpp", "src/vof/curvature_field.hpp", "src/flow_ibm*.hpp",
           "doc/vof_sharp_viscous_stress.md", "doc/full_viscous_stress.md"]
