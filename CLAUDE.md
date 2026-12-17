@@ -361,7 +361,7 @@ must agree with the solver in use (unenforced; a mismatch silently made advectio
   **first `step()`** (`set_solid` resets it). `set_velocity_multigrid_auto(65536, 1 << 23)` = the
   1.0.0 rule, `(0)` disables. Rationale, numbers, exceptions: `doc/velocity_mg_plan.md` (last section).
 - **Variable μ: `set_viscous_stress("auto" | "full" | "laplacian")`**, default `"auto"` (WO-7, USER
-  2026-10-23): full on the staggered `Solver` when μ is variable, arithmetic, not porous, not moving, else laplacian with a one-time stderr notice; `"laplacian"` reproduces the earlier numbers. Static immersed solids: full stress with the near-wall excess rule (`doc/vof_viscous_stress_solids.md`). The Laplacian form ∇·(μ∇u) imposes the wrong tangential
+  2026-10-23): full on the staggered `Solver` when μ is variable, arithmetic, not porous, not moving, else laplacian with a one-time stderr notice; `"laplacian"` reproduces the earlier numbers. Static immersed solids: full stress with the near-wall excess rule (`doc/vof_viscous_stress_solids.md`) (cut-cell solids only; a staircase solid, `cutcell_pressure=False`, keeps main's operator and AUTO = laplacian). The Laplacian form ∇·(μ∇u) imposes the wrong tangential
   stress condition at a μ jump, an h-independent interface force: case A (bubble array, μ ratio 0.1)
   rose about 20 % too fast, Re 24.08 at d/h 10 (Basilisk 23.05 at d/h 10, 21.275 at d/h 40). `"full"` adds
   ∇·(μ(∇u)ᵀ) as conservative MAC stress elements with the bands' own face μ, explicit on uⁿ. Case A at
