@@ -2045,14 +2045,16 @@ class Solver {
   // traction (tau) terms and the cell midsection term, all explicit on u^n; tau_hat / D_nn from a
   // kinked least-squares fit per interfacial cell. `set_vof_viscous_interface("auto" | "sharp" |
   // "averaged")`, default "auto" (USER 2026-11-04, note §9): resolved at each step head to sharp
-  // when VoF is on, mu = LinearMix(C) varies, the full stress is active and there are no immersed
-  // solids, porous momentum, moving scene instances or phase change; else to "averaged" (= the
-  // operator before the sharp interface, bitwise) with a one-time stderr notice. SolverColocated
-  // stays "averaged" (§8); an explicit "sharp" raises there and outside the v1 scope.
+  // when VoF is on, mu = LinearMix(C) varies, the full stress is active and there are no porous
+  // momentum, moving scene instances or phase change; else to "averaged" (= the operator before the
+  // sharp interface, bitwise) with a one-time stderr notice. Static immersed solids are supported:
+  // interfacial cells within 2 cells of a solid get the averaged stress (doc/vof_viscous_stress_
+  // solids.md §4). SolverColocated stays "averaged" (§8); an explicit "sharp" raises there and
+  // outside the supported scope.
   void setVofViscousInterface(const std::string& mode);
   std::string vofViscousInterface() const;
   // Step head, after the viscous-stress resolution: sharpActive_ for this step. AUTO falls back
-  // with the one-time notice; an explicit "sharp" outside the v1 scope (§1, §9) raises here,
+  // with the one-time notice; an explicit "sharp" outside the supported scope (§1, §9) raises here,
   // before the first mutator.
   void resolveSharpViscous();
   // After updateProperties()/updateVofCurvature(), before the momentum bands are built: the PLIC
