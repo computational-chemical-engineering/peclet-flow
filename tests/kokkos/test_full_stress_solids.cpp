@@ -484,11 +484,9 @@ void muRefCheck(const Block& b, const std::vector<double>& muInner,
   }
   auto count = [&](const std::vector<double>& muG) {
     const CCField mu = toDev(muG, "mu");
-    double lo = 0.0, hi = 0.0;
-    muRangeFluid(CCConst(mu), rr, b.c3(), b.g, lo, hi);
     long bad = 0;
     for (int c = 0; c < 3; ++c)
-      bad += countMuRefViolations(c, CCConst(mu), rr, b.c3(), b.g, false, lo, hi);
+      bad += countMuRefViolations(c, CCConst(mu), rr, b.c3(), b.g, false);
     return bad;
   };
   std::vector<double> muG = b.wrap(muInner);

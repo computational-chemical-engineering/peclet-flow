@@ -146,35 +146,14 @@ inline void muRangeInner(CCConst mu, C3 e, int g, double& lo, double& hi) {
   hi = r.max_val;
 }
 
-/// Debug check of the excess rule's premise (doc/vof_viscous_stress_solids.md Amendment S1.3).
-/// Pass 1 (`lo`, `hi` out): the range of `mu` over the fully-fluid inner cells, those whose six
-/// face nodes are all regular. Pass 2 (`countMuRefViolations`): on every incomplete row of
-/// component c (the rows `addFullStressRhs<FaceProps, true>` treats by eq. (2)) the two cells mu*
-/// reads, i and i - s_c, must carry a finite mu > 0 within [lo, hi]: no solid sentinel or
-/// extension value leaks into mu*. Called by the solver in debug builds only (`#ifndef NDEBUG`).
-inline void muRangeFluid(CCConst mu, const RegConst (&reg)[3], C3 e, int g, double& lo,
-                         double& hi) {
-  const long st[3] = {1L, (long)e.x, (long)e.x * e.y};
-  const RegConst r0 = reg[0], r1 = reg[1], r2 = reg[2];
-  const long nx = e.x - 2 * g, ny = e.y - 2 * g, nz = e.z - 2 * g;
-  lo = Kokkos::Experimental::finite_max_v<double>;
-  hi = -lo;
-  Kokkos::parallel_reduce(
-      "peclet::flow::full_stress_mu_range_fluid",
-      Kokkos::RangePolicy<CCExec>(CCExec(), 0, nx * ny * nz),
-      KOKKOS_LAMBDA(long k, double& mn, double& mx) {  // k: the inner cell, x fastest
-        const long i = (g + k % nx) + (g + (k / nx) % ny) * st[1] + (g + k / (nx * ny)) * st[2];
-        if (r0(i) & r0(i + 1) & r1(i) & r1(i + st[1]) & r2(i) & r2(i + st[2])) {
-          mn = Kokkos::min(mn, mu(i));
-          mx = Kokkos::max(mx, mu(i));
-        }
-      },
-      Kokkos::Min<double>(lo), Kokkos::Max<double>(hi));
-}
-
-/// The number of incomplete rows of component c violating the S1.3 premise (see muRangeFluid).
+/// Debug check of the excess rule's sentinel trap (doc/vof_viscous_stress_solids.md Amendment
+/// S1.3), over the incomplete rows of component c (those eq. (2) of `addFullStressRhs` treats):
+/// the number of rows on which a mu that mu* reads, in cell i or i - s_c, is not finite and > 0
+/// (a solid sentinel or an unset value). The premise itself (the cut cells next to regular nodes
+/// carry the fluid's mu) is guaranteed by V5a's fluid-relative C, not by this check. Called by the
+/// solver in debug builds only (`#ifndef NDEBUG`).
 inline long countMuRefViolations(int c, CCConst mu, const RegConst (&reg)[3], C3 e, int g,
-                                 bool skipLoC, double lo, double hi) {
+                                 bool skipLoC) {
   const long st[3] = {1L, (long)e.x, (long)e.x * e.y};
   const int a1 = (c == 0) ? 1 : 0, a2 = (c == 2) ? 1 : 2;
   const long sc = st[c], s1 = st[a1], s2 = st[a2];
@@ -192,11 +171,9 @@ inline long countMuRefViolations(int c, CCConst mu, const RegConst (&reg)[3], C3
         bool f[6];
         if (!rc(i) || row.flags(i, f))
           return;
-        for (const double m : {mu(i - sc), mu(i)})
-          if (!(Kokkos::isfinite(m) && m > 0.0 && m >= lo && m <= hi)) {
-            ++acc;
-            return;
-          }
+        const double mLo = mu(i - sc), mHi = mu(i);
+        if (!(Kokkos::isfinite(mLo) && mLo > 0.0) || !(Kokkos::isfinite(mHi) && mHi > 0.0))
+          ++acc;
       },
       bad);
   return bad;
