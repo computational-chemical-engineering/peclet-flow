@@ -280,6 +280,8 @@ opens WO-W2 with a design pass first.
 
 - **WO-A2.** In `resolveViscousStressAuto`, remove the `hasSolid_` clause. AUTO then falls back to laplacian only
   for collocated, harmonic, porous or moving geometry.
+  *WO-R3 (orchestrator DECISION, 2026-12-17): staircase solids (`cutcell_pressure=False`) are excluded — only the
+  cut-cell path was gated — so AUTO stays laplacian there and an explicit `'full'` keeps main's drop rule, bitwise.*
 - **WO-B2.** In `resolveSharpViscous`, remove the `hasSolid_` clause. An explicit `'sharp'` with solids is then
   allowed.
 - Update the docstrings and notice texts, SVS §9 ("Solids: …") and FVS §5.6.

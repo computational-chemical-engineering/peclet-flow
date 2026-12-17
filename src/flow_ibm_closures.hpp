@@ -136,7 +136,9 @@ void Solver<Grid>::resolveViscousStressAuto() {
   // WO-7 (doc/full_viscous_stress.md §12): AUTO = full on the staggered grid when mu is variable,
   // arithmetic, not porous and not moving; otherwise laplacian with a one-time stderr notice.
   // Immersed solids are included since the near-wall excess rule repaired the staircase transpose
-  // flux (doc/vof_viscous_stress_solids.md §3.4, WO-A2; FVS A5). A constant mu has nothing to
+  // flux (doc/vof_viscous_stress_solids.md §3.4, WO-A2; FVS A5) -- on the cut-cell pressure path
+  // only: a staircase solid (cutcell_pressure=False) was not gated, so AUTO stays laplacian there
+  // and an explicit 'full' keeps the drop rule of main (WO-R3). A constant mu has nothing to
   // resolve (the two forms coincide). Re-decided every step: the flags it reads are final at the
   // step head, as for the explicit "full" refusals.
   fullStressAuto_ = false;
@@ -151,6 +153,8 @@ void Solver<Grid>::resolveViscousStressAuto() {
     why = "porous (eps-weighted) momentum";
   else if (hasMotion_)
     why = "moving scene instances";
+  else if (hasSolid_ && !cutcellPressure_)
+    why = "a staircase immersed solid (cutcell_pressure=False)";
   if (why == nullptr) {
     fullStressAuto_ = true;
     return;
@@ -219,8 +223,8 @@ void Solver<Grid>::fullStressPrelude() {
   // Amendment S1.3 (doc/vof_viscous_stress_solids.md): the excess rule's mu* on incomplete rows
   // must never read a solid sentinel or unset mu: every mu it reads is finite and > 0. That those
   // cells carry the fluid's mu is guaranteed by V5a's fluid-relative C, not by this check. Debug
-  // builds only.
-  if (hasSolid_) {
+  // builds only. Cut-cell path only: a staircase solid takes the drop rule (no mu*).
+  if (hasSolid_ && cutcellPressure_) {
     const RegConst reg[3] = {fsReg_[0], fsReg_[1], fsReg_[2]};
     long bad = 0;
     for (int c = 0; c < 3; ++c)
@@ -302,10 +306,15 @@ void Solver<Grid>::addFullStressRhsComp(int c) {
                             u_.w[c], skipLo, svRhsList_, svRhsN_);
     return;
   }
-  if (hasSolid_) {
+  if (hasSolid_ && cutcellPressure_) {
     const RegConst reg[3] = {fsReg_[0], fsReg_[1], fsReg_[2]};
     addFullStressRhs<VarFaceProps, true>(c, C[c].b, CCConst(C[c].rscale), v, makeFaceProps(c), e_,
                                          G, u_.w[c], skipLo, reg);
+  } else if (hasSolid_) {  // staircase: the drop rule of main, not the excess rule (WO-R3)
+    const RegConst reg[3] = {fsReg_[0], fsReg_[1], fsReg_[2]};
+    addFullStressRhs<VarFacePropsDropRule, true>(c, C[c].b, CCConst(C[c].rscale), v,
+                                                 VarFacePropsDropRule{makeFaceProps(c)}, e_, G,
+                                                 u_.w[c], skipLo, reg);
   } else {
     addFullStressRhs<VarFaceProps, false>(c, C[c].b, CCConst(C[c].rscale), v, makeFaceProps(c), e_,
                                           G, u_.w[c], skipLo);

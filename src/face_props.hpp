@@ -106,6 +106,15 @@ struct VarFaceProps {
   }
 };
 
+/// VarFaceProps with the excess rule switched off (mu* = 0): eq. (2) then reduces to the drop rule
+/// of an incomplete row (included elements beta_e d_e, since beta - 0.0 == beta exactly; excluded
+/// nothing), i.e. the operator before WO-A1 bit for bit. The full stress on a STAIRCASE solid
+/// (cutcell_pressure=False) takes it: only the cut-cell path was gated with the excess rule
+/// (WO-R3).
+struct VarFacePropsDropRule : VarFaceProps {
+  KOKKOS_INLINE_FUNCTION double muRef(long) const { return 0.0; }
+};
+
 }  // namespace peclet::flow
 
 #endif  // PECLET_FLOW_FACE_PROPS_HPP

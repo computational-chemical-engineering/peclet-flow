@@ -145,7 +145,9 @@ inline void bindSolverSetup(C& cls) {
           "constant mu. An explicit 'full' is staggered-only (SolverColocated raises) and is "
           "refused at step() with the harmonic face viscosity, porous momentum or moving scene "
           "instances. AUTO includes immersed solids since the near-wall excess rule "
-          "(doc/vof_viscous_stress_solids.md section 3.4). "
+          "(doc/vof_viscous_stress_solids.md section 3.4), on the cut-cell pressure operator only: "
+          "with a staircase solid (cutcell_pressure=False) AUTO resolves to 'laplacian' and an "
+          "explicit 'full' drops the incomplete near-wall elements as before. "
           "The form is a name, not a physical quantity.");
 }
 

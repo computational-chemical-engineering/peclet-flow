@@ -132,7 +132,7 @@ tier): plane-anchored interfacial Dirichlet ON, quadratic one-sided fit ON, inte
 
 `set_vof_viscous_interface('auto' | 'sharp' | 'averaged')`, default **`'auto'`** = the sharp
 interface stress on the staggered `Solver` with VoF, μ = LinearMix(C) varying and the full stress,
-and no porous momentum, moving scene or phase change (static immersed solids: full stress with the near-wall excess rule, sharp with a 2-cell clearance, `doc/vof_viscous_stress_solids.md`); elsewhere `'auto'` is `'averaged'` (with
+and no porous momentum, moving scene or phase change (static immersed solids on the cut-cell pressure operator: full stress with the near-wall excess rule, sharp with a 2-cell clearance, `doc/vof_viscous_stress_solids.md`; a staircase solid, `cutcell_pressure=False`, keeps AUTO = laplacian); elsewhere `'auto'` is `'averaged'` (with
 a one-time notice). Census: `s.diagnostics.vof_viscous_interface_census()`. Design:
 `doc/vof_sharp_viscous_stress.md`.
 

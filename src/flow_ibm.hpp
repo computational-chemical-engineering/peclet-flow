@@ -2020,7 +2020,8 @@ class Solver {
   // `set_viscous_stress("auto" | "full" | "laplacian")`; default "auto" (WO-7, USER 2026-10-23):
   // resolved at each step head to full on the staggered grid when mu is variable, arithmetic, not
   // porous and not moving (immersed solids included since WO-A2, doc/vof_viscous_stress_solids.md
-  // §3.4), else to laplacian with a one-time stderr notice. Raises on
+  // §3.4, on the cut-cell pressure operator only: a staircase solid stays laplacian, WO-R3), else
+  // to laplacian with a one-time stderr notice. Raises on
   // SolverColocated for an explicit "full" (planned, §9).
   void setViscousStress(const std::string& form);
   // (explicit full || AUTO resolved full) && varProps_ && staggered: the term is evaluated this
