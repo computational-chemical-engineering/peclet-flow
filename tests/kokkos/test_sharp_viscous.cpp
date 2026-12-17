@@ -27,8 +27,10 @@
 //       (F, theta, T over every band edge) to 1e-13 of the scale, with ties;
 //   (i) WO-9.2: a tie-free case is bitwise the f01a251 single-owner operator (host digest);
 //   (k) G-B0 of doc/vof_viscous_stress_solids.md (§4.3, §11, Amendment S1.2): the disjointness
-//       lemma of the static solid clearance on a battery of walls and spheres and a single-defect
-//       sweep (details at testSolidClearance).
+//       lemma of the static solid clearance on a battery of walls and spheres, a single-defect
+//       sweep and (review S2a) non-periodic domain faces two spheres touch, with the solver's
+//       Neumann-copied mask ghosts and, as the sensitivity case, raw ones (details at
+//       testSolidClearance).
 // The host oracles of (e) and (f) transcribe the owner set and its mean (§5.8) independently.
 #include <algorithm>
 #include <array>
@@ -1665,14 +1667,49 @@ struct Case {
   Blk b;
   std::vector<double> col, pm[3], pa, cs, open[3];
   std::vector<std::uint8_t> reg[3];
+  bool wall = false;    // S2a: walls at both z faces (x, y periodic); see wallFill
+  bool neumann = true;  // S2a: the regular-node masks take the Neumann copy at the walls
   explicit Case(int n) : b(n, n, n) {}
 };
+
+// S2a (review REVIEW-AB, Amendment S1.1 condition 3): the solver's ghost fills at a non-periodic
+// z face. The SDF ghosts are the constant normal extension (extendSdfDomainGhosts: bcNeumannGhost
+// copies the boundary cell into every layer). A property carrier -- the regular-node masks, the
+// clean and eligibility carriers -- takes fillPropGhosts: the periodic fill, then at each wall face
+// the Neumann copy with edges (applyScalarBcFace type 1: ghost layer L holds in-domain layer L - 1
+// from the face). neumann = false stops after the periodic fill, so the wall ghosts carry the far
+// wall's layers: the raw-ghost sensitivity case.
+std::vector<double> wallSdf(const Blk& b, const std::vector<double>& sdfInner) {
+  std::vector<double> out = wrapInner(b, sdfInner);
+  const int G = b.G, top = b.e[2] - G - 1;
+  for (int y = 0; y < b.e[1]; ++y)
+    for (int x = 0; x < b.e[0]; ++x)
+      for (int L = 1; L <= G; ++L) {
+        out[b.id(x, y, G - L)] = out[b.id(x, y, G)];
+        out[b.id(x, y, top + L)] = out[b.id(x, y, top)];
+      }
+  return out;
+}
+template <class T>
+std::vector<T> wallFill(const Blk& b, const std::vector<T>& f, bool neumann) {
+  std::vector<T> out = rewrap(b, f);
+  if (!neumann)
+    return out;
+  const int G = b.G, top = b.e[2] - G - 1;
+  for (int y = 0; y < b.e[1]; ++y)
+    for (int x = 0; x < b.e[0]; ++x)
+      for (int L = 1; L <= G; ++L) {
+        out[b.id(x, y, G - L)] = out[b.id(x, y, G + L - 1)];
+        out[b.id(x, y, top + L)] = out[b.id(x, y, top - L + 1)];
+      }
+  return out;
+}
 
 // reg_c = not solid and not cut (buildFullStressRegMasks over buildVelocityOverlays), Cs
 // (buildCellFraction) and the face openness (buildOpenness, order 2) of an inner SDF.
 void solidFields(Case& k, const std::vector<double>& sdfInner) {
   const Blk& b = k.b;
-  const CCField sdf = toDev(wrapInner(b, sdfInner), "sdf");
+  const CCField sdf = toDev(k.wall ? wallSdf(b, sdfInner) : wrapInner(b, sdfInner), "sdf");
   const C3 e{b.e[0], b.e[1], b.e[2]};
   const int maxCut = b.n[0] * b.n[1] * b.n[2];
   for (int c = 0; c < 3; ++c) {
@@ -1703,7 +1740,7 @@ void solidFields(Case& k, const std::vector<double>& sdfInner) {
       r[i] = (m[i] == 0.0) ? 1 : 0;
     for (int t = 0; t < nCut; ++t)
       r[cih(t)] = 0;
-    k.reg[c] = rewrap(b, r);
+    k.reg[c] = k.wall ? wallFill(b, r, k.neumann) : rewrap(b, r);
   }
   CCField cs("cs", b.cells);
   buildCellFraction(cs, CCConst(sdf), e, b.G);
@@ -1751,15 +1788,19 @@ long unfilledBefore = 0, unfilledAfter = 0;  // the S1.1 ghost check, before / a
 // The solid eligibility the way buildSharpSolidEligibility forms it (production kernels; the
 // single periodic block's property-ghost fill is the host wrap).
 template <int R>
-sv::SvByte eligibility(const Blk& b, const sv::SharpGeom& g, DV cs, const sv::SvByte (&reg)[3]) {
+sv::SvByte eligibility(const Blk& b, const sv::SharpGeom& g, DV cs, const sv::SvByte (&reg)[3],
+                       bool wall) {
+  auto fill = [&](const std::vector<double>& h) {
+    return wall ? wallFill(b, h, /*neumann=*/true) : rewrap(b, h);
+  };
   DV tmp("clean", b.cells), tmp2("elig", b.cells);
   const sv::SvByteConst rr[3] = {reg[0], reg[1], reg[2]};
   sv::sharpSolidClean(g, CCConst(cs), rr, b.G, tmp);
   unfilledBefore += sv::sharpSolidUnfilled(g, CCConst(tmp), b.G, b.G);
-  tmp = toDev(rewrap(b, toHost(tmp)), "clean");
+  tmp = toDev(fill(toHost(tmp)), "clean");
   unfilledAfter += sv::sharpSolidUnfilled(g, CCConst(tmp), b.G, b.G);
   sv::sharpSolidEligible<R>(g, CCConst(tmp), b.G, tmp2);
-  tmp2 = toDev(rewrap(b, toHost(tmp2)), "elig");
+  tmp2 = toDev(fill(toHost(tmp2)), "elig");
   unfilledAfter += sv::sharpSolidUnfilled(g, CCConst(tmp2), b.G, b.G);
   sv::SvByte el("elig", b.cells);
   sv::sharpSolidPack(CCConst(tmp2), el);
@@ -1786,8 +1827,9 @@ Dev classify(const Case& k, int rs) {
     g.e[a] = b.e[a];
     g.st[a] = b.st[a];
     g.st3[a] = b.st3[a];
-    g.dlo[a] = -kBig;
-    g.dhi[a] = kBig;
+    const bool w = k.wall && a == 2;  // the cells beyond a wall face are outside the domain
+    g.dlo[a] = w ? b.G : -kBig;
+    g.dhi[a] = w ? b.e[a] - b.G : kBig;
     g.pm[a] = o.pm[a];
   }
   g.d = 1;
@@ -1796,7 +1838,8 @@ Dev classify(const Case& k, int rs) {
   g.cls = o.cls;
   g.eps = 1e-8;
   if (rs > 0) {
-    o.elig = (rs == 1) ? eligibility<1>(b, g, o.cs, o.reg) : eligibility<2>(b, g, o.cs, o.reg);
+    o.elig = (rs == 1) ? eligibility<1>(b, g, o.cs, o.reg, k.wall)
+                       : eligibility<2>(b, g, o.cs, o.reg, k.wall);
     g.elig = o.elig;
     g.hasElig = true;
   }
@@ -1817,6 +1860,7 @@ Counts count(const Case& k, const Dev& o) {
   const sv::SvByteConst r0 = o.reg[0], r1 = o.reg[1], r2 = o.reg[2];
   const CCConst cs = o.cs, v0 = o.v[0], v1 = o.v[1], v2 = o.v[2];
   const int G = b.G;
+  const bool wallLo = k.wall;  // u_z at the lower wall face: a boundary value (skipLoC), no row
   using MD = MDRange3<CCExec>;
   const MD rng(CCExec(), {G, G, G}, {b.e[0] - G, b.e[1] - G, b.e[2] - G});
   Counts out;
@@ -1840,6 +1884,8 @@ Counts count(const Case& k, const Dev& o) {
               for (int dx = -1; dx <= 1; ++dx)
                 work = work || band(i + dx + dy * g.st[1] + dz * g.st[2]);
           for (int c = 0; c < 3; ++c) {
+            if (wallLo && c == 2 && z == G)
+              continue;
             const long sc = g.st[c];
             bool recv = band(i) || band(i - sc);
             for (int a = 0; a < 3; ++a) {
@@ -2144,12 +2190,89 @@ Counts runSweep(int rs) {
   return tot;
 }
 
+// S2a: spheres with periodic images in x and y only (z is walled).
+std::vector<double> wallSpheresSdf(int N, const std::vector<std::array<double, 4>>& sp) {
+  std::vector<double> sdf((std::size_t)N * N * N, 1e30);
+  for (int z = 0; z < N; ++z)
+    for (int y = 0; y < N; ++y)
+      for (int x = 0; x < N; ++x) {
+        double& f = sdf[(std::size_t)x + (std::size_t)N * (y + (std::size_t)N * z)];
+        for (const auto& s : sp) {
+          double d[3] = {x + 0.5 - s[0], y + 0.5 - s[1], z + 0.5 - s[2]};
+          for (int a = 0; a < 2; ++a)
+            d[a] -= N * std::nearbyint(d[a] / N);
+          f = std::min(f, std::sqrt(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]) - s[3]);
+        }
+      }
+  return sdf;
+}
+
+// S2a: the colour block beyond the z walls holds the zero-gradient copy of the last in-domain
+// layer (the colour's wall fill, clampFill), planes included. Those cells are outside the domain.
+void wallColour(Case& k) {
+  const Blk& b = k.b;
+  for (int z = -1; z <= b.e[2]; ++z) {
+    const int zs = std::clamp(z, b.G, b.e[2] - b.G - 1);
+    if (zs == z)
+      continue;
+    for (int y = -1; y <= b.e[1]; ++y)
+      for (int x = -1; x <= b.e[0]; ++x) {
+        const long j = b.id3(x, y, z), i = b.id3(x, y, zs);
+        k.col[j] = k.col[i];
+        k.pa[j] = k.pa[i];
+        for (int a = 0; a < 3; ++a)
+          k.pm[a][j] = k.pm[a][i];
+      }
+  }
+}
+
+// S2a: the lemma at non-periodic faces a solid touches. Walls at z = 0 and z = N (x, y periodic),
+// each cut by a sphere: the floor sphere at the box centre, the ceiling sphere at the quarter
+// point. Per wall, the interface is a plane through a contact-line point (wall, sphere and fluid
+// meet) at 0, 22.5 and 45 deg from the wall normal, then a wall-parallel plane 1 to 6 cells from
+// the wall (the film between them is C = 1). R_s = 2; `neumann` as in Case.
+Counts runWall(bool neumann) {
+  const int N = 40;
+  const std::array<double, 4> sp[2] = {{0.5 * N + 0.2, 0.5 * N - 0.1, 0.3, 6.3},
+                                       {0.25 * N + 0.3, 0.25 * N - 0.2, N - 0.4, 5.2}};
+  Case k(N);
+  k.wall = true;
+  k.neumann = neumann;
+  solidFields(k, wallSpheresSdf(N, {sp[0], sp[1]}));
+  Counts cs;
+  for (int side = 0; side < 2; ++side) {  // floor, ceiling
+    const auto& s = sp[side];
+    const double zw = side == 0 ? 0.0 : (double)N, nz = side == 0 ? 1.0 : -1.0;  // inward normal
+    const double rc = std::sqrt(s[3] * s[3] - (s[2] - zw) * (s[2] - zw));  // contact-line radius
+    for (int v = 0; v < 9; ++v) {
+      double m[3] = {0.0, 0.0, nz}, X0[3] = {0.0, 0.0, zw + nz * (v - 2)};
+      if (v < 3) {
+        const double th = v * 22.5 * kPi / 180.0;
+        m[0] = std::cos(th), m[2] = nz * std::sin(th);
+        X0[0] = s[0] + rc, X0[1] = s[1], X0[2] = zw;
+      }
+      planeColour(k, m, X0);
+      wallColour(k);
+      const Counts c = count(k, classify(k, 2));
+      cs.k1 += c.k1, cs.k1a += c.k1a, cs.k2 += c.k2, cs.k3 += c.k3, cs.info += c.info;
+      cs.rows += c.rows, cs.fits += c.fits, cs.band += c.band, cs.drops += c.drops;
+    }
+  }
+  std::printf(
+      "    G-B0 walls (%s ghosts)   rs=2  kind1 %6ld (sharp-sample %6ld)  kind2 %5ld  kind3 %5ld  "
+      "Cs<1 reads %5ld | band %6ld rows %6ld fits %6ld guard drops %ld\n",
+      neumann ? "Neumann" : "raw    ", cs.k1, cs.k1a, cs.k2, cs.k3, cs.info, cs.band, cs.rows,
+      cs.fits, cs.drops);
+  return cs;
+}
+
 }  // namespace gb0
 
 // (k) G-B0: with the static clearance R_s = kSvSolidClearance every count is 0 on the battery and
 // on the sweep, while the sweep at R_s = 1 counts violations (the sensitivity of S1.2). Without
 // solids the class bytes of every SVS test field are those of the pre-change classifier (the
-// digest recorded by WO-B1 step 1, e1ac3dc). The S1.1 ghost check sees an unfilled carrier.
+// digest recorded by WO-B1 step 1, e1ac3dc). The S1.1 ghost check sees an unfilled carrier. S2a: at
+// walls a solid touches, 0 with the Neumann copy of the mask ghosts, and > 0 without it.
 void testSolidClearance() {
   static_assert(sv::kSvSolidClearance == 2, "G-B0 is written for R_s = 2");
   long qs9 = 0;
@@ -2157,6 +2280,8 @@ void testSolidClearance() {
   const gb0::Counts bat = gb0::runBattery(2, &qs9);
   const gb0::Counts sw2 = gb0::runSweep(2);
   const gb0::Counts sw1 = gb0::runSweep(1);
+  const gb0::Counts wn = gb0::runWall(true);   // S2a: the solver's Neumann copy at the walls
+  const gb0::Counts wr = gb0::runWall(false);  // ... and raw (periodic-fill) ghosts: sensitivity
   std::printf(
       "  G-B0 R_s=2: battery kind1/2/3 = %ld/%ld/%ld (band %ld), sweep %ld/%ld/%ld; R_s=1 "
       "sweep %ld/%ld/%ld (sharp-sample %ld, Cs<1 reads %ld); Q-S9 regular nodes with "
@@ -2170,6 +2295,13 @@ void testSolidClearance() {
   CHECK(bat.band > 0, "G-B0 battery: the band is empty");
   CHECK(sw2.total() == 0, "G-B0 sweep violations at R_s = 2: %ld/%ld/%ld", sw2.k1, sw2.k2, sw2.k3);
   CHECK(sw1.total() > 0, "G-B0 sweep blind at R_s = 1");
+  std::printf(
+      "  G-B0 walls (S2a) R_s=2: Neumann ghosts kind1/2/3 = %ld/%ld/%ld (band %ld); raw "
+      "ghosts %ld/%ld/%ld\n",
+      wn.k1, wn.k2, wn.k3, wn.band, wr.k1, wr.k2, wr.k3);
+  CHECK(wn.total() == 0, "G-B0 wall violations at R_s = 2: %ld/%ld/%ld", wn.k1, wn.k2, wn.k3);
+  CHECK(wn.band > 0, "G-B0 walls: the band is empty");
+  CHECK(wr.total() > 0, "G-B0 walls blind to raw ghosts at the wall faces");
   CHECK(gb0::unfilledBefore > 0 && gb0::unfilledAfter == 0, "S1.1 ghost check (%ld/%ld)",
         gb0::unfilledBefore, gb0::unfilledAfter);
 }
