@@ -519,7 +519,8 @@ from a set-up probe solve of the velocity block (`probe_cycles`, `probe_residual
 iterations (`set_schur_cycles`, default **8**; k = 1 is one V-cycle) with **pocket deflation**
 (`src/steady_deflation.hpp`, `set_schur_deflation(θ)`, default **0.1**, 0 = off): pieces of the unknown
 pressures over faces w^S ≥ θ·min(D_s), every non-gauge piece a pocket, a Galerkin coarse solve per pocket
-group (dense host Cholesky, a group > 4096 pockets throws) balanced around the V-cycle; pockets are
+group (dense Cholesky factored on the host at set-up and solved on the device, one thread per group; a
+group > 4096 pockets throws) balanced around the V-cycle; pockets are
 identical for every rank count and the apply is bitwise on rerun (`deflation_pockets`, `_cells`,
 `_group_max`, `inner_breakdowns`). Without deflation a 64³ cube-bed region stalled at 400 iterations; at
 the defaults it takes 46. The CutcellMG coarsening stays the average rule. The IBM rule above holds here
