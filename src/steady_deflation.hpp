@@ -327,6 +327,16 @@ struct CoarseGroupsView {
 
 namespace detail {
 
+// a - b c rounded as two operations (never contracted to an FMA): the host substitution's rounding
+// on every backend (host builds compile with -ffp-contract=off; nvcc contracts by default).
+KOKKOS_INLINE_FUNCTION double subProduct(double a, double b, double c) {
+#if defined(__CUDA_ARCH__) || defined(__HIP_DEVICE_COMPILE__)
+  return __dadd_rn(a, -__dmul_rn(b, c));
+#else
+  return a - b * c;
+#endif
+}
+
 // y = A_c^-1 c, one thread per group: the forward and back substitution in CoarseGroups'
 // (host) loop order, the group's solution held in y at its pockets.
 struct GroupSolve {
@@ -343,13 +353,13 @@ struct GroupSolve {
     for (int i = 0; i < s; ++i) {  // L y = c
       double v = c(g.mem(b + i));
       for (int k = 0; k < i; ++k)
-        v -= l(f, s, i, k) * y(g.mem(b + k));
+        v = subProduct(v, l(f, s, i, k), y(g.mem(b + k)));
       y(g.mem(b + i)) = v / l(f, s, i, i);
     }
     for (int i = s - 1; i >= 0; --i) {  // L^T x = y
       double v = y(g.mem(b + i));
       for (int k = i + 1; k < s; ++k)
-        v -= l(f, s, k, i) * y(g.mem(b + k));
+        v = subProduct(v, l(f, s, k, i), y(g.mem(b + k)));
       y(g.mem(b + i)) = v / l(f, s, i, i);
     }
   }
