@@ -2,17 +2,18 @@
 // G-T3.3, and G-T3.4 at fixed np).
 //
 // Case, cell units: a periodic 32^3 box, 8 spheres of radius 3.5 cells (cut-cell pressure), Stokes
-// (rho 1, mu 0.05, nu dt / h^2 = 6), a solenoidal cell force f_x = F sin(2 pi y / N) (not a gradient:
-// it drives a flow inside the closed region); region = the fluid cells within 10 cells of the box
-// centre; held data = a smooth pressure and zero velocity (the continuity data is zero, so every
-// component is consistent). Solved distributed over np ranks (each rank its ORB block)
-// and single-rank on rank 0 (the serial path), rtol 1e-12. Gates:
+// (rho 1, mu 0.05, nu dt / h^2 = 6), a solenoidal cell force f_x = F sin(2 pi y / N) (not a
+// gradient: it drives a flow inside the closed region); region = the fluid cells within 10 cells of
+// the box centre; held data = a smooth pressure and zero velocity (the continuity data is zero, so
+// every component is consistent). Solved distributed over np ranks (each rank its ORB block) and
+// single-rank on rank 0 (the serial path), rtol 1e-12. Gates:
 //   * max|z_np - z_1| / max|z_1| <= 1e-9 per block (velocity, pressure);
 //   * the components identical: count and gauge cells (global flat indices);
 //   * iterations within +-3 of the single-rank solve;
 //   * a second distributed solve bitwise equal to the first, same iteration count.
-// Optional argument: k, the Schur inverse's FCG iterations (set_schur_cycles, T.3a.3 (d)), default 1
-// (the registered ctests; study A7 WO T-3g.2 runs the same gates at its chosen k).
+// Optional arguments: k, the Schur inverse's FCG iterations (set_schur_cycles, T.3a.3 (d)), default
+// 1, and theta, its pocket deflation (set_schur_deflation, T.3b), default 0 (the registered ctests;
+// study A7 WOs T-3g.2 and T-3h.2 run the same gates at their chosen k and theta).
 #include <mpi.h>
 
 #include <algorithm>
@@ -172,9 +173,15 @@ static int schurCycles(int argc, char** argv) {
   return argc > 1 ? std::atoi(argv[1]) : 1;
 }
 
+// The optional positional theta (argv[2]); 0 when absent.
+static double schurDeflation(int argc, char** argv) {
+  return argc > 2 ? std::atof(argv[2]) : 0.0;
+}
+
 int main(int argc, char** argv) {
   MPI_Init(&argc, &argv);
   const int k = schurCycles(argc, argv);
+  const double theta = schurDeflation(argc, argv);
   Kokkos::initialize(argc, argv);
   int fail = 0, size = 1, rank = 0;
   {
@@ -199,6 +206,7 @@ int main(int argc, char** argv) {
     cellForce(sd, b.org, b.ln);
     SteadyStokes<Staggered> st(sd);
     st.setSchurCycles(k);
+    st.setSchurDeflation(theta);
     st.setRegion(b.local(greg));
     SteadyStokes<Staggered>::Fields fd, fd2;
     for (int t = 0; t < 4; ++t)
@@ -217,6 +225,7 @@ int main(int argc, char** argv) {
       zg[t] = gather(b, fd[t], size);
     const int ncd = st.region().numComponents();
     const std::vector<double> gd = st.region().gaugeCells();
+    const int pockets = st.preconditioner().deflationInfo().pockets;
 
     // --- single-rank reference on rank 0 ---
     if (rank == 0) {
@@ -227,15 +236,18 @@ int main(int argc, char** argv) {
       cellForce(ref, o0, nn);
       SteadyStokes<Staggered> sr(ref);
       sr.setSchurCycles(k);
+      sr.setSchurDeflation(theta);
       sr.setRegion(greg);
       SteadyStokes<Staggered>::Fields fr = gz;
       const SteadyStokesResult rr = sr.solve(fr, prm);
       const double eu = blockError(zg, fr, 0, 3), ep = blockError(zg, fr, 3, 4);
       const bool sameComp = ncd == sr.region().numComponents() && gd == sr.region().gaugeCells();
-      std::printf("  np %d, k %d: components %d (serial %d, gauges %s), iterations %d (serial %d), "
-                  "reason %s/%s, residual %.2e\n",
-                  size, k, ncd, sr.region().numComponents(), sameComp ? "identical" : "DIFFER",
-                  rd.iterations, rr.iterations, rd.reason.c_str(), rr.reason.c_str(), rd.residual);
+      std::printf(
+          "  np %d, k %d, theta %g (pockets %d, serial %d): components %d (serial %d, "
+          "gauges %s), iterations %d (serial %d), reason %s/%s, residual %.2e\n",
+          size, k, theta, pockets, sr.preconditioner().deflationInfo().pockets, ncd,
+          sr.region().numComponents(), sameComp ? "identical" : "DIFFER", rd.iterations,
+          rr.iterations, rd.reason.c_str(), rr.reason.c_str(), rd.residual);
       double umax = 0.0;
       for (int t = 0; t < 3; ++t)
         for (const double x : fr[t])

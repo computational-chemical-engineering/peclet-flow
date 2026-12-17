@@ -84,6 +84,10 @@ class SteadyStokes {
   // k FCG iterations of the Schur inverse (T.3a.3 (d); 1 <= k <= 16, default 1).
   void setSchurCycles(int k);
   int schurCycles() const { return schur_.cycles; }
+  // Pocket deflation of the Schur inverse at threshold theta (T.3b; 0 = off, the default here);
+  // after set_region a change rebuilds it (collective).
+  void setSchurDeflation(double theta);
+  double schurDeflation() const { return schur_.deflation; }
 
   // (public for nvcc extended lambdas) y *= s on the momentum entries of a compact vector.
   void scaleMomentum(CCField y, double s) const;
@@ -149,6 +153,15 @@ void SteadyStokes<Grid>::setSchurCycles(int k) {
   else if (k < 1 || k > steady::kSchurCyclesMax)
     throw std::invalid_argument("SteadyStokes.set_schur_cycles: k must be in [1, 16]");
   schur_.cycles = k;
+}
+
+template <class Grid>
+void SteadyStokes<Grid>::setSchurDeflation(double theta) {
+  if (pc_)
+    pc_->setDeflation(theta);  // validates theta
+  else
+    steady::checkDeflation(theta);
+  schur_.deflation = theta;
 }
 
 template <class Grid>

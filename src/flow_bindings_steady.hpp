@@ -233,25 +233,72 @@ inline nb::dict steady_schur_weights(BoundSteadyRegion<Grid>& r, const std::stri
   return d;
 }
 
+// A device int view -> an int32 numpy vector.
+inline nb::ndarray<nb::numpy, std::int32_t> steady_ids_out(Kokkos::View<const int*, CCMem> d) {
+  auto h = Kokkos::create_mirror_view_and_copy(Kokkos::HostSpace(), d);
+  const std::size_t n = h.extent(0);
+  std::vector<std::int32_t> v(h.data(), h.data() + n);
+  return peclet::core::python::vector_to_ndarray(std::move(v), {n}, {1});
+}
+
+// _SteadyRegion.schur_pockets's dict (T.3b): the pockets, A_c and the set-up record at theta.
+template <class Grid>
+inline nb::dict steady_schur_pockets(BoundSteadyRegion<Grid>& r, double theta,
+                                     const std::string& schur) {
+  r.requireCurrent("_SteadyRegion.schur_pockets");
+  chk::require(theta > 0.0, "_SteadyRegion.schur_pockets", "theta", "> 0", theta);
+  auto& pc = r.preconditioner(true);
+  pc.setSchur(steady_schur(schur));
+  pc.setDeflation(theta);
+  const steady::PocketDeflation& d = *pc.pocketDeflation();
+  const steady::DeflationInfo& in = d.info();
+  const auto m = (std::size_t)in.pockets;
+  nb::dict out;
+  out["pocket"] = steady_ids_out(d.pockets());
+  out["piece"] = steady_ids_out(d.pieces());
+  out["ac"] = peclet::core::python::vector_to_ndarray(d.coarseMatrix(), {m, m},
+                                                      {static_cast<std::int64_t>(m), 1});
+  out["pockets"] = in.pockets;
+  out["pieces"] = in.pieces;
+  out["cells"] = in.cells;
+  out["groups"] = in.groups;
+  out["group_max"] = in.groupMax;
+  out["sweeps"] = in.sweeps;
+  return out;
+}
+
 template <class Grid>
 inline void bind_steady_preconditioner(nb::class_<BoundSteadyRegion<Grid>>& cls) {
   using R = BoundSteadyRegion<Grid>;
   cls.def(
          "precondition",
-         [](R& r, nb::ndarray<double, nb::c_contig> v, const std::string& schur, int cycles) {
+         [](R& r, nb::ndarray<double, nb::c_contig> v, const std::string& schur, int cycles,
+            double deflation) {
            r.requireCurrent("_SteadyRegion.precondition");
            CCField vd = steady_compact_in(v, r.region.size(), "_SteadyRegion.precondition");
            CCField z("steady_precondition", r.region.size());
            auto& pc = r.preconditioner(true);
            pc.setSchur(steady_schur(schur));
+           pc.setDeflation(deflation);
            pc.setCycles(cycles);
            pc.apply(vd, z);
            return steady_compact_out(z);
          },
          nb::arg("v"), nb::arg("schur") = "darcy", nb::arg("cycles") = 1,
+         nb::arg("deflation") = 0.0,
          "z = M^-1 v, the lower block-triangular preconditioner of Amendments T.3/T.3a on a "
          "compact vector of K's rows (internal units, unscaled: no W). schur: 'darcy' or "
-         "'simple' (a change rebuilds the Schur weights); cycles: k of the Schur inverse.")
+         "'simple' (a change rebuilds the Schur weights); cycles: k of the Schur inverse; "
+         "deflation: the pocket threshold theta (T.3b; 0 = off; a change rebuilds it).")
+      .def(
+          "schur_pockets",
+          [](R& r, double theta, const std::string& schur) {
+            return steady_schur_pockets(r, theta, schur);
+          },
+          nb::arg("theta") = 0.1, nb::arg("schur") = "darcy",
+          "Test view of the pocket deflation (T.3b.2) at theta: dict pocket and piece (int32 per "
+          "compact p entry; pocket -1 on the anchors), ac (A_c = P^T L_P P, dense (m, m)), "
+          "pockets, pieces, cells, groups, group_max, sweeps. Collective under MPI.")
       .def(
           "schur_weights",
           [](R& r, const std::string& schur) { return steady_schur_weights(r, schur); },
@@ -444,6 +491,31 @@ inline void bind_steady_stokes_queries(nb::class_<BoundSteadyStokes<Grid>>& cls)
           "max|r|/max|b| of the probe solve at exit per velocity component (-1 for 'simple').");
 }
 
+// SteadyStokes' pocket deflation (T.3b): the setter and the set-up record.
+template <class Grid>
+inline void bind_steady_stokes_deflation(nb::class_<BoundSteadyStokes<Grid>>& cls) {
+  using T = BoundSteadyStokes<Grid>;
+  cls.def(
+         "set_schur_deflation", [](T& t, double theta) { t.setSchurDeflation(theta); },
+         nb::arg("theta"),
+         "Pocket deflation of the Schur inverse (T.3b): pieces of the unknown pressures over "
+         "the strong faces w^S >= theta min(D_s), a Galerkin coarse solve on the pockets "
+         "balanced around the V-cycle, deflated FCG for k >= 2. 0 <= theta <= 1; 0 = off (the "
+         "default). After set_region a change rebuilds it. Collective under MPI.")
+      .def_prop_ro(
+          "deflation_pockets", [](T& t) { return t.preconditioner().deflationInfo().pockets; },
+          "Pockets m_c of the deflation (0 when off).")
+      .def_prop_ro(
+          "deflation_cells", [](T& t) { return t.preconditioner().deflationInfo().cells; },
+          "Unknown pressure cells in the pockets (global; 0 when off).")
+      .def_prop_ro(
+          "deflation_group_max", [](T& t) { return t.preconditioner().deflationInfo().groupMax; },
+          "Pockets of the largest coarse group (0 when off).")
+      .def_prop_ro(
+          "inner_breakdowns", [](T& t) { return t.preconditioner().deflationInfo().breakdowns; },
+          "Deflated FCG iterations stopped at p^T L_P p <= 0 since set_region.");
+}
+
 template <class Grid>
 inline void bind_steady_stokes(nb::module_& m, const char* name) {
   bind_steady_result(m);
@@ -455,6 +527,7 @@ inline void bind_steady_stokes(nb::module_& m, const char* name) {
       "(Q-T1).");
   bind_steady_stokes_solve<Grid>(cls);
   bind_steady_stokes_queries<Grid>(cls);
+  bind_steady_stokes_deflation<Grid>(cls);
 }
 
 template <class Grid>

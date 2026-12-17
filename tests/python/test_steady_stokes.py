@@ -39,6 +39,7 @@ except ImportError:
 try:
     import scipy.sparse as sp
     import scipy.sparse.linalg as spla
+    from scipy.sparse.csgraph import connected_components
 except ImportError:
     print("SKIP: scipy not importable")
     sys.exit(77)
@@ -48,6 +49,7 @@ L = 1.0
 RHO, MU = 1.0, 0.05
 FAILS = []
 AX = (0, 1, 2)  # field axis of velocity component a in (x, y, z) arrays
+THETA_UNIT = 0.1  # the deflation threshold of the G-T3b unit checks
 
 
 def check(ok, what):
@@ -243,7 +245,7 @@ def g31_g34(s, sdf):
     st.set_schur_approximation("simple")
     rm = st.solve(*z, rtol=1e-12, max_iterations=400)[4]
     print(f"  INFO simple arm: iterations {rm.iterations}, reason {rm.reason}", flush=True)
-    return h, z, entries
+    return h, z, entries, ref, cells
 
 
 def k_blocks(entries):
@@ -267,37 +269,44 @@ def laplacian(i, j, w):
                          shape=(n, n))
 
 
+def faces(kb, sw, masks, a):
+    """Axis a's unknown faces from the probed K: lo, hi cells, the F2 subset, A_ff, w^S, omega w_a, and
+    the D_s terms of both sides."""
+    pk = masks[3] > 0  # unknown pressures, gauges included
+    cell = np.arange(N ** 3)
+    uk = np.flatnonzero(masks[a] == 1)
+    lo = [cell % N, (cell // N) % N, cell // (N * N)]
+    lo = [((c - 1) % N if ax == a else c) for ax, c in enumerate(lo)]
+    lo = (lo[0] + N * (lo[1] + N * lo[2]))[uk]
+    hi = uk
+    dA = kb[(a, a)].diagonal()[uk]
+    B, Bt = kb[(3, a)].tocsc(), kb[(a, 3)].tocsr()
+    b_lo, b_hi = np.asarray(B[lo, uk]).ravel(), np.asarray(B[hi, uk]).ravel()
+    t_lo, t_hi = np.asarray(Bt[uk, lo]).ravel(), np.asarray(Bt[uk, hi]).ravel()
+    om = np.asarray(sw["omega"][a]).ravel(order="F")[uk] * sw["metric"][a]
+    return dict(uk=uk, lo=lo, hi=hi, f2=pk[lo] & pk[hi] & (b_hi != 0.0), dA=dA, ws=-b_hi * t_hi / dA,
+                om=om, ds_lo=-b_lo * t_lo / dA, ds_hi=-b_hi * t_hi / dA)
+
+
 def gt3a(h, entries):
     """G-T3a.1 and G-T3a.2 on the ball region (T.3a.2 definitions 1-4)."""
     kb = k_blocks(entries)
     sw = h.schur_weights()
     masks = [np.asarray(m).ravel(order="F") for m in h.unknown_masks()]
     pk = masks[3] > 0  # unknown pressures, gauges included
-    cell = np.arange(N ** 3)
-    x, y, zz = cell % N, (cell // N) % N, cell // (N * N)
     lp_np, lp_fl, ds_np, terr, pres = [], [], np.zeros(N ** 3), 0.0, []
     for a in range(3):
-        uk = np.flatnonzero(masks[a] == 1)
-        lo = [x, y, zz]
-        lo = [((c - 1) % N if ax == a else c) for ax, c in enumerate(lo)]
-        lo = (lo[0] + N * (lo[1] + N * lo[2]))[uk]
-        hi = uk
-        A = kb[(a, a)]
-        dA = A.diagonal()[uk]
-        B, Bt = kb[(3, a)].tocsc(), kb[(a, 3)].tocsr()
-        b_lo, b_hi = np.asarray(B[lo, uk]).ravel(), np.asarray(B[hi, uk]).ravel()
-        t_lo, t_hi = np.asarray(Bt[uk, lo]).ravel(), np.asarray(Bt[uk, hi]).ravel()
-        np.add.at(ds_np, lo, -b_lo * t_lo / dA)
-        np.add.at(ds_np, hi, -b_hi * t_hi / dA)
-        f2 = pk[lo] & pk[hi] & (b_hi != 0.0)
-        ws = -b_hi * t_hi / dA
+        fa = faces(kb, sw, masks, a)
+        uk, lo, hi, f2, dA, ws, om = (fa[k] for k in ("uk", "lo", "hi", "f2", "dA", "ws", "om"))
+        np.add.at(ds_np, lo, fa["ds_lo"])
+        np.add.at(ds_np, hi, fa["ds_hi"])
         s_f = np.asarray(sw["s"][a]).ravel(order="F")[uk]
         t_f = np.asarray(sw["t"][a]).ravel(order="F")[uk]
-        om = np.asarray(sw["omega"][a]).ravel(order="F")[uk] * sw["metric"][a]
         wp = ws * np.maximum(1.0, dA * t_f / s_f)
         lp_np.append(laplacian(lo[f2], hi[f2], wp[f2]))
         lp_fl.append(laplacian(lo[f2], hi[f2], om[f2]))
         # G-T3a.2: A_a on the unknown faces (held faces Dirichlet 0), t = A_a^-1 s_a
+        A = kb[(a, a)]
         tref = spla.spsolve(A[uk][:, uk].tocsc(), s_f)
         terr = max(terr, float(np.abs(t_f - tref).max()) / float(np.abs(t_f).max()))
         pres.append((sw["probe_cycles"][a], sw["probe_residual"][a]))
@@ -311,6 +320,118 @@ def gt3a(h, entries):
     print(f"  G-T3a.2 ball: probe (cycles, residual) {pres}, t vs spsolve {terr:.2e}", flush=True)
     check(all(c <= 30 and 0.0 <= r <= 1e-2 for c, r in pres) and terr <= 1e-2,
           "G-T3a.2 probe residual <= 1e-2 in <= 30 cycles, t vs A^-1 s <= 1e-2")
+
+
+def canonical(ids, anchor):
+    """-1 on the anchor pieces, the pockets renumbered by first appearance."""
+    out = np.full(ids.size, -1, np.int64)
+    pocket = ~np.isin(ids, anchor)
+    _u, first, inv = np.unique(ids[pocket], return_index=True, return_inverse=True)
+    rank = np.empty(first.size, np.int64)
+    rank[np.argsort(first)] = np.arange(first.size)
+    out[pocket] = rank[inv]
+    return out
+
+
+def compact_lp(h, entries):
+    """L_P (flow's omega w_a on the F2 faces) on the compact p entries, w^S per F2 face (i, j), flow's D_s,
+    the components and gauges of the p entries."""
+    kb = k_blocks(entries)
+    sw = h.schur_weights()
+    masks = [np.asarray(m).ravel(order="F") for m in h.unknown_masks()]
+    pc = np.flatnonzero(masks[3] > 0)
+    pos = np.full(N ** 3, -1)
+    pos[pc] = np.arange(pc.size)
+    parts = [faces(kb, sw, masks, a) for a in range(3)]
+    i, j, ws, om = (np.concatenate([f[k][f["f2"]] for f in parts]) for k in ("lo", "hi", "ws", "om"))
+    i, j = pos[i], pos[j]
+    n = pc.size
+    lp = sp.csr_matrix((np.concatenate([om, om, -om, -om]),
+                        (np.concatenate([i, j, i, j]), np.concatenate([i, j, j, i]))), shape=(n, n))
+    o = h.offsets[3]
+    seg = np.asarray(h.segments())[o:]
+    gauge = masks[3][pc] > 1.5
+    return dict(lp=lp, i=i, j=j, ws=ws, ds=np.asarray(sw["ds"]), seg=seg, gauge=gauge, o=o)
+
+
+def gauge_project(c, x):
+    g = np.zeros(int(c["seg"].max()) + 1)
+    g[c["seg"][c["gauge"]]] = x[c["gauge"]]
+    return x - g[c["seg"]]
+
+
+def numpy_lambda(h, c, agg, anchor, k):
+    """The numpy Lambda_k of T.3b.2 (BNN over the pieces, FCG(1) on L_P) with flow's V-cycle (theta 0)."""
+    lp, o, gp = c["lp"], c["o"], (lambda x: gauge_project(c, x))
+    can = canonical(agg, anchor)
+    sel = np.flatnonzero(can >= 0)
+    P = sp.csr_matrix((np.ones(sel.size), (sel, can[sel])), shape=(can.size, int(can.max()) + 1))
+    ac = (P.T @ (lp @ P)).toarray()
+    Q = lambda r: P @ np.linalg.solve(ac, P.T @ r)                       # noqa: E731
+    V = lambda q: np.asarray(h.precondition(np.concatenate([np.zeros(o), q]), "darcy", 1, 0.0))[o:] \
+        - gp(q / c["ds"])                                                 # noqa: E731
+
+    def mb(q):
+        x = Q(q)
+        v = V(q - lp @ x)
+        return gp(x + v - Q(lp @ v))
+
+    def lam(q):
+        x, r, pp, app = np.zeros_like(q), q.copy(), None, None
+        for _ in range(k):
+            zz = mb(r)
+            p = zz if pp is None else zz - ((zz @ app) / (pp @ app)) * pp
+            ap = lp @ p
+            al = (p @ r) / (p @ ap)
+            x, r, pp, app = x + al * p, r - al * ap, p, ap
+        return gp(x)
+    return (mb if k == 1 else lam), ac
+
+
+def gt3b(h, entries):
+    """G-T3b.1/2 on the ball (T.3b.2 items 1-6) at THETA_UNIT: flow's pockets vs the connected pieces of the w^S
+    test (flow's D_s), A_c = P^T L_P P, and Lambda_1, Lambda_8 vs the numpy maps (flow's V-cycle)."""
+    c = compact_lp(h, entries)
+    link = c["ws"] >= THETA_UNIT * np.minimum(c["ds"][c["i"]], c["ds"][c["j"]])
+    n = c["lp"].shape[0]
+    agg = connected_components(sp.coo_matrix((np.ones(int(link.sum())), (c["i"][link], c["j"][link])),
+                                             shape=(n, n)), directed=False)[1]
+    anchor = np.unique(agg[c["gauge"]])
+    d = h.schur_pockets(THETA_UNIT)
+    same = np.array_equal(canonical(agg, anchor), np.asarray(d["pocket"]).astype(np.int64))
+    q = np.random.default_rng(7).standard_normal(n)
+    q -= (np.bincount(c["seg"], q) / np.bincount(c["seg"]))[c["seg"]]
+    o, gp = c["o"], (lambda x: gauge_project(c, x))
+    dev = {k: np.asarray(h.precondition(np.concatenate([np.zeros(o), q]), "darcy", k, THETA_UNIT))[o:]
+           - gp(q / c["ds"]) for k in (1, 8)}
+    errs = {}
+    for k in (1, 8):
+        f, ac = numpy_lambda(h, c, agg, anchor, k)
+        y = f(q)
+        errs[k] = float(np.abs(dev[k] - y).max() / np.abs(y).max())
+    eac = float(np.abs(np.asarray(d["ac"]) - ac).max() / np.abs(ac).max())
+    print(f"  G-T3b ball theta {THETA_UNIT}: pockets {d['pockets']} (pieces {d['pieces']}, cells {d['cells']}, "
+          f"groups {d['groups']}, max {d['group_max']}), partition equal {same}; A_c {eac:.1e}; Lambda_1 "
+          f"{errs[1]:.1e}, Lambda_8 {errs[8]:.1e}", flush=True)
+    check(d["pockets"] > 0 and same and eac <= 1e-12 and max(errs.values()) <= 1e-10,
+          "G-T3b pockets = pieces of the w^S test, A_c (1e-12), Lambda_1/Lambda_8 = numpy maps (1e-10)")
+
+
+def gt3b_solve(s, cells, z, ref):
+    """The ball solve with pocket deflation at (0.1, 8): spsolve to 1e-9 in <= 60 iterations, a rerun bitwise."""
+    st = pf.SteadyStokes(s)
+    st.set_schur_deflation(0.1)
+    st.set_schur_cycles(8)
+    st.set_region(np.asfortranarray(cells))
+    out = st.solve(*z, rtol=1e-12)
+    res = out[4]
+    eu, ep = block_err(out[:4], ref, (0, 1, 2)), block_err(out[:4], ref, (3,))
+    again = st.solve(*z, rtol=1e-12)
+    bit = all(np.array_equal(np.asarray(a), np.asarray(b)) for a, b in zip(out[:4], again[:4]))
+    print(f"  G-T3b ball solve (0.1, 8): iterations {res.iterations}, pockets {st.deflation_pockets}, error "
+          f"velocity {eu:.2e}, pressure {ep:.2e}, rerun bitwise {bit}, breakdowns {st.inner_breakdowns}", flush=True)
+    check(res.converged and res.iterations <= 60 and eu <= 1e-9 and ep <= 1e-9 and bit
+          and again[4].iterations == res.iterations, "G-T3b deflated solve = spsolve(K) to 1e-9 in <= 60, bitwise")
 
 
 def g32(s, sdf):
@@ -385,9 +506,11 @@ def g38(s, h):
 def main():
     sdf = spheres_sdf()
     s = solver(sdf)
-    h, _, entries = g31_g34(s, sdf)
+    h, z, entries, ref, cells = g31_g34(s, sdf)
     g38(s, h)
     gt3a(h, entries)
+    gt3b(h, entries)
+    gt3b_solve(s, cells, z, ref)
     g32(s, sdf)
     g35(sdf)
     if FAILS:
