@@ -8,6 +8,8 @@ doc/vof_viscous_stress_solids.md (§11 G-A1..G-A4, Amendment S1; work order A0).
                  Rows: K_full/K_lap - 1, max|u_full - u_lap|/U, and the ratio of the velocity metric at
                  1e-3 to 1e-4 (pass after WO-A1: [8, 12.5]; eps 1e-9 <= 1e-6; eps 0 exactly 0).
                  The Q-S8 reaction (full vs laplacian at eps 1e-9) is attempted and its refusal recorded.
+                 --a4-eps picks the eps values; --staircase runs set_solid(sdf, cutcell_pressure=False)
+                 (review N1: the staircase path; same bars).
   channel  G-A2  the oblique channel: periodic N x N x 4 box, solid slabs of normal n = (1, 2, 0)/sqrt5,
                  period P = N/sqrt5 cells, thickness 0.3P, fluid gap H = 0.7P; mu(n') = mu0 (1 + 0.5
                  sin(pi n'/H)), body force G along t = (2, -1, 0)/sqrt5, rho uniform, advection off;
@@ -133,8 +135,9 @@ def mu_10x(N, mu0):
     return mu0 * 10.0 ** ((1.0 - np.cos(2 * np.pi * X / N)) / 2.0)
 
 
-def sphere_solver(form, mu, dt, N=32, mu0=0.1, Fb=1e-3, block=None):
-    """block = (origin, size) of this rank's block under init_mpi (mu is then the global field)."""
+def sphere_solver(form, mu, dt, N=32, mu0=0.1, Fb=1e-3, block=None, cutcell=True):
+    """block = (origin, size) of this rank's block under init_mpi (mu is then the global field).
+    cutcell = False: the staircase solid (set_solid(sdf, cutcell_pressure=False))."""
     sdf, _ = sphere_sdf(N)
     if block is None:
         s = pf.Solver(N, N, N)
@@ -150,7 +153,7 @@ def sphere_solver(form, mu, dt, N=32, mu0=0.1, Fb=1e-3, block=None):
     s.set_body_force((Fb, 0.0, 0.0))
     s.set_advection(False)
     s.set_pressure_pcg(True, 400, 1e-12)
-    s.set_solid(F(sdf), cutcell_pressure=True)
+    s.set_solid(F(sdf), cutcell_pressure=cutcell)
     s.diagnostics.set_property_mode("variable", False)
     s.set_field("mu", F(mu))
     s.set_viscous_stress(form)  # explicit both ways: with a solid AUTO resolves to laplacian (A4)
@@ -183,25 +186,27 @@ def try_reaction(s):
     return {"reaction": r.tolist(), "reaction_n_instances": int(r.shape[1]) if r.ndim == 3 else 0}
 
 
-def cmd_a4(_a):
+def cmd_a4(a):
     N, mu0, Fb, dt = 32, 0.1, 1e-3, 20.0
     vel = {}
-    for eps in (0.0, 1e-9, 1e-6, 1e-4, 1e-3):
+    for eps in a.a4_eps:
         res = {}
         for form in ("laplacian", "full"):
-            s = sphere_solver(form, mu_eps(N, mu0, eps), dt, N, mu0, Fb)
+            s = sphere_solver(form, mu_eps(N, mu0, eps), dt, N, mu0, Fb, cutcell=not a.staircase)
             u, n, d, capped, fin = march(s, 1e-14, 40000)
             res[form] = (mu0 * float(u.mean()) / Fb, u, n, d, capped, fin, try_reaction(s))
         Kl, ul, nl, dl, cl, fl, rl = res["laplacian"]
         Kf, uf, nf, df, cf, ff, rf = res["full"]
         U = float(np.abs(ul).max())
         vel[eps] = float(np.abs(uf - ul).max() / U)
-        emit({"gate": "G-A1", "case": f"eps={eps:g}", "N": N, "dt": dt, "K_lap": Kl, "K_full": Kf,
+        emit({"gate": "G-A1", "case": f"eps={eps:g}" + (" staircase" if a.staircase else ""), "N": N,
+              "dt": dt, "K_lap": Kl, "K_full": Kf,
               "K_ratio_m1": Kf / Kl - 1.0, "du_over_U": vel[eps], "steps_lap": nl, "steps_full": nf,
               "last_du_lap": dl, "last_du_full": df, "capped": cl or cf, "finite": fl and ff,
               "reaction_lap": rl, "reaction_full": rf})
-    emit({"gate": "G-A1", "case": "linearity", "ratio_1e-3_over_1e-4": vel[1e-3] / vel[1e-4],
-          "pass_after_A1": "[8, 12.5]", "eps1e-9_du": vel[1e-9], "eps0_du": vel[0.0]})
+    if all(e in vel for e in (0.0, 1e-9, 1e-4, 1e-3)):
+        emit({"gate": "G-A1", "case": "linearity", "ratio_1e-3_over_1e-4": vel[1e-3] / vel[1e-4],
+              "pass_after_A1": "[8, 12.5]", "eps1e-9_du": vel[1e-9], "eps0_du": vel[0.0]})
 
 
 # ---------------------------------------------------------------------------------------------
@@ -502,6 +507,8 @@ def main():
     ap.add_argument("--out", default=None)
     ap.add_argument("--dump-dir", default=".")
     ap.add_argument("--channel-n", type=int, nargs="+", default=[32, 64, 128])
+    ap.add_argument("--a4-eps", type=float, nargs="+", default=[0.0, 1e-9, 1e-6, 1e-4, 1e-3])
+    ap.add_argument("--staircase", action="store_true", help="a4: set_solid(..., cutcell_pressure=False)")
     ap.add_argument("--ediff-old", type=str, default="32:1.944e-2,64:1.137e-2",
                     help="the old rule's e_diff per N (S2.1), 'N:value,...'")
     a = ap.parse_args()
