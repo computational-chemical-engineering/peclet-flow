@@ -513,6 +513,18 @@ steady Stokes equations of `steady_residual` on a region's unknowns, every other
 Schur V-cycle); per-component stop rule and pressure offset in `src/steady_stokes.hpp`. Refuses after
 set_rho/set_mu/set_dt until `set_region` is called again. Ctests `steady_stokes`, `steady_stokes_mpi_np*`.
 
+**The Schur block** (design: study A7's design note, Amendments T.3a and T.3b). Model `'darcy'` (default;
+`set_schur_approximation`, `'simple'` = τ = 1, the ablation): D_s⁻¹ plus CutcellMG on the network weights ω
+from a set-up probe solve of the velocity block (`probe_cycles`, `probe_residual`). Its inverse is k FCG
+iterations (`set_schur_cycles`, default **8**; k = 1 is one V-cycle) with **pocket deflation**
+(`src/steady_deflation.hpp`, `set_schur_deflation(θ)`, default **0.1**, 0 = off): pieces of the unknown
+pressures over faces w^S ≥ θ·min(D_s), every non-gauge piece a pocket, a Galerkin coarse solve per pocket
+group (dense host Cholesky, a group > 4096 pockets throws) balanced around the V-cycle; pockets are
+identical for every rank count and the apply is bitwise on rerun (`deflation_pockets`, `_cells`,
+`_group_max`, `inner_breakdowns`). Without deflation a 64³ cube-bed region stalled at 400 iterations; at
+the defaults it takes 46. The CutcellMG coarsening stays the average rule. The IBM rule above holds here
+too: **never un-scale by `1/D_rescale`**.
+
 ## Open items
 
 **Cut-cell scalar transport — pending FRANK** (evidence `doc/scalar_ibm_STATE.md`):
