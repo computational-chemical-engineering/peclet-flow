@@ -17,8 +17,9 @@ modes ('sharp' gated, 'averaged' the comparison), mu = LinearMix(C) with mu_B = 
        3-level fit U(h) = U_inf + c h^p.
   gb3  G-B3 simple-cubic sphere array (the Zick-Homsy path: one sphere of radius 0.3N centred in the
        box), frozen liquid slug x in [0.25N, 0.75N), mu_l/mu_g = 55, body force G along y,
-       N in {32, 48, 64}; M = <v> mu_g / G; Richardson from the three N. Control at ratio 1 vs the
-       single-phase 'laplacian' run (bitwise).
+       N in {32, 48, 64} (96 added when the order falls outside [1, 3]); M = <v> mu_g / (G N^2), the
+       unit-box mobility (S4.4; M_cell = M N^2 kept); Richardson from the last three N. Control at
+       ratio 1 vs the single-phase 'laplacian' run (bitwise).
   gb4  G-B4 tests/study/vof_wetting_dynamic.py jurin (3 runs) and spread under 'auto' vs 'averaged'
        (the script unchanged: its Solver is wrapped to set the interface mode).
   gb6  G-B6 G-B3 at N = 32, 20 production steps from rest, run under mpirun -np 1/2/4 --bind-to none;
@@ -30,7 +31,8 @@ modes ('sharp' gated, 'averaged' the comparison), mu = LinearMix(C) with mu_B = 
        plane, 'layer' = phase A within 4 cells of the slab surface in each gap; FVS A3 no-growth.
 G-B1 verdicts use the S3.1 bar (order >= order('laplacian', ratio 1) - 0.2): `--ratios 1` runs that
 baseline; `--load a.jsonl b.jsonl --ratios` (empty run list via --gb1-n kept) judges split runs.
-Amendment S3 of the note rules G-B1..G-B5's open points.
+Amendment S3 of the note rules G-B1..G-B5's open points. steady(), gb2_case() and gb3_case() take `cap`,
+gmres_steady's step cap (default gsv1.GM_CAP; S4.5); every row records it as "gm_cap".
 
 Run:  OMP_NUM_THREADS=4 OMP_PROC_BIND=false PYTHONPATH=<build> \\
           python tests/study/sharp_viscous_solids.py <cmd> [--out rows.jsonl] [...]
@@ -138,18 +140,19 @@ def census(s):
     return {k: int(c[k]) for k in keys if k in c} | {"resolved": c.get("mode", "?")}
 
 
-def steady(s, C, shp, umax):
+def steady(s, C, shp, umax, cap=gsv1.GM_CAP):
     """The G-SV1P procedure from rest: gsv1.gmres_steady on the frozen-colour step map, converged
-    momentum (§6.6 rule). Returns (u, v, w arrays, row dict)."""
+    momentum (§6.6 rule). `cap` is gmres_steady's step cap (Amendment S4.5): a stop test only, so a
+    run that certifies below it is bitwise the same at any cap. Returns (u, v, w arrays, row dict)."""
     gsv1.converge_momentum(s)
     s.update_properties()
     S = StepMapS(s, C, shp)
     n = int(np.prod(shp))
     t0 = time.time()
-    xs, status, steps, inc, cycles = gsv1.gmres_steady(S, np.zeros(4 * n), 3 * n, umax)
+    xs, status, steps, inc, cycles = gsv1.gmres_steady(S, np.zeros(4 * n), 3 * n, umax, cap=cap)
     inc_def = gsv1.default_step_increment(S, xs, 3 * n)
     vel = [xs[c * n:(c + 1) * n].reshape(shp, order="F") for c in range(3)]
-    return vel, {"status": status, "steps": steps, "cycles": cycles, "inc": inc, "inc_default_step": inc_def,
+    return vel, {"status": status, "steps": steps, "gm_cap": cap, "cycles": cycles, "inc": inc, "inc_default_step": inc_def,
                  "max_p_it": S.max_pit, "max_momentum_sweeps": S.max_msw, "rescaled": S.rescaled,
                  "secs": round(time.time() - t0, 1), **census(s)}
 
@@ -376,7 +379,7 @@ def drop_colour(N, R, sub=32):
     return C
 
 
-def gb2_case(doh, kappa, mode):
+def gb2_case(doh, kappa, mode, cap=gsv1.GM_CAP):
     R = doh // 2
     N = 6 * R
     xc = np.array([0.5 * N] * 3)
@@ -399,7 +402,7 @@ def gb2_case(doh, kappa, mode):
     for c in range(3):
         sc = float(fi[c if fi.size == 3 else 0])
         s.set_field("force_" + "xyz"[c], F(sc * drg * (C - phi_h) if c == 2 else np.zeros((N, N, N))))
-    vel, row = steady(s, C, (N, N, N), U_hr)
+    vel, row = steady(s, C, (N, N, N), U_hr, cap)
     w = vel[2]
     wbar = 0.5 * (w + np.roll(w, -1, axis=2))
     Ud = float(np.sum(C * wbar)) / float(np.sum(C)) - float(np.mean(w))
@@ -460,12 +463,14 @@ def gb3_solver(N, mode, ratio=GB3_RATIO, form="full", block=None):
     return s, C, sdf, dt
 
 
-def gb3_case(N, mode, ratio=GB3_RATIO):
+def gb3_case(N, mode, ratio=GB3_RATIO, cap=gsv1.GM_CAP):
+    """M_cell = <v> mu_g / G in cell units (h = 1, box L = N) grows as N^2 at fixed geometry; the
+    gate's M is the mobility of the unit box, M = M_cell / N^2 (h = 1/N; Amendment S4.4)."""
     s, C, _, dt = gb3_solver(N, mode, ratio)
     G = GB3_G * 1e-3 / dt
-    vel, row = steady(s, C, (N, N, N), G * N * N / max(ratio, 1.0))
-    M = float(np.mean(vel[1])) * 1.0 / G
-    return {"N": N, "mode": mode, "ratio": ratio, "M": M, "G": G, **row}
+    vel, row = steady(s, C, (N, N, N), G * N * N / max(ratio, 1.0), cap)
+    M_cell = float(np.mean(vel[1])) * 1.0 / G
+    return {"N": N, "mode": mode, "ratio": ratio, "M": M_cell / N**2, "M_cell": M_cell, "G": G, **row}
 
 
 def gb3_control(N):
@@ -576,7 +581,8 @@ def cmd_gb3(a):
                     "PASS" if (v["pass_closer"] and v["pass_consistent_1pc"] and v["pass_fallbacks"]
                                and all(x == "ok" for x in v["statuses"])) else "MISS")
     emit({"gate": "G-B3", "case": "verdict", "band_Nmax": band, "fallbacks_Nmax": fb, "excluded_Nmax": ex,
-          "bars": "order in [1,3]; |M_avg-M_ext|>=|M_sharp-M_ext| at Nmax; avg ext within 1%; fallbacks<=0.1%", **v})
+          "bars": "M = M_cell/N^2 (S4.4); order in [1,3] on the last three N, else N=96 is added (--gb3-n 32 48 64 96); "
+                  "|M_avg-M_ext|>=|M_sharp-M_ext| at Nmax; avg ext within 1%; fallbacks<=0.1%", **v})
     if a.control:
         for N in a.control_n:
             r = gb3_control(N)
@@ -600,7 +606,7 @@ def cmd_gb3d(a):
     uref = a.uref
     if uref is None:
         r = gb3_case(32, "sharp")
-        uref = r["M"] * r["G"] / 1.0  # M = <v> mu_g / G, mu_g = 1
+        uref = r["M_cell"] * r["G"] / 1.0  # M_cell = <v> mu_g / G, mu_g = 1
         emit({"gate": "G-B3 dynamic", "case": "U_ref from the frozen N=32 sharp run", "U_ref": uref, **r})
     gb3_dynamic(32, a.dyn_steps, uref)
 
