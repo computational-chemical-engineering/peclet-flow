@@ -844,15 +844,18 @@ void Solver<Grid>::buildSharpSolidEligibility() {
       for (int k = 0; k < 3; ++k)
         minExt = std::min(minExt, (long)sz[k]);
 #endif
+  // Both reachable from user configuration (a rebalance; set_solid without the cut-cell pressure),
+  // so the messages name the user-facing cause.
   if (minExt < G)
-    throw std::logic_error(
-        "peclet::flow internal: the sharp solid clearance needs every block >= 2 cells thick on "
-        "each axis (doc/vof_viscous_stress_solids.md Amendment S1.1)");
+    throw std::runtime_error(
+        "sharp viscous interface: a block is thinner than 2 cells in some axis (e.g. after a "
+        "weighted-ORB rebalance); sharp viscous stress with solids needs every block >= 2 cells "
+        "thick (doc/vof_viscous_stress_solids.md Amendment S1.1)");
   if (vofCs_.extent(0) != (std::size_t)n_)  // Q-S10: no substitute predicate
-    throw std::logic_error(
-        "peclet::flow internal: the sharp solid clearance needs the V5a cell fluid fraction "
-        "(vofCs_) whenever VoF and an immersed solid coexist (doc/vof_viscous_stress_solids.md "
-        "§7)");
+    throw std::runtime_error(
+        "sharp viscous interface: VoF with an immersed solid needs the cut-cell fluid fraction "
+        "of rung V5a, i.e. set_solid(sdf, cutcell_pressure=True); the staircase pressure "
+        "operator has none (doc/vof_viscous_stress_solids.md §7)");
   if (regDirty_)
     buildFullStressRegMasks();  // idempotent; the order of the two builds is not assumed
   CCExec space;

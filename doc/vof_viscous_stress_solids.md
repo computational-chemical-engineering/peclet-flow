@@ -544,7 +544,7 @@ WO-A0.
 | Q-S7 | Cut rows still receive no transpose term | **fact**: G-A2 order | Keep (a second-order difference for smooth μ). Revisit if G-A2's full order is below laplacian's − 0.2. |
 | Q-S8 | The body force is the discrete reaction (`hydro_force_torque_reaction()`); the excess breaks exact telescoping on incomplete rows | **fact**: G-A1 set-up, the reaction full vs laplacian at ε = 1e-9 (must agree to 1e-6 relative) and at the 10× μ(x) of G-A3 (reported) | Accept if the 1e-6 agreement holds. Otherwise STOP: the reaction sums the explicit RHS, and the design returns to the architect. |
 | Q-S9 | A regular node whose face is clipped by a solid sliver (openness < 1), where complete-row D ≠ the projection's D | **fact**: in WO-B1, count regular nodes with openness < 1 on the G-B battery and the production geometries | Ignore while the count is 0. Otherwise mark them non-regular (one line in `buildFullStressRegMasks`, its own commit). |
-| Q-S10 | `vofCs_` missing while VoF and a solid coexist | **fact** (V5a invariant) | Throw an internal error; no substitute predicate. |
+| Q-S10 | `vofCs_` missing while VoF and a solid coexist | **fact** (V5a invariant) | Throw; no substitute predicate. Reachable from `set_solid(sdf, cutcell_pressure=False)` + VoF (WO-R), so the message names that cause. |
 | Q-S11 | GPU cost of the classifier byte and of the fit guard | **fact**: G-B7 on TRS2 | Expected within 1.15. If missed, profile before changing anything. |
 | Q-S12 | Is the G-B3 frozen-colour Stokes case enough as the porous reference? | **user preference** (what counts as validation for the target) | Yes for this package. The dynamic low-Ca smoke is reported; a published porous two-phase benchmark belongs to the paper programme, not here. |
 
