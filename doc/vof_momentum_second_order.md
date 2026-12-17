@@ -341,7 +341,7 @@ is no such amplification; this note's analysis says there is. Not changed here â
 
 - C++: `enum class MomentumScheme : int { Upwind, MusclMixed, MusclMixedCapped, MusclPhase }` and
   `MomentumScheme momentumScheme = MomentumScheme::Upwind;` replace `bool momentumMuscl`. Update its two
-  readers (`src/flow_ibm_vof.hpp:2356`, `tests/study/case_a/vofmom_probe/vofmom_probe.cpp:105`).
+  readers (`src/flow_ibm_vof_advect.hpp:399`, `tests/study/case_a/vofmom_probe/vofmom_probe.cpp:105`).
 - Solver: `setVofMomentumScheme(const std::string&)` / `vofMomentumScheme()`; the existing
   `setVofMomentumMuscl(bool)` maps to `MusclMixed` / `Upwind`.
 - Python, diagnostics tier (opt-in): `sim.diagnostics.set_vof_momentum_scheme(name)` with

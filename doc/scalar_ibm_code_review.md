@@ -37,7 +37,7 @@ the discretisation:
   (physical), census `max_cell_peclet = 0`, `num_flux_faces = 0`, no warning. The same case seeded
   through `set_velocity` advects (Pe_h 0.5, 3968 flux faces).
 - **Precedent.** This is the exact trap flow already closed for VoF: `advect_vof` refuses on
-  `!faceFieldValid_` (`flow_ibm_vof.hpp:1328`, "ISSUES sweep item 5"). The pre-existing open item
+  `!faceFieldValid_` (`flow_ibm_vof_advect.hpp:42`, "ISSUES sweep item 5"). The pre-existing open item
   "`uf_` is not carried through `redistribute`" reaches the same path: a steady solve after a
   rebalance reads a stale field.
 - **Minimal fix.** In `scalarCutAdvection`, when `Grid::collocated && !faceFieldValid_` and the cell

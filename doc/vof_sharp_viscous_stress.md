@@ -1727,7 +1727,7 @@ So there is no measurement on which 'averaged' is the safer default for this mod
     grown by `kPvHalf = 2`, from C ghosts of depth 3. Edge owners at distance ≤ 2 from an owned cell are
     therefore available without communication. They are bitwise equal across ranks because they come
     from identical ghost data.
-  - Today these planes exist only when `csfActive()` (`flow_ibm_vof.hpp:2193`). With σ = 0 and sharp
+  - Today these planes exist only when `csfActive()` (`flow_ibm_vof_forces.hpp:332`). With σ = 0 and sharp
     active, the step must call the plane reconstruction itself, once per step after `updateProperties`.
   - The solver kernels read planes on the colour block (g = 3). They use the same index mapping the CSF
     face force uses.
