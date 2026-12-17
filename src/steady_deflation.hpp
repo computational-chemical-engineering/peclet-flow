@@ -17,12 +17,15 @@
 ///   order (lower pocket, higher pocket, face key 3 g + a; g = the high cell's global flat index,
 ///   an anchor side counts as pocket m): bitwise on every rank and rank count. Coarse groups =
 ///   the connected components of the pocket graph, each factored by a dense host Cholesky in a
-///   fixed loop order (a group above kMaxGroup pockets throws).
+///   fixed loop order (a group above kMaxGroup pockets throws) and uploaded once; the group
+///   solves run on the device, one thread per group, in the host substitution's loop order.
 /// - M_B q = Q q + (I - Q L_P) V (I - L_P Q) q (V = the caller's V-cycle). Lambda_1 = M_B;
 ///   Lambda_k = k FCG(1) iterations on L_P preconditioned by M_B from x = 0 (no stop decision).
 ///
-/// Apply cost: two L_P applies and two coarse round trips (restriction, allreduce of m values,
-/// host solve) per M_B; per further FCG iteration one M_B, one L_P apply and two reductions.
+/// Apply cost: two L_P applies and two coarse solves (restriction, group solves) per M_B, all on
+/// the device; on more than one rank each coarse solve also stages the m pocket sums through the
+/// host for their allreduce (CUDA-aware MPI is not assumed). Per further FCG iteration one M_B,
+/// one L_P apply and two reductions.
 /// The restriction sums each pocket's entries in ascending order in chunks of kChunk (the chunk
 /// sums then in order): a rerun at fixed rank count and backend is bitwise.
 #ifndef PECLET_FLOW_STEADY_DEFLATION_HPP
@@ -37,6 +40,7 @@
 #include <stdexcept>
 #include <string>
 #include <tuple>
+#include <type_traits>
 #include <utility>
 #include <vector>
 
@@ -310,7 +314,50 @@ struct DotPair {
 
 }  // namespace detail
 
-// The pocket groups' dense Cholesky factors (host; O(m) values per solve).
+// The pocket groups' lower Cholesky factors packed for the device: group g holds the pockets
+// mem(goff(g)) .. mem(goff(g + 1) - 1) (ascending) and its s x s factor, row-major, from
+// fac(foff(g)).
+struct CoarseGroupsView {
+  Kokkos::View<const int*, CCMem> goff, mem;
+  Kokkos::View<const long*, CCMem> foff;
+  Kokkos::View<const double*, CCMem> fac;
+
+  long count() const { return goff.extent(0) > 0 ? (long)goff.extent(0) - 1 : 0; }
+};
+
+namespace detail {
+
+// y = A_c^-1 c, one thread per group: the forward and back substitution in CoarseGroups'
+// (host) loop order, the group's solution held in y at its pockets.
+struct GroupSolve {
+  CoarseGroupsView g;
+  CCConst c;
+  CCField y;
+
+  KOKKOS_INLINE_FUNCTION double l(long f, int s, int i, int k) const {
+    return g.fac(f + (long)i * s + k);
+  }
+  KOKKOS_INLINE_FUNCTION void operator()(long q) const {
+    const int b = g.goff(q), s = g.goff(q + 1) - b;
+    const long f = g.foff(q);
+    for (int i = 0; i < s; ++i) {  // L y = c
+      double v = c(g.mem(b + i));
+      for (int k = 0; k < i; ++k)
+        v -= l(f, s, i, k) * y(g.mem(b + k));
+      y(g.mem(b + i)) = v / l(f, s, i, i);
+    }
+    for (int i = s - 1; i >= 0; --i) {  // L^T x = y
+      double v = y(g.mem(b + i));
+      for (int k = i + 1; k < s; ++k)
+        v -= l(f, s, k, i) * y(g.mem(b + k));
+      y(g.mem(b + i)) = v / l(f, s, i, i);
+    }
+  }
+};
+
+}  // namespace detail
+
+// The pocket groups' dense Cholesky factors (host set-up; solved on the device).
 class CoarseGroups {
  public:
   // faces sorted by (lo, hi, key); m pockets.
@@ -318,8 +365,8 @@ class CoarseGroups {
   CoarseGroups(int m, const std::vector<PocketFace>& faces);
   int count() const { return (int)members_.size(); }
   int largest() const;
-  // c = A_c^-1 c in place (c has m entries).
-  void solve(std::vector<double>& c) const;
+  // The factors packed and uploaded (once, at set-up).
+  CoarseGroupsView upload() const;
 
  private:
   void group(int m, const std::vector<PocketFace>& faces);
@@ -413,28 +460,24 @@ inline int CoarseGroups::largest() const {
   return (int)s;
 }
 
-inline void CoarseGroups::solve(std::vector<double>& c) const {
-  std::vector<double> y;
+inline CoarseGroupsView CoarseGroups::upload() const {
+  std::vector<int> goff(1, 0), mem;
+  std::vector<long> foff(1, 0);
+  std::vector<double> fac;
   for (std::size_t g = 0; g < members_.size(); ++g) {
-    const std::vector<int>& mem = members_[g];
-    const std::vector<double>& l = factor_[g];
-    const int s = (int)mem.size();
-    y.resize((std::size_t)s);
-    for (int i = 0; i < s; ++i) {  // L y = c
-      double v = c[(std::size_t)mem[(std::size_t)i]];
-      for (int k = 0; k < i; ++k)
-        v -= l[(std::size_t)i * s + k] * y[(std::size_t)k];
-      y[(std::size_t)i] = v / l[(std::size_t)i * s + i];
-    }
-    for (int i = s - 1; i >= 0; --i) {  // L^T x = y
-      double v = y[(std::size_t)i];
-      for (int k = i + 1; k < s; ++k)
-        v -= l[(std::size_t)k * s + i] * y[(std::size_t)k];
-      y[(std::size_t)i] = v / l[(std::size_t)i * s + i];
-    }
-    for (int i = 0; i < s; ++i)
-      c[(std::size_t)mem[(std::size_t)i]] = y[(std::size_t)i];
+    mem.insert(mem.end(), members_[g].begin(), members_[g].end());
+    fac.insert(fac.end(), factor_[g].begin(), factor_[g].end());
+    goff.push_back((int)mem.size());
+    foff.push_back((long)fac.size());
   }
+  const auto up = [](const auto& h, const char* name) {
+    using T = typename std::decay_t<decltype(h)>::value_type;
+    Kokkos::View<T*, CCMem> d(name, (long)h.size());
+    Kokkos::deep_copy(d, Kokkos::View<const T*, Kokkos::HostSpace>(h.data(), h.size()));
+    return Kokkos::View<const T*, CCMem>(d);
+  };
+  return {up(goff, "steady_defl_group_off"), up(mem, "steady_defl_group_mem"),
+          up(foff, "steady_defl_group_fac_off"), up(fac, "steady_defl_group_fac")};
 }
 
 // The pocket coarse space of one region and the maps built on it (file comment). Built once
@@ -463,6 +506,7 @@ class PocketDeflation {
   void buildOrder();
   void buildCoarse(const DeflationInput& in, const Components& pieces);
   void coarseSolve(CCConst v, CCField y);
+  void reduceCoarse();
   void prolong(CCConst y, CCField x);
   void combine(CCConst y2, CCField z);
   void sum(double* v, int n) const;
@@ -478,6 +522,7 @@ class PocketDeflation {
 #ifdef PECLET_FLOW_MPI
   MPI_Comm comm_ = MPI_COMM_NULL;
 #endif
+  int ranks_ = 1;  // the communicator's size (1 without MPI)
   DeflationInfo info_;
   Kokkos::View<int*, CCMem> pocketOf_;                       // piece -> pocket, -1 on anchors
   PocketIds piece_, pocket_;                                 // compact p entry -> piece, pocket
@@ -486,7 +531,7 @@ class PocketDeflation {
   CCField chunkSum_, coarse_, y1_, y2_;  // per chunk, per pocket (restriction, two solutions)
   std::vector<double> host_;
   std::vector<PocketFace> faces_;  // sorted (lo, hi, key), every rank's
-  CoarseGroups groups_;
+  CoarseGroupsView groups_;
   CCField pad_;               // padded scratch of the L_P apply
   CCField x0_, r1_, v_, t_;   // M_B scratch
   std::array<CCField, 4> k_;  // FCG: r, z, p, Ap
@@ -498,6 +543,8 @@ inline PocketDeflation::PocketDeflation(const DeflationInput& in, const Fill& fi
     : fill_(fill), blk_(in.blk), pidx_(in.pidx), wf_(in.wf), w_(in.w) {
 #ifdef PECLET_FLOW_MPI
   comm_ = in.comm;
+  if (comm_ != MPI_COMM_NULL)
+    MPI_Comm_size(comm_, &ranks_);
 #endif
   info_.theta = in.theta;
   const long np = (long)pidx_.extent(0);
@@ -612,9 +659,10 @@ inline void PocketDeflation::buildCoarse(const DeflationInput& in, const Compone
     return std::tie(a.lo, a.hi, a.key) < std::tie(b.lo, b.hi, b.key);
   });
   faces_ = std::move(faces);
-  groups_ = CoarseGroups(m, faces_);
-  info_.groups = groups_.count();
-  info_.groupMax = groups_.largest();
+  const CoarseGroups groups(m, faces_);
+  info_.groups = groups.count();
+  info_.groupMax = groups.largest();
+  groups_ = groups.upload();
 }
 
 inline std::vector<double> PocketDeflation::coarseMatrix() const {
@@ -643,8 +691,8 @@ inline void PocketDeflation::sum(double* v, int n) const {
 #endif
 }
 
-// y = A_c^-1 P^T v (every rank): chunk sums in order, pocket sums of the chunks in order, the
-// allreduce of the m values and the host group solves.
+// y = A_c^-1 P^T v (every rank): chunk sums in order, pocket sums of the chunks in order, on more
+// than one rank the allreduce of the m values, the device group solves. No fence on one rank.
 inline void PocketDeflation::coarseSolve(CCConst v, CCField y) {
   const Kokkos::View<const long*, CCMem> order = order_, lo = chunkLo_, hi = chunkHi_,
                                          co = chunkOff_;
@@ -665,12 +713,20 @@ inline void PocketDeflation::coarseSolve(CCConst v, CCField y) {
           s += cs(t);
         c(a) = s;
       });
+  if (ranks_ > 1)
+    reduceCoarse();
+  Kokkos::parallel_for("peclet::flow::steady_defl_group_solve",
+                       Kokkos::RangePolicy<CCExec>(0, groups_.count()),
+                       detail::GroupSolve{groups_, c, y});
+}
+
+// The allreduce of the m pocket sums in place, staged through the host (one D2H, one H2D).
+inline void PocketDeflation::reduceCoarse() {
   using HostV = Kokkos::View<double*, Kokkos::HostSpace, Kokkos::MemoryUnmanaged>;
   const HostV h(host_.data(), host_.size());
-  Kokkos::deep_copy(h, c);
+  Kokkos::deep_copy(h, coarse_);
   sum(host_.data(), (int)host_.size());
-  groups_.solve(host_);
-  Kokkos::deep_copy(y, h);
+  Kokkos::deep_copy(coarse_, h);
 }
 
 // x = P y.
