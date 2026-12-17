@@ -24,6 +24,8 @@ modes ('sharp' gated, 'averaged' the comparison), mu = LinearMix(C) with mu_B = 
        (the script unchanged: its Solver is wrapped to set the interface mode).
   gb6  G-B6 G-B3 at N = 32, 20 production steps from rest, run under mpirun -np 1/2/4 --bind-to none;
        per step census (summed over ranks) and the gathered state to --dump-dir; 'gb6cmp' compares.
+  gb6c G-B6 at np 8 with the 8-block corner next to the interface and the solid (review S2c; the
+       geometry rolled by GB6C_SHIFT): runs np 1 and np 8 itself, exit 1 on FAIL (ctest gb6_corner_np8).
   gb7  G-B7 G-B3 at N = 64, production steps: median of 50 steps after 10 warm-up, per configuration.
   gb3c G-B3 control alone (S3.3: sharp vs averaged at ratio 1 bitwise; vs 'laplacian' <= 1e-12 relative).
   gb3d G-B3 dynamic smoke (S3.4, reported only): sigma = mu_l U_ref/1e-3, 60 deg, relax()'s dt rule.
@@ -441,7 +443,8 @@ def cmd_gb2(a):
 # ---------------------------------------------------------------------------------------------
 # G-B3: two-phase porous medium (simple-cubic sphere array, frozen slug).
 
-def gb3_geometry(N):
+def gb3_geometry(N, shift=None):
+    """shift: an integer periodic translation (np.roll) of the sphere and the slug, cells per axis."""
     g = np.arange(N) + 0.5
     X, Y, Z = np.meshgrid(g, g, g, indexing="ij")
     c = 0.5 * N
@@ -449,14 +452,16 @@ def gb3_geometry(N):
     lo, hi = 0.25 * N, 0.75 * N
     cx = np.clip(np.minimum(np.arange(N) + 1.0, hi) - np.maximum(np.arange(N, dtype=float), lo), 0.0, 1.0)
     C = np.broadcast_to(cx[:, None, None], (N, N, N)).copy()
+    if shift is not None:
+        sdf, C = (np.roll(q, tuple(shift), axis=(0, 1, 2)) for q in (sdf, C))
     return sdf, C
 
 
 GB3_RATIO, GB3_G = 55.0, 1e-3
 
 
-def gb3_solver(N, mode, ratio=GB3_RATIO, form="full", block=None):
-    sdf, C = gb3_geometry(N)
+def gb3_solver(N, mode, ratio=GB3_RATIO, form="full", block=None, shift=None):
+    sdf, C = gb3_geometry(N, shift)
     dt = dt_for(max(ratio, 1.0))
     s = vof_solid((N, N, N), sdf, C, ratio, 1.0, dt, mode, form, block=block, glob=(N, N, N))
     s.set_body_force((0.0, GB3_G * 1e-3 / dt, 0.0))
@@ -795,7 +800,7 @@ def cmd_gb6(a):
     npr = comm.Get_size()
     for mode in ("sharp", "averaged"):
         block = pf.mpi_block(N, N, N)
-        s, C, _, _ = gb3_solver(N, mode, block=block)
+        s, C, _, _ = gb3_solver(N, mode, block=block, shift=a.gb6_shift)
         (ox, oy, oz), (lx, ly, lz) = block
         Cl = F(C[ox:ox + lx, oy:oy + ly, oz:oz + lz])
         cens = []
@@ -813,10 +818,11 @@ def cmd_gb6(a):
                     g[k][bx:bx + sx, by:by + sy, bz:bz + sz] = d[k]
             os.makedirs(a.dump_dir, exist_ok=True)
             np.savez(os.path.join(a.dump_dir, f"gb6_{mode}_np{npr}.npz"), **g)
-            emit({"gate": "G-B6", "case": f"{mode} np={npr}", "hash": fss.state_hash(g), "census_steps": cens})
+            emit({"gate": "G-B6", "case": f"{mode} np={npr}", "hash": fss.state_hash(g), "census_steps": cens,
+                  "blocks": [[[int(q) for q in o], [int(q) for q in sz]] for (o, sz), _ in allb]})
 
 
-def cmd_gb6cmp(a):
+def cmd_gb6cmp(a, nps=(2, 4)):
     import json
     with open(a.gb6_rows) as fh:
         rows = [json.loads(x) for x in fh if '"G-B6"' in x]
@@ -825,18 +831,67 @@ def cmd_gb6cmp(a):
     for mode in ("sharp", "averaged"):
         g1 = np.load(os.path.join(a.dump_dir, f"gb6_{mode}_np1.npz"))
         U = max(float(np.max(np.abs(g1[k]))) for k in "uvw")
-        for npr in (2, 4):
+        for npr in nps:
             gn = np.load(os.path.join(a.dump_dir, f"gb6_{mode}_np{npr}.npz"))
             out[(mode, npr)] = {"bitwise": by[f"{mode} np={npr}"]["hash"] == by[f"{mode} np=1"]["hash"],
                                 "du_over_U": max(float(np.max(np.abs(gn[k] - g1[k]))) for k in "uvw") / U,
                                 "census_equal": by[f"{mode} np={npr}"]["census_steps"] == by[f"{mode} np=1"]["census_steps"]}
-    for npr in (2, 4):
+    ok = True
+    for npr in nps:
         s, av = out[("sharp", npr)], out[("averaged", npr)]
         bar = "bitwise" if av["bitwise"] else f"du/U <= 1.1 x {av['du_over_U']:.3e}"
         ok_state = s["bitwise"] if av["bitwise"] else s["du_over_U"] <= 1.1 * av["du_over_U"]
         emit({"gate": "G-B6", "case": f"verdict np={npr} vs np=1", "sharp": s, "averaged": av, "state_bar": bar,
               "pass_census": bool(s["census_equal"]), "pass_state": bool(ok_state),
               "PASS": bool(s["census_equal"] and ok_state)})
+        ok = ok and bool(s["census_equal"] and ok_state)
+    return ok
+
+
+# Review REVIEW-AB S2c: G-B6 at np 8 with an 8-block corner next to the interface and the solid. The
+# default np 8 partition of N = 32 cuts every axis at 16; the G-B3 sphere and slug, rolled by
+# GB6C_SHIFT, put the plane x = 16 of the slug through that corner and the sphere surface 0.2 cells
+# from it (|(8, 4, 4)| = 9.80 against R = 9.6). One census per step summed over ranks, equal to np 1;
+# the state by G-B6's rule. Runs np 1 and np 8 itself (--mpiexec); exit 0 PASS, 1 FAIL (a ctest).
+GB6C_SHIFT = (8, -4, -4)
+
+
+def cmd_gb6c(a):
+    import subprocess
+    import tempfile
+    if not hasattr(pf, "mpi_block"):
+        print("gb6c: peclet.flow built without MPI")
+        sys.exit(77)
+    N = 32
+    corner = np.array([N // 2] * 3, float)
+    c = 0.5 * N + np.array(GB6C_SHIFT, float)
+    gap = abs(float(np.linalg.norm(corner - c)) - 0.3 * N)
+    lo = 0.25 * N + GB6C_SHIFT[0]
+    d = a.dump_dir if a.dump_dir != "." else tempfile.mkdtemp(prefix="gb6c_")
+    os.makedirs(d, exist_ok=True)
+    rows = os.path.join(d, "gb6c_rows.jsonl")
+    if os.path.exists(rows):
+        os.remove(rows)
+    env = dict(os.environ, OMP_NUM_THREADS="1")
+    for npr in (1, 8):
+        cmd = [a.mpiexec, "-np", str(npr), "--bind-to", "none", sys.executable, os.path.abspath(__file__),
+               "gb6", "--gb6-shift", *map(str, GB6C_SHIFT), "--dump-dir", d, "--out", rows]
+        r = subprocess.run(cmd, env=env, stdout=subprocess.DEVNULL)
+        if r.returncode != 0:
+            print(f"gb6c: np {npr} run failed (rc {r.returncode})")
+            sys.exit(1)
+    a.gb6_rows, a.dump_dir = rows, d
+    import json
+    with open(rows) as fh:
+        blocks = [json.loads(x)["blocks"] for x in fh if '"sharp np=8"' in x][0]
+    # the corner: every block 16^3 with its origin in {0, 16}^3, all eight distinct
+    corner_ok = (len({tuple(o) for o, _ in blocks}) == 8 and all(sz == [N // 2] * 3 for _, sz in blocks)
+                 and all(q in (0, N // 2) for o, _ in blocks for q in o))
+    ok = cmd_gb6cmp(a, nps=(8,)) and corner_ok
+    emit({"gate": "G-B6", "case": "np 8 corner", "corner": [N // 2] * 3, "eight_blocks_meet": corner_ok,
+          "corner_to_sphere": gap,
+          "corner_to_interface": abs(N // 2 - lo), "PASS": bool(ok)})
+    sys.exit(0 if ok else 1)
 
 
 # ---------------------------------------------------------------------------------------------
@@ -869,7 +924,7 @@ def cmd_gb7(a):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("cmd", choices=["gb1", "gb2", "gb3", "gb3c", "gb3d", "gb4", "gb5", "gb6", "gb6cmp", "gb7"])
+    ap.add_argument("cmd", choices=["gb1", "gb2", "gb3", "gb3c", "gb3d", "gb4", "gb5", "gb6", "gb6cmp", "gb6c", "gb7"])
     ap.add_argument("--out", default=None)
     ap.add_argument("--dump-dir", default=".")
     ap.add_argument("--ratios", type=float, nargs="*", default=[1e-2, 1e2])
@@ -891,6 +946,8 @@ def main():
     ap.add_argument("--dyn-steps", type=int, default=2000)
     ap.add_argument("--gb4-log", default=None)
     ap.add_argument("--gb6-rows", default=None)
+    ap.add_argument("--gb6-shift", type=int, nargs=3, default=None)  # gb6: roll the G-B3 geometry
+    ap.add_argument("--mpiexec", default="mpirun")  # gb6c
     a = ap.parse_args()
     fss.OUT = a.out
     if a.cmd != "gb6" or int(os.environ.get("OMPI_COMM_WORLD_RANK", "0")) == 0:

@@ -370,6 +370,18 @@ if(PECLET_FLOW_BUILD_TESTS)
              WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
     set_tests_properties(open_face_plane_mpi_np3 PROPERTIES ENVIRONMENT "${_flow_py_env}"
                          LABELS verify PROCESSORS 3 SKIP_RETURN_CODE 77)
+    # Gate G-B6 of doc/vof_viscous_stress_solids.md at np 8 (review S2c): the G-B3 sphere array
+    # rolled so that the 8-block corner of the default partition sits on the slug's interface plane,
+    # 0.2 cells from the sphere; the per-step sharp census (summed over ranks) equals np 1 and the
+    # state meets G-B6's rule. The script runs np 1 and np 8 itself, one thread per rank.
+    add_test(NAME sharp_viscous_solids_corner_np8
+             COMMAND ${Python_EXECUTABLE}
+                     ${CMAKE_CURRENT_SOURCE_DIR}/tests/study/sharp_viscous_solids.py gb6c
+                     --mpiexec ${MPIEXEC_EXECUTABLE} --dump-dir ${CMAKE_CURRENT_BINARY_DIR}/gb6c
+             WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
+    set_tests_properties(sharp_viscous_solids_corner_np8 PROPERTIES
+                         ENVIRONMENT "${_flow_py_env};OMP_NUM_THREADS=1;OMP_PROC_BIND=false"
+                         LABELS verify PROCESSORS 8 SKIP_RETURN_CODE 77)
   endif()
   # The per-cell body force and drag coefficient are placed where the velocity lives (face mean on
   # the MAC grid, cell value collocated) on every density model; second-order steady Stokes.
