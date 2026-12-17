@@ -132,7 +132,7 @@ tier): plane-anchored interfacial Dirichlet ON, quadratic one-sided fit ON, inte
 
 `set_vof_viscous_interface('auto' | 'sharp' | 'averaged')`, default **`'auto'`** = the sharp
 interface stress on the staggered `Solver` with VoF, μ = LinearMix(C) varying and the full stress,
-and no solid, porous momentum, moving scene or phase change; elsewhere `'auto'` is `'averaged'` (with
+and no porous momentum, moving scene or phase change (static immersed solids: full stress with the near-wall excess rule, sharp with a 2-cell clearance, `doc/vof_viscous_stress_solids.md`); elsewhere `'auto'` is `'averaged'` (with
 a one-time notice). Census: `s.diagnostics.vof_viscous_interface_census()`. Design:
 `doc/vof_sharp_viscous_stress.md`.
 
@@ -160,7 +160,7 @@ Kokkos ctest on the CUDA build. "—" = not applicable.
 | open-boundary color (`set_vof_inflow`, `set_vof_backflow`) | yes: `vof_bc` | accepted, untested | yes: `vof_bc` | accepted, untested | accepted, untested | yes: `vof_bc_mpi_np*` | yes: `vof_bc` (CUDA) |
 | block markers (`enable_vof_blocks*`) | yes: `vof_blocks`, `vof_blocks_overlap`, `vof_blocks_physical_units` | kinematic container accepted, untested; block CSF refused [R7] | refused [R5] | — | accepted, untested (either order) | yes: `vof_blocks_mpi_np*`, `vof_blocks_ns_mpi_np*`, `vof_blocks_debris_mpi_np*` | yes: `vof_blocks` (CUDA) |
 | phase change (`enable_phase_change`) | yes: `vof_phase_change`, `units_phase_change_scale_invariance` | refused [R8] | refused [R6] | accepted, untested (either order) | — | yes: `vof_phase_change_mpi_np*` | yes: `vof_phase_change` (CUDA) |
-| sharp viscous interface (`set_vof_viscous_interface`) | yes: `sharp_viscous`, `vof_viscous_interface_auto` | auto→averaged (`vof_viscous_interface_auto`); explicit `'sharp'` refused [R9] | auto→averaged (`vof_viscous_interface_auto`); explicit `'sharp'` refused [R10] | yes: `mirror_symmetry` (block VoF + block CSF) | auto→averaged (`vof_viscous_interface_auto`) | yes: `sharp_viscous_mpi_np*` | yes: `sharp_viscous` (CUDA) |
+| sharp viscous interface (`set_vof_viscous_interface`) | yes: `sharp_viscous`, `vof_viscous_interface_auto` | auto→averaged (`vof_viscous_interface_auto`); explicit `'sharp'` refused [R9] | yes: `sharp_viscous` | yes: `mirror_symmetry` (block VoF + block CSF) | auto→averaged (`vof_viscous_interface_auto`) | yes: `sharp_viscous_mpi_np*` | yes: `sharp_viscous` (CUDA) |
 
 Refusal texts, verbatim prefixes (grep `src/`):
 
@@ -173,7 +173,6 @@ Refusal texts, verbatim prefixes (grep `src/`):
 - [R7] `enable_vof_block_csf: the block CSF is STAGGERED-only at rung W2`
 - [R8] `enable_phase_change: rungs P0/P1 are STAGGERED-ONLY`
 - [R9] `staggered-only (doc/vof_sharp_viscous_stress.md §8; 'auto' resolves to 'averaged'`
-- [R10] `does not support immersed solids (v1)`
 
 Note on blocks × phase change: both are accepted in either order, but no ctest combines them; treat
 the combination as unvalidated. (VoF momentum × phase change was accepted in one order until 2026-12;

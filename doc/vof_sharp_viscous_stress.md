@@ -2,8 +2,8 @@
 
 > **Landed (2026-11-14, flow main `eed2fa4`): `set_vof_viscous_interface('auto')` = sharp is the default**
 > (setter and default `7d90c52`, USER 2026-11-04; §9). AUTO resolves to sharp on the staggered `Solver` with VoF,
-> μ = LinearMix(C) varying and the full stress, and to `'averaged'` (the earlier operator, bitwise) with a solid,
-> porous momentum, a moving scene or phase change; `SolverColocated` stays averaged. Gates: ctests `sharp_viscous`,
+> μ = LinearMix(C) varying and the full stress, and to `'averaged'` (the earlier operator, bitwise) with porous
+> momentum, a moving scene or phase change (static immersed solids: see §9 "Solids"); `SolverColocated` stays averaged. Gates: ctests `sharp_viscous`,
 > `sharp_viscous_mpi_np{1,2,4}`, `vof_viscous_interface_auto`. The design-time text below is kept as written.
 
 Design status (history): DESIGN (architect, 2026-10-31; amended the same day by a second pass, §5.7; third pass §6.1–§6.4; fourth pass 2026-11-01, §6.5–§6.7). Branch `sharpvisc` (on `mom2`). USER 2026-10-31: "Yes give the
@@ -103,7 +103,7 @@ MPI-distributable (np-bitwise).
 - Curvature/CSF beyond the normal-stress-jump term this note forces.
 - AMR, Snellius.
 - `SolverColocated`: plan in §8, not built here.
-- Immersed solids: AUTO is already 'laplacian' with solids (FVS A4); sharp is inactive there.
+- Immersed solids: static immersed solids supported since `vof_viscous_stress_solids.md` (WO-B1/B2): 2-cell clearance, per-cell fallback to averaged; see that note §4.
 - Porous momentum, moving scenes, phase change ([u] ≠ 0 breaks the model), contact lines touching walls
   (the fit may degrade there; census, §12 Q6).
 - μ closures other than LinearMix in C (fallback to 'averaged' with a notice; §12 Q7).
@@ -1785,15 +1785,15 @@ the design. Default until then: collocated stays averaged.
     getter `s.vof_viscous_interface()`. The build-time `s.diagnostics.set_vof_viscous_interface`
     never shipped and is gone (no alias, QUALITY_PLAN D2).
   - AUTO resolves at each step head to "sharp" when VoF is on, μ = LinearMix(C) varies, full stress
-    is active and neither phase change, porous momentum, an immersed solid nor moving scene instances
-    are present; else to "averaged" with a one-time stderr notice. `SolverColocated` resolves AUTO to
+    is active and neither phase change, porous momentum nor moving scene instances are present
+    (static immersed solids are supported: see "Solids" below); else to "averaged" with a one-time stderr notice. `SolverColocated` resolves AUTO to
     "averaged" (§8).
   - "averaged" reproduces the pre-sharp numbers bitwise.
 - **Refusals and notices.**
   - harmonic=True with sharp: raises, since sharp replaces it.
   - Non-LinearMix μ, or phase change: AUTO falls back to averaged with a one-time stderr notice; an
     explicit "sharp" raises.
-  - Solids: full stress is inactive under AUTO, so sharp is too.
+  - Solids: static immersed solids supported since `vof_viscous_stress_solids.md` (WO-B1/B2): 2-cell clearance, per-cell fallback to averaged; see that note §4.
 - **Census.** `diagnostics.vof_viscous_interface_census()` returns the band-cell count, virtual-plane
   cells and fit fallbacks for the last step.
 
