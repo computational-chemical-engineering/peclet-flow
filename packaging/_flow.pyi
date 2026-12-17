@@ -3732,6 +3732,27 @@ class SteadyStokes:
         max|r|/max|b| of the probe solve at exit per velocity component (-1 for 'simple').
         """
 
+    def set_schur_deflation(self, theta: float) -> None:
+        """
+        Pocket deflation of the Schur inverse (T.3b): pieces of the unknown pressures over the strong faces w^S >= theta min(D_s), a Galerkin coarse solve on the pockets balanced around the V-cycle, deflated FCG for k >= 2. 0 <= theta <= 1; 0 = off (the default). After set_region a change rebuilds it. Collective under MPI.
+        """
+
+    @property
+    def deflation_pockets(self) -> int:
+        """Pockets m_c of the deflation (0 when off)."""
+
+    @property
+    def deflation_cells(self) -> int:
+        """Unknown pressure cells in the pockets (global; 0 when off)."""
+
+    @property
+    def deflation_group_max(self) -> int:
+        """Pockets of the largest coarse group (0 when off)."""
+
+    @property
+    def inner_breakdowns(self) -> int:
+        """Deflated FCG iterations stopped at p^T L_P p <= 0 since set_region."""
+
 def mpi_block(gnx: int, gny: int, gnz: int, levels: int = 0, max_imbalance: float = 1.05) -> tuple[list[int], list[int]]:
     """
     Return this MPI rank's ORB block of the global (gnx,gny,gnz) grid as (origin, size), each a length-3 list [x,y,z]. Use it to slice the global SDF into this rank's local block for a distributed Solver, in this order: Solver(*size), init_mpi(gnx, gny, gnz), then the geometry (init_mpi raises after set_solid / set_pressure_geometry). MPI_Init is called if needed.
