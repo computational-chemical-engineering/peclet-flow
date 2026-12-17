@@ -53,12 +53,15 @@ enum class SchurApproximation { darcy, simple };
 // The Schur inverse's FCG iterations k (set_schur_cycles): 1 = one V-cycle, at most 16 (T.3a.6).
 constexpr int kSchurCyclesMax = 16;
 
-// The arm, k and the pocket-deflation threshold theta (0 = off, T.3b) of the Schur block.
+// The arm, k and the pocket-deflation threshold theta (0 = off, T.3b) of the Schur block. The
+// defaults are SteadyStokes' (study A7 T.3b.7: theta = 0.1, k* = 8, the only admissible k of the
+// ladder); kSchurPlain is k = 1 without deflation (the test views' starting point).
 struct SchurOptions {
   SchurApproximation arm = SchurApproximation::darcy;
-  int cycles = 1;
-  double deflation = 0.0;
+  int cycles = 8;
+  double deflation = 0.1;
 };
+inline constexpr SchurOptions kSchurPlain{SchurApproximation::darcy, 1, 0.0};
 
 // The probe solve (T.3a.3 (a)): VelocityMG V-cycles and the max|r|/max|b| stop.
 constexpr int kProbeCycles = 30;

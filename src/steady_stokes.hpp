@@ -81,10 +81,10 @@ class SteadyStokes {
   // The Schur arm (T.3a.6); after set_region a change rebuilds the Schur weights (collective).
   void setSchurApproximation(steady::SchurApproximation a);
   steady::SchurApproximation schurApproximation() const { return schur_.arm; }
-  // k FCG iterations of the Schur inverse (T.3a.3 (d); 1 <= k <= 16, default 1).
+  // k FCG iterations of the Schur inverse (T.3a.3 (d); 1 <= k <= 16, default 8).
   void setSchurCycles(int k);
   int schurCycles() const { return schur_.cycles; }
-  // Pocket deflation of the Schur inverse at threshold theta (T.3b; 0 = off, the default here);
+  // Pocket deflation of the Schur inverse at threshold theta (T.3b; default 0.1, 0 = off);
   // after set_region a change rebuilds it (collective).
   void setSchurDeflation(double theta);
   double schurDeflation() const { return schur_.deflation; }

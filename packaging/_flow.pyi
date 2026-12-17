@@ -3717,7 +3717,7 @@ class SteadyStokes:
 
     def set_schur_cycles(self, k: int) -> None:
         """
-        k FCG iterations of the Schur block's pressure multigrid (1 <= k <= 16; 1 = one V-cycle, the default; k >= 2 a fixed count, no stop decision). Collective under MPI.
+        k FCG iterations of the Schur block's pressure multigrid (1 <= k <= 16, default 8; 1 = one V-cycle; k >= 2 a fixed count, no stop decision). Collective under MPI.
         """
 
     @property
@@ -3734,7 +3734,7 @@ class SteadyStokes:
 
     def set_schur_deflation(self, theta: float) -> None:
         """
-        Pocket deflation of the Schur inverse (T.3b): pieces of the unknown pressures over the strong faces w^S >= theta min(D_s), a Galerkin coarse solve on the pockets balanced around the V-cycle, deflated FCG for k >= 2. 0 <= theta <= 1; 0 = off (the default). After set_region a change rebuilds it. Collective under MPI.
+        Pocket deflation of the Schur inverse (T.3b): pieces of the unknown pressures over the strong faces w^S >= theta min(D_s), a Galerkin coarse solve on the pockets balanced around the V-cycle, deflated FCG for k >= 2. 0 <= theta <= 1, default 0.1; 0 = off. After set_region a change rebuilds it. Collective under MPI.
         """
 
     @property

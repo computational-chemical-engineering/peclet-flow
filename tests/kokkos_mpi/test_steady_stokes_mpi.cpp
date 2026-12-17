@@ -11,9 +11,9 @@
 //   * the components identical: count and gauge cells (global flat indices);
 //   * iterations within +-3 of the single-rank solve;
 //   * a second distributed solve bitwise equal to the first, same iteration count.
-// Optional arguments: k, the Schur inverse's FCG iterations (set_schur_cycles, T.3a.3 (d)), default
-// 1, and theta, its pocket deflation (set_schur_deflation, T.3b), default 0 (the registered ctests;
-// study A7 WOs T-3g.2 and T-3h.2 run the same gates at their chosen k and theta).
+// Optional arguments: k, the Schur inverse's FCG iterations (set_schur_cycles, T.3a.3 (d)), and
+// theta, its pocket deflation (set_schur_deflation, T.3b); absent, SteadyStokes' defaults (the
+// registered ctests; study A7 WOs T-3g.2 and T-3h.2 ran the same gates at other k and theta).
 #include <mpi.h>
 
 #include <algorithm>
@@ -168,14 +168,14 @@ static double blockError(const std::array<std::vector<double>, 4>& a,
   return m > 0.0 ? d / m : d;
 }
 
-// The optional positional k (argv[1]); 1 when absent.
+// The optional positional k (argv[1]); SteadyStokes' default when absent.
 static int schurCycles(int argc, char** argv) {
-  return argc > 1 ? std::atoi(argv[1]) : 1;
+  return argc > 1 ? std::atoi(argv[1]) : peclet::flow::steady::SchurOptions{}.cycles;
 }
 
-// The optional positional theta (argv[2]); 0 when absent.
+// The optional positional theta (argv[2]); SteadyStokes' default when absent.
 static double schurDeflation(int argc, char** argv) {
-  return argc > 2 ? std::atof(argv[2]) : 0.0;
+  return argc > 2 ? std::atof(argv[2]) : peclet::flow::steady::SchurOptions{}.deflation;
 }
 
 int main(int argc, char** argv) {

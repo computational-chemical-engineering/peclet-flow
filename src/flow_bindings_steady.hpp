@@ -38,7 +38,8 @@ struct BoundSteadyRegion final : peclet::core::python::Releasable {
   steady::SteadyPreconditioner<Grid>& preconditioner(bool alias) {
     auto& p = pc[alias ? 0 : 1];
     if (!p)
-      p = std::make_unique<steady::SteadyPreconditioner<Grid>>(s, region, alias);
+      p = std::make_unique<steady::SteadyPreconditioner<Grid>>(s, region, alias,
+                                                               steady::kSchurPlain);
     return *p;
   }
 
@@ -473,8 +474,8 @@ inline void bind_steady_stokes_queries(nb::class_<BoundSteadyStokes<Grid>>& cls)
           "arm). After set_region a change rebuilds the Schur weights. Collective under MPI.")
       .def(
           "set_schur_cycles", [](T& t, int k) { t.setSchurCycles(k); }, nb::arg("k"),
-          "k FCG iterations of the Schur block's pressure multigrid (1 <= k <= 16; 1 = one "
-          "V-cycle, the default; k >= 2 a fixed count, no stop decision). Collective under MPI.")
+          "k FCG iterations of the Schur block's pressure multigrid (1 <= k <= 16, default 8; 1 = "
+          "one V-cycle; k >= 2 a fixed count, no stop decision). Collective under MPI.")
       .def_prop_ro(
           "probe_cycles",
           [](T& t) {
@@ -500,8 +501,8 @@ inline void bind_steady_stokes_deflation(nb::class_<BoundSteadyStokes<Grid>>& cl
          nb::arg("theta"),
          "Pocket deflation of the Schur inverse (T.3b): pieces of the unknown pressures over "
          "the strong faces w^S >= theta min(D_s), a Galerkin coarse solve on the pockets "
-         "balanced around the V-cycle, deflated FCG for k >= 2. 0 <= theta <= 1; 0 = off (the "
-         "default). After set_region a change rebuilds it. Collective under MPI.")
+         "balanced around the V-cycle, deflated FCG for k >= 2. 0 <= theta <= 1, default 0.1; 0 = "
+         "off. After set_region a change rebuilds it. Collective under MPI.")
       .def_prop_ro(
           "deflation_pockets", [](T& t) { return t.preconditioner().deflationInfo().pockets; },
           "Pockets m_c of the deflation (0 when off).")
