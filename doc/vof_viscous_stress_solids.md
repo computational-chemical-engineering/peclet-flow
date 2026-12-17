@@ -656,3 +656,7 @@ Binding rulings of the WO-G2 brief; everything else in §11 and S3 stands.
    1.07730e-2 (48), 1.08356e-2 (64): apparent order 3.32, outside [1, 3], so by the bar **N = 96 is added**
    and the fit uses N ∈ {48, 64, 96}. The verdict script applies the normalization to the stored rows; the
    harness's cmd_gb3 gets the same fix after the battery (no edit while gate jobs import it).
+5. **S4.5 Step cap of the steady solves.** gsv1.gmres_steady stops at GM_CAP = 3000 steps. At G-B3 N = 96 and for the
+   G-B2 κ = 1e-2 rows (and G-B3 N = 48 averaged) it bound before the certificate (inc 1.4e-12 to 2.4e-11 against tol
+   1e-12): such a row is NOT CONVERGED and is not judged. Those rows were rerun with cap 12000; the cap is a stop test only,
+   so any row that converges below 3000 steps is bitwise unchanged. All judged G-B2/G-B3 rows are certified ('ok').
