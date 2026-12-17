@@ -7,6 +7,8 @@
 ///   3. z_p = q / D_s + Lambda_k(q): D_s = diag(-B diag(A)^-1 Bt), Lambda_k the CutcellMG on the
 ///      network weights ("darcy": probed, T.3a; "simple": tau = 1, the probe skipped): k = 1 one
 ///      symmetric V-cycle, k >= 2 exactly k FCG iterations from 0 (set_schur_cycles, T.3a.3 (d));
+///      with pocket deflation (set_schur_deflation(theta > 0), Amendment T.3b) Lambda_k is the
+///      deflated FCG of steady_deflation.hpp around the same V-cycle (theta = 0: as above);
 ///   4. the gauge projection z_p[i] -= z_p[gauge(component(i))].
 ///
 /// Velocity block. K's viscous rows carry no rho/dt; the preconditioner keeps its own diagonal
@@ -39,6 +41,7 @@
 #include <vector>
 
 #include "flow_ibm.hpp"
+#include "steady_deflation.hpp"
 #include "steady_region.hpp"
 
 namespace peclet::flow::steady {
@@ -50,10 +53,11 @@ enum class SchurApproximation { darcy, simple };
 // The Schur inverse's FCG iterations k (set_schur_cycles): 1 = one V-cycle, at most 16 (T.3a.6).
 constexpr int kSchurCyclesMax = 16;
 
-// The arm and k of the Schur block.
+// The arm, k and the pocket-deflation threshold theta (0 = off, T.3b) of the Schur block.
 struct SchurOptions {
   SchurApproximation arm = SchurApproximation::darcy;
   int cycles = 1;
+  double deflation = 0.0;
 };
 
 // The probe solve (T.3a.3 (a)): VelocityMG V-cycles and the max|r|/max|b| stop.
@@ -195,6 +199,13 @@ class SteadyPreconditioner {
   // k FCG iterations of the Schur inverse (1 <= k <= 16; k >= 2 allocates its scratch once).
   void setCycles(int k);
   int cycles() const { return cycles_; }
+  // Pocket deflation at threshold theta (T.3b; 0 = off; a change rebuilds it, collective).
+  void setDeflation(double theta);
+  double deflation() const { return theta_; }
+  // The deflation's set-up record and breakdowns (zeros when off).
+  DeflationInfo deflationInfo() const { return defl_ ? defl_->info() : DeflationInfo{}; }
+  // The deflation itself (test views); null when off.
+  const PocketDeflation* pocketDeflation() const { return defl_.get(); }
   // FCG iterations the Schur inverse ran since the build (k >= 2 only).
   long schurInnerIterations() const { return innerIts_; }
   int velocityLevels() const { return levels_; }
@@ -219,6 +230,10 @@ class SteadyPreconditioner {
   void buildGauges();
   void schurBlock(CCConst v, CCField z);
   void schurInverse(CCField px, CCField pr);
+  void buildDeflation();
+  void allocateScratch();
+  void deflatedInverse(CCField px, CCField pr);
+  void compactVcycle(CCConst r, CCField v);
   void gaugeProjection(CCField z);
 
  private:
@@ -234,10 +249,14 @@ class SteadyPreconditioner {
   std::array<CCField, 3> zu_;    // padded z_u for B z_u
   CCField div_;                  // padded B z_u
   CutcellMG pmg_;
+  std::array<CCField, 3> wf_;    // padded omega_a (ghost filled): the CutcellMG's weights / w_a
   CCField prhs_, px_;            // the Schur inverse's g = 1 fields
   int cycles_ = 1;
   std::array<CCField, 5> fcg_;   // k >= 2: solveFCG's r, p, z, zp, Ap (g = 1)
   long innerIts_ = 0;
+  double theta_ = 0.0;  // pocket deflation (T.3b); 0 = off
+  std::unique_ptr<PocketDeflation> defl_;
+  CCField qc_, xc_;              // theta > 0: compact p input and output of Lambda_k
   IndexView p1_;                 // compact p entry -> g = 1 index
   CCField ds_;                   // compact p entry -> D_s
   ProbeInfo probe_;
@@ -251,6 +270,8 @@ SteadyPreconditioner<Grid>::SteadyPreconditioner(Solver<Grid>& solver,
                                                  const SteadyRegion<Grid>& region,
                                                  bool aliasStencils, SchurOptions schur)
     : s_(solver), r_(region), schur_(schur.arm) {
+  checkDeflation(schur.deflation);
+  theta_ = schur.deflation;
   const auto& acc = r_.access();
   const auto& u = acc.units;
   shift_ = kVelocityShift * acc.mu * (u.w[0] + u.w[1] + u.w[2]);
@@ -272,6 +293,8 @@ SteadyPreconditioner<Grid>::SteadyPreconditioner(Solver<Grid>& solver,
   }
   div_ = CCField("steady_pc_div", n);
   buildSchur();
+  if (theta_ > 0.0)
+    buildDeflation();
   setCycles(schur.cycles);
   buildGauges();
 }
@@ -320,6 +343,8 @@ void SteadyPreconditioner<Grid>::setSchur(SchurApproximation a) {
     return;
   schur_ = a;
   buildSchurWeights();
+  if (theta_ > 0.0)
+    buildDeflation();  // A_c and L_P follow omega
 }
 
 template <class Grid>
@@ -327,10 +352,69 @@ void SteadyPreconditioner<Grid>::setCycles(int k) {
   if (k < 1 || k > kSchurCyclesMax)
     throw std::invalid_argument("SteadyStokes.set_schur_cycles: k must be in [1, 16]");
   cycles_ = k;
-  if (k < 2 || fcg_[0].extent(0) != 0)
+  allocateScratch();
+}
+
+// T-3g's g = 1 FCG scratch, allocated once for k >= 2 without deflation.
+template <class Grid>
+void SteadyPreconditioner<Grid>::allocateScratch() {
+  if (cycles_ < 2 || theta_ > 0.0 || fcg_[0].extent(0) != 0)
     return;
   for (CCField& f : fcg_)
     f = CCField("steady_pc_fcg", (long)prhs_.extent(0));
+}
+
+template <class Grid>
+void SteadyPreconditioner<Grid>::setDeflation(double theta) {
+  checkDeflation(theta);
+  if (theta == theta_)
+    return;
+  theta_ = theta;
+  if (theta_ > 0.0)
+    buildDeflation();
+  else
+    defl_.reset();
+  allocateScratch();
+}
+
+// The pockets of T.3b.3 (a): w^S per axis (buildDiagonal's kernel), ghost filled, with D_s and
+// the kept omega fields.
+template <class Grid>
+void SteadyPreconditioner<Grid>::buildDeflation() {
+  const auto& acc = r_.access();
+  const auto& off = r_.offsets();
+  const long n = (long)acc.e.x * acc.e.y * acc.e.z;
+  const std::array<CCConst, 3> open{acc.ox, acc.oy, acc.oz};
+  DeflationInput in;
+  in.blk = r_.block();
+  in.pm = r_.unknownCells();
+  in.open = open;
+  std::array<CCField, 3> ws;
+  for (int a = 0; a < 3; ++a) {
+    const auto& m = acc.mom[a];
+    ws[a] = CCField("steady_pc_defl_ws", n);
+    detail::schurFaceWeights(
+        r_.block(), {open[a], r_.unknownFaces(a), m.rscale, m.AC, CCConst(), acc.rho / acc.dt},
+        ws[a]);
+    s_.fillGhosts(ws[a]);
+    in.uk[a] = r_.unknownFaces(a);
+    in.ws[a] = ws[a];
+    in.wf[a] = wf_[a];
+    in.w[a] = acc.units.w[a];
+  }
+  in.ds = ds_;
+  in.sdf = acc.sdf;
+  in.pidx = Kokkos::subview(r_.index(), std::make_pair(off[3], off[4]));
+  in.theta = theta_;
+#ifdef PECLET_FLOW_MPI
+  in.comm = acc.comm;
+#endif
+  defl_.reset();
+  defl_ = std::make_unique<PocketDeflation>(in, [this](CCField f) { s_.fillGhosts(f); });
+  if (qc_.extent(0) == 0) {
+    qc_ = CCField("steady_pc_defl_q", off[4] - off[3]);
+    xc_ = CCField("steady_pc_defl_x", off[4] - off[3]);
+  }
 }
 
 // The CutcellMG (metric, derived depth, FP64 V-cycles), its g = 1 fields and the compact p
@@ -427,14 +511,15 @@ void SteadyPreconditioner<Grid>::buildSchurWeights() {
   const C3 e1{acc.cells[0] + 2, acc.cells[1] + 2, acc.cells[2] + 2};
   const long n1 = (long)e1.x * e1.y * e1.z;
   std::array<CCField, 3> w1;
-  CCField wf("steady_pc_wf", n);
   if (schur_ != SchurApproximation::darcy)
     probe_ = ProbeInfo{{0, 0, 0}, {-1.0, -1.0, -1.0}};  // the probe skipped
   for (int a = 0; a < 3; ++a) {
-    faceWeights(a, wf);
-    s_.fillGhosts(wf);
+    if (wf_[a].extent(0) == 0)
+      wf_[a] = CCField("steady_pc_wf", n);
+    faceWeights(a, wf_[a]);
+    s_.fillGhosts(wf_[a]);
     w1[a] = CCField("steady_pc_w1", n1);
-    s_.copyBlockShifted(w1[a], e1, CCConst(wf), acc.e, acc.ghost - 1);
+    s_.copyBlockShifted(w1[a], e1, CCConst(wf_[a]), acc.e, acc.ghost - 1);
   }
   pmg_.setOpenness(CCConst(w1[0]), CCConst(w1[1]), CCConst(w1[2]), u.w[0], u.w[1], u.w[2]);
 }
@@ -526,6 +611,10 @@ void SteadyPreconditioner<Grid>::schurBlock(CCConst v, CCField z) {
 // V-cycle defaults (rtol 1e-30: no stop decision, so the map is fixed). pr is scratch.
 template <class Grid>
 void SteadyPreconditioner<Grid>::schurInverse(CCField px, CCField pr) {
+  if (defl_) {
+    deflatedInverse(px, pr);
+    return;
+  }
   if (cycles_ == 1) {
     pmg_.precondVcycle(px, pr);
     return;
@@ -537,6 +626,39 @@ void SteadyPreconditioner<Grid>::schurInverse(CCField px, CCField pr) {
     throw std::runtime_error(
         "SteadyStokes: the Schur inner solve (CutcellMG FCG, set_schur_cycles) failed: a "
         "non-finite recurrence scalar");
+}
+
+// px = Lambda_k(pr) with pocket deflation (T.3b.2 items 5-6) on the compact p entries of the
+// g = 1 fields; pr is scratch.
+template <class Grid>
+void SteadyPreconditioner<Grid>::deflatedInverse(CCField px, CCField pr) {
+  const IndexView p1 = p1_;
+  const CCField q = qc_, x = xc_;
+  Kokkos::parallel_for(
+      "peclet::flow::steady_pc_defl_in", Kokkos::RangePolicy<CCExec>(0, (long)q.extent(0)),
+      KOKKOS_LAMBDA(long k) { q(k) = pr(p1(k)); });
+  const int its =
+      defl_->solve(qc_, xc_, cycles_, [this](CCConst r, CCField v) { compactVcycle(r, v); });
+  if (cycles_ >= 2)
+    innerIts_ += its;
+  Kokkos::parallel_for(
+      "peclet::flow::steady_pc_defl_out", Kokkos::RangePolicy<CCExec>(0, (long)x.extent(0)),
+      KOKKOS_LAMBDA(long k) { px(p1(k)) = x(k); });
+}
+
+// v = V r on compact p vectors: r staged in the g = 1 rhs (0 elsewhere), one V-cycle.
+template <class Grid>
+void SteadyPreconditioner<Grid>::compactVcycle(CCConst r, CCField v) {
+  const IndexView p1 = p1_;
+  const CCField pr = prhs_, px = px_;
+  Kokkos::deep_copy(pr, 0.0);
+  Kokkos::parallel_for(
+      "peclet::flow::steady_pc_defl_stage", Kokkos::RangePolicy<CCExec>(0, (long)r.extent(0)),
+      KOKKOS_LAMBDA(long k) { pr(p1(k)) = r(k); });
+  pmg_.precondVcycle(px_, prhs_);
+  Kokkos::parallel_for(
+      "peclet::flow::steady_pc_defl_read", Kokkos::RangePolicy<CCExec>(0, (long)v.extent(0)),
+      KOKKOS_LAMBDA(long k) { v(k) = px(p1(k)); });
 }
 
 template <class Grid>
