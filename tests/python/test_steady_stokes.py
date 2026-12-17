@@ -49,7 +49,7 @@ L = 1.0
 RHO, MU = 1.0, 0.05
 FAILS = []
 AX = (0, 1, 2)  # field axis of velocity component a in (x, y, z) arrays
-THETA_UNIT = 0.1  # the deflation threshold of the G-T3b unit checks
+THETA_UNIT = 0.2  # the G-T3b unit checks' threshold: at 0.1 the ball has 0 pockets (interior w^S / D_s ~ 1/6)
 
 
 def check(ok, what):
@@ -409,7 +409,7 @@ def gt3b(h, entries):
         f, ac = numpy_lambda(h, c, agg, anchor, k)
         y = f(q)
         errs[k] = float(np.abs(dev[k] - y).max() / np.abs(y).max())
-    eac = float(np.abs(np.asarray(d["ac"]) - ac).max() / np.abs(ac).max())
+    eac = float(np.abs(np.asarray(d["ac"]) - ac).max() / np.abs(ac).max()) if ac.size else np.inf
     print(f"  G-T3b ball theta {THETA_UNIT}: pockets {d['pockets']} (pieces {d['pieces']}, cells {d['cells']}, "
           f"groups {d['groups']}, max {d['group_max']}), partition equal {same}; A_c {eac:.1e}; Lambda_1 "
           f"{errs[1]:.1e}, Lambda_8 {errs[8]:.1e}", flush=True)
