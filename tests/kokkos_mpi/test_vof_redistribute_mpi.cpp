@@ -31,10 +31,21 @@
 //      moves invalidates them. Gated by the same R1/R2 pair with the union colour and the
 //      per-marker volumes carried through the move.
 //
+//   R4 THE SHARP VISCOUS INTERFACE NEXT TO A SOLID FOLLOWS THE MOVE (review REVIEW-AB S2b).
+//      Configuration 3 replaces the all-fluid pressure geometry by a static solid sphere one cell
+//      clear of bubble 0, so the sharp interface (AUTO) runs with the solid clearance
+//      (doc/vof_viscous_stress_solids.md §4.2, §7) and step 5's setSolid must rebuild the
+//      eligibility on the new blocks. The census (band cells, solid-excluded cells; summed over
+//      ranks) is recorded after every step and must equal the never-rebalanced control's at every
+//      step, before and after the move, and the single-rank reference's; both counts nonzero (the
+//      census is reset by the move itself and re-formed by the next step). R1/R2 as above, R2's P
+//      on the pressure-coupled cells only (a cell with every face closed is not solved for).
+//
 // Grid 24x24x48, two bubbles stacked along the long z axis (the aligned ORB's cut axis), all
-// fluid — the block container is all-fluid at rung W0.
+// fluid but in configuration 3 — the block container is all-fluid at rung W0.
 #include <mpi.h>
 
+#include <array>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -60,6 +71,10 @@ static const double CY[2] = {NY / 2.0 - 0.21, NY / 2.0 - 0.21};
 static const double CZ[2] = {14.0 + 0.31, 30.0 + 0.31};
 static const int ZSPLIT = 22;  // clips the seed boxes so each marker gets exactly one sphere
 
+// Configuration 3: a solid sphere beside bubble 0 (x side), one cell clear of it.
+static constexpr double SR = 2.5;
+static const double SX = CX[0] + RB + 1.0 + SR, SY = CY[0], SZ = CZ[0];
+
 static double bubbleAt(int b, int x, int y, int z) {
   const int NS = 12;
   double acc = 0.0;
@@ -83,15 +98,27 @@ static double bubbleAt(int b, int x, int y, int z) {
 // cfg 0: VoF + closures + scalar; 1: + the block container; 2: VoF + scalar + PHASE CHANGE with
 // the consistent-energy transport — the configuration that owns the g = 3 area drivers
 // (`pcAreaC_`/`pcAreaMc_`) and `vofEnergy_`, whose own `ready()`/`initialized()` predicates ask
-// "has init run", not "is it the right size".
+// "has init run", not "is it the right size". cfg 3: cfg 0 with the solid sphere (S2b).
 static void configure(IbmSolver& s, int ox, int oy, int oz, int lnx, int lny, int lnz, int cfg) {
   s.setAdvection(false);
-  const bool blocks = (cfg == 1), pc = (cfg == 2);
+  const bool blocks = (cfg == 1), pc = (cfg == 2), solid = (cfg == 3);
   s.setRho(RHO_L);
   s.setMu(MU_L);
   s.setDomainBc(4, 1, 0, 0, 0);
   s.setDomainBc(5, 1, 0, 0, 0);  // walls +-z (the CUT axis)
-  s.setPressureGeometry(std::vector<double>((std::size_t)lnx * lny * lnz, 10.0));
+  if (solid) {
+    std::vector<double> sdf((std::size_t)lnx * lny * lnz);
+    for (int z = 0; z < lnz; ++z)
+      for (int y = 0; y < lny; ++y)
+        for (int x = 0; x < lnx; ++x) {
+          const double dx = x + ox + 0.5 - SX, dy = y + oy + 0.5 - SY, dz = z + oz + 0.5 - SZ;
+          sdf[(std::size_t)x + (std::size_t)y * lnx + (std::size_t)z * lnx * lny] =
+              std::sqrt(dx * dx + dy * dy + dz * dz) - SR;
+        }
+    s.setSolid(sdf, /*cutcellPressure=*/true);
+  } else {
+    s.setPressureGeometry(std::vector<double>((std::size_t)lnx * lny * lnz, 10.0));
+  }
   // Pure RB-GS / Chebyshev pressure: decomposition-agnostic, so a WEIGHTED partition is admissible
   // (the geometric coarse levels assume clean coarsening — see test_redistribute_mpi).
   s.setPressureLevels(1);
@@ -253,18 +280,32 @@ int main(int argc, char** argv) {
       fail = 1;
     }
 
-    static const char* CFGNAME[3] = {"VoF + closures + scalar",
-                                     "VoF + closures + scalar + the BLOCK container",
-                                     "VoF + scalar + PHASE CHANGE (consistent energy)"};
-    for (int cfg = 0; cfg < 3; ++cfg) {
-      const bool blocks = (cfg == 1);
+    static const char* CFGNAME[4] = {
+        "VoF + closures + scalar", "VoF + closures + scalar + the BLOCK container",
+        "VoF + scalar + PHASE CHANGE (consistent energy)",
+        "VoF + closures + scalar + a static SOLID (sharp interface with the solid clearance)"};
+    // R4: the sharp census (band cells, solid-excluded cells), summed over the ranks of `comm`.
+    using Census = std::array<long, 2>;
+    auto census = [](const IbmSolver& s, MPI_Comm comm) {
+      const auto c = s.vofViscousInterfaceCensus();
+      Census l{c.band, c.solidExcluded}, g{0, 0};
+      if (comm == MPI_COMM_NULL)
+        return l;
+      MPI_Allreduce(l.data(), g.data(), 2, MPI_LONG, MPI_SUM, comm);
+      return g;
+    };
+    for (int cfg = 0; cfg < 4; ++cfg) {
+      const bool blocks = (cfg == 1), solid = (cfg == 3);
       if (rank == 0)
         std::printf("  --- configuration: %s\n", CFGNAME[cfg]);
       IbmSolver sd(lnx, lny, lnz);
       sd.initMpi(D1, MPI_COMM_WORLD);
       configure(sd, ox, oy, oz, lnx, lny, lnz, cfg);
-      for (int k = 0; k < MOVE_AT; ++k)
+      std::vector<Census> csd, csc, csr;  // R4: per step, rebalanced | control | reference
+      for (int k = 0; k < MOVE_AT; ++k) {
         sd.step();
+        csd.push_back(census(sd, MPI_COMM_WORLD));
+      }
 
       // ---- R1: the move is exact data movement -------------------------------------------
       const char* fn[6] = {"C", "u", "v", "w", "P", "T"};
@@ -321,8 +362,10 @@ int main(int argc, char** argv) {
       }
 
       // ---- R2: the run continues on the new partition ------------------------------------
-      for (int k = MOVE_AT; k < STEPS; ++k)
+      for (int k = MOVE_AT; k < STEPS; ++k) {
         sd.step();
+        csd.push_back(census(sd, MPI_COMM_WORLD));
+      }
       std::vector<double> g[6];
       snap(g, nox, noy, noz, nlx, nly, nlz);
 
@@ -334,8 +377,10 @@ int main(int argc, char** argv) {
       IbmSolver sc(lnx, lny, lnz);
       sc.initMpi(D1, MPI_COMM_WORLD);
       configure(sc, ox, oy, oz, lnx, lny, lnz, cfg);
-      for (int k = 0; k < STEPS; ++k)
+      for (int k = 0; k < STEPS; ++k) {
         sc.step();
+        csc.push_back(census(sc, MPI_COMM_WORLD));
+      }
       std::vector<double> gc[6];
       gc[0] = gatherGlobal(sc.getVof(), ox, oy, oz, lnx, lny, lnz, rank, size);
       for (int c = 0; c < 3; ++c)
@@ -346,10 +391,33 @@ int main(int argc, char** argv) {
       if (rank == 0) {
         IbmSolver ref(NX, NY, NZ);
         configure(ref, 0, 0, 0, NX, NY, NZ, cfg);
-        for (int k = 0; k < STEPS; ++k)
+        for (int k = 0; k < STEPS; ++k) {
           ref.step();
+          csr.push_back(census(ref, MPI_COMM_NULL));
+        }
         std::vector<double> r[6] = {ref.getVof(),       ref.getVelocity(0), ref.getVelocity(1),
                                     ref.getVelocity(2), ref.getPressure(),  ref.getField("T")};
+        if (solid) {
+          // P only on PRESSURE-COUPLED cells (an open face in the operator's openness,
+          // getOpennessProj): WO-R4 measured every differing P on decoupled cells (38, all six
+          // faces 0, dP <= 2.1e-4).
+          std::vector<double> op[3];
+          for (int c = 0; c < 3; ++c)
+            op[c] = ref.getOpennessProj(c);  // the -x/-y/-z face of each cell, x-fastest
+          auto at = [](int x, int y, int z) {
+            return (std::size_t)x + (std::size_t)y * NX + (std::size_t)z * NX * NY;
+          };
+          for (std::size_t i = 0; i < GCELLS; ++i) {
+            const int x = (int)(i % NX), y = (int)((i / NX) % NY), z = (int)(i / (NX * NY));
+            const bool coupled = op[0][i] != 0.0 || op[0][at((x + 1) % NX, y, z)] != 0.0 ||
+                                 op[1][i] != 0.0 || op[1][at(x, (y + 1) % NY, z)] != 0.0 ||
+                                 op[2][i] != 0.0 ||
+                                 (z + 1 < NZ && op[2][at(x, y, z + 1)] != 0.0);  // z: walls
+            if (!coupled)
+              for (std::vector<double>* f : {&g[4], &gc[4], &r[4]})
+                (*f)[i] = 0.0;
+          }
+        }
         std::printf(
             "    R2 vs the single-rank reference after %d steps"
             "  [rebalanced | never-rebalanced control]:\n     ",
@@ -365,6 +433,21 @@ int main(int argc, char** argv) {
             fail = 1;
         }
         std::printf("\n");
+        if (solid) {
+          int bad = 0;
+          for (int k = 0; k < STEPS; ++k)
+            bad += (csd[k] != csc[k] || csd[k] != csr[k]) ? 1 : 0;
+          const Census& m = csd[MOVE_AT - 1];
+          const Census& a = csd[MOVE_AT];
+          std::printf(
+              "    R4 sharp census [band, solid-excluded]: before the move %ld/%ld, first step "
+              "after "
+              "%ld/%ld, last %ld/%ld; steps differing from the control or the reference: %d of "
+              "%d\n",
+              m[0], m[1], a[0], a[1], csd.back()[0], csd.back()[1], bad, STEPS);
+          if (bad != 0 || m[0] <= 0 || m[1] <= 0 || a[0] <= 0 || a[1] <= 0)
+            fail = 1;
+        }
       }
     }
   }
