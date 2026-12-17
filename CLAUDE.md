@@ -361,8 +361,7 @@ must agree with the solver in use (unenforced; a mismatch silently made advectio
   **first `step()`** (`set_solid` resets it). `set_velocity_multigrid_auto(65536, 1 << 23)` = the
   1.0.0 rule, `(0)` disables. Rationale, numbers, exceptions: `doc/velocity_mg_plan.md` (last section).
 - **Variable μ: `set_viscous_stress("auto" | "full" | "laplacian")`**, default `"auto"` (WO-7, USER
-  2026-10-23): full on the staggered `Solver` when μ is variable, arithmetic, not porous, not moving and free of
-  immersed solids (review B1: the staircase drops the transpose flux, an O(γh) near-wall error), else laplacian with a one-time stderr notice; `"laplacian"` reproduces the earlier numbers. The Laplacian form ∇·(μ∇u) imposes the wrong tangential
+  2026-10-23): full on the staggered `Solver` when μ is variable, arithmetic, not porous, not moving, else laplacian with a one-time stderr notice; `"laplacian"` reproduces the earlier numbers. Static immersed solids: full stress with the near-wall excess rule (`doc/vof_viscous_stress_solids.md`). The Laplacian form ∇·(μ∇u) imposes the wrong tangential
   stress condition at a μ jump, an h-independent interface force: case A (bubble array, μ ratio 0.1)
   rose about 20 % too fast, Re 24.08 at d/h 10 (Basilisk 23.05 at d/h 10, 21.275 at d/h 40). `"full"` adds
   ∇·(μ(∇u)ᵀ) as conservative MAC stress elements with the bands' own face μ, explicit on uⁿ. Case A at
@@ -445,8 +444,9 @@ ablations on `s.diagnostics`. Ref §9; rung record `doc/history/vof_workorders*.
   per-link interface-traction term from a kinked LS fit (τ̂, D̂_nn per interfacial cell) and the
   cell-midsection force of the normal-stress jump, explicit on uⁿ: second order where every average
   (arithmetic, harmonic, 4-cell, sub-cell) is first order on an oblique interface. AUTO = sharp on the
-  staggered `Solver` with VoF, μ = LinearMix(C) varying and the full stress active, and no solid,
-  porous momentum, moving scene or phase change; else `"averaged"` (= the earlier operator, bitwise)
+  staggered `Solver` with VoF, μ = LinearMix(C) varying and the full stress active, and no porous
+  momentum, moving scene or phase change (static immersed solids: sharp with a 2-cell clearance,
+  `doc/vof_viscous_stress_solids.md`); else `"averaged"` (= the earlier operator, bitwise)
   with a one-time stderr notice. `SolverColocated` stays averaged (an explicit `"sharp"` raises
   there, and at `step()` outside the scope or with the harmonic face μ). Read-outs
   `diagnostics.vof_viscous_interface_census()` / `vof_viscous_interface_fit()`. **Edge-owner ties
