@@ -9,6 +9,8 @@ reports which one this build has.
 * :class:`peclet.flow.SolverColocated` — the collocated/cell-centered variant.
 * :func:`peclet.flow.march_to_steady` — march a solver to its certified steady state, optionally
   Anderson-accelerated (returns a :class:`peclet.flow.MarchResult`).
+* :class:`peclet.flow.SteadyStokes` — solve the steady Stokes equations directly, on the periodic box
+  or on a region with held data.
 
 Pore-network extraction lives in the companion :mod:`peclet.pnm` package (peclet-pnm; it was
 ``peclet.flow.pnm`` before 2026-07).

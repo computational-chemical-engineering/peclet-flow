@@ -60,6 +60,9 @@ section).
 - **Steady states:** `peclet.flow.march_to_steady(solver, monitor)` marches to a certified steady
   state, Anderson-accelerated by default (a dense sphere bed in 93 steps instead of 325);
   `converged=True` certifies stationarity at the given time step.
+- **Steady Stokes, solved directly:** `peclet.flow.SteadyStokes(solver)` solves the steady equations
+  on the periodic box, or on a region with everything outside it held, without a time march
+  ([guide](doc/steady_stokes.md)). Staggered grid, single phase, no advection.
 - **Forces on bodies:** `hydro_force_torque_reaction()`, the discrete momentum reaction (exactly
   conservative). The surface-traction integral with its pressure/viscous split is the diagnostic
   `diagnostics.hydro_force_torque_traction()`; `hydro_force_torque()` is deprecated.
