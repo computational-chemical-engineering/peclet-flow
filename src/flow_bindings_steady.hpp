@@ -445,8 +445,8 @@ inline void bind_steady_stokes_solve(nb::class_<BoundSteadyStokes<Grid>>& cls) {
           nb::arg("max_iterations") = 400, nb::arg("restart") = 40,
           "(u, v, w, p, result): the held data in (physical units, (nx, ny, nz)), the fields "
           "with the region's unknowns solved out (held entries returned as given). Overwrites "
-          "the Solver's live fields. Raises if rho, mu or dt changed since set_region. "
-          "Collective under MPI.");
+          "the Solver's live fields. Raises if rho, mu, dt, the geometry, the wall closure or the "
+          "partition changed since set_region. Collective under MPI.");
 }
 
 template <class Grid>

@@ -45,6 +45,7 @@ struct Solver<Grid>::SteadyAccess {
   std::array<int, 3> origin{};           // global index of this rank's first inner cell
   C3 e{0, 0, 0};                         // padded block extents (inner + 2 ghost)
   int ghost = G;                         // ghost width of the velocity block
+  long operatorStamp = 0;                // the Solver's operatorStamp_ at the call
 #ifdef PECLET_FLOW_MPI
   std::shared_ptr<const peclet::core::decomp::BlockDecomposer<3>> decomposition;  // null: 1 rank
   MPI_Comm comm = MPI_COMM_NULL;

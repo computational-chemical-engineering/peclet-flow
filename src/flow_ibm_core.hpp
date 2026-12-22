@@ -726,6 +726,7 @@ template <class Grid>
 void Solver<Grid>::setOpennessOverride(const std::vector<double>& ox, const std::vector<double>& oy,
                                        const std::vector<double>& oz) {
   requireNoGeometry("set_openness_override");
+  ++operatorStamp_;
   const std::size_t n = (std::size_t)nx_ * ny_ * nz_;
   if (ox.empty()) {
     hasOpenOverride_ = false;

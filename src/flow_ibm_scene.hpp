@@ -157,6 +157,7 @@ template <class Grid>
 void Solver<Grid>::rebuildGeometry() {
   if (!hasScene_)
     throw std::runtime_error("rebuild_geometry: call set_scene first");
+  ++operatorStamp_;
   CCField uSave[3], mSave[3];
   for (int c = 0; c < 3; ++c) {
     uSave[c] = CCField("uSave", n_);

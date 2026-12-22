@@ -282,13 +282,22 @@ class SteadyRegion {
   Kokkos::View<const int*, CCMem> segments() const { return seg_; }
   const BlockIndex& block() const { return blk_; }
   const Access& access() const { return acc_; }
-  // Refuses, naming `who` and `remedy`, when rho, mu or dt changed since this region was built
-  // (K, the views and everything built on them are those of the build; T-3 brief item 4).
-  void requireCurrent(const Solver<Grid>& solver, const char* who, const char* remedy) const {
+  // What changed on the Solver since this region was built, or null. K, the views and everything
+  // built on them are those of the build (T-3 brief item 4, T-3j L3).
+  const char* staleReason(const Solver<Grid>& solver) const {
     const Access now = solver.steadyAccess();
-    if (now.rho != acc_.rho || now.mu != acc_.mu || now.dt != acc_.dt)
-      throw std::runtime_error(std::string(who) +
-                               ": rho, mu or dt changed since the region was set; " + remedy);
+    if (now.operatorStamp != acc_.operatorStamp)
+      return "the geometry, the wall closure, the momentum stencil or the partition";
+    if (now.rho != acc_.rho || now.mu != acc_.mu || now.dt != acc_.dt ||
+        now.units.rhoRef != acc_.units.rhoRef || now.units.tRef != acc_.units.tRef)
+      return "rho, mu or dt";
+    return nullptr;
+  }
+  // Refuses, naming `who` and `remedy`, when the region is stale.
+  void requireCurrent(const Solver<Grid>& solver, const char* who, const char* remedy) const {
+    if (const char* what = staleReason(solver))
+      throw std::runtime_error(std::string(who) + ": " + what +
+                               " changed since the region was set; " + remedy);
   }
 
   // y = f on the compact entries (rows or unknowns).

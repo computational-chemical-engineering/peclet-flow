@@ -3724,7 +3724,7 @@ class SteadyStokes:
 
     def solve(self, u: Annotated[NDArray[numpy.float64], dict(order='F')], v: Annotated[NDArray[numpy.float64], dict(order='F')], w: Annotated[NDArray[numpy.float64], dict(order='F')], p: Annotated[NDArray[numpy.float64], dict(order='F')], rtol: float = 1e-10, max_iterations: int = 400, restart: int = 40) -> tuple:
         """
-        (u, v, w, p, result): the held data in (physical units, (nx, ny, nz)), the fields with the region's unknowns solved out (held entries returned as given). Overwrites the Solver's live fields. Raises if rho, mu or dt changed since set_region. Collective under MPI.
+        (u, v, w, p, result): the held data in (physical units, (nx, ny, nz)), the fields with the region's unknowns solved out (held entries returned as given). Overwrites the Solver's live fields. Raises if rho, mu, dt, the geometry, the wall closure or the partition changed since set_region. Collective under MPI.
         """
 
     @property

@@ -24,8 +24,8 @@
 /// is formed and adds it back to the solved pressures; held values are returned as given.
 ///
 /// solve() overwrites the Solver's live fields (u, v, w, p, u^n and the predictor's work arrays):
-/// set the state again before stepping. It refuses by name when rho, mu or dt changed since
-/// set_region. Collective under MPI.
+/// set the state again before stepping. It refuses by name when rho, mu, dt, the geometry, the wall
+/// closure or the partition changed since set_region. Collective under MPI.
 #ifndef PECLET_FLOW_STEADY_STOKES_HPP
 #define PECLET_FLOW_STEADY_STOKES_HPP
 
@@ -105,6 +105,7 @@ class SteadyStokes {
 
  private:
   void dropRegion();
+  bool rebuildsPreconditioner();  // a setter acts on pc_ (a stale region is dropped first)
   void indexSolved(const steady::SteadyRegion<Grid>& region);
   struct Stop;  // the segment thresholds of one right-hand side
   Stop stopRule(const steady::Consistency& c, double rtol, SteadyStokesResult& res) const;
@@ -162,9 +163,17 @@ void SteadyStokes<Grid>::dropRegion() {
   region_.reset();
 }
 
+// Nothing is rebuilt on the views of a stale region: it goes, and solve asks for set_region.
+template <class Grid>
+bool SteadyStokes<Grid>::rebuildsPreconditioner() {
+  if (region_ && region_->staleReason(s_))
+    dropRegion();
+  return pc_ != nullptr;
+}
+
 template <class Grid>
 void SteadyStokes<Grid>::setSchurApproximation(steady::SchurApproximation a) {
-  if (pc_) {
+  if (rebuildsPreconditioner()) {
     try {
       pc_->setSchur(a);
     } catch (...) {
@@ -177,7 +186,7 @@ void SteadyStokes<Grid>::setSchurApproximation(steady::SchurApproximation a) {
 
 template <class Grid>
 void SteadyStokes<Grid>::setSchurCycles(int k) {
-  if (pc_)
+  if (rebuildsPreconditioner())
     pc_->setCycles(k);  // validates k
   else if (k < 1 || k > steady::kSchurCyclesMax)
     throw std::invalid_argument("SteadyStokes.set_schur_cycles: k must be in [1, 16]");
@@ -186,7 +195,7 @@ void SteadyStokes<Grid>::setSchurCycles(int k) {
 
 template <class Grid>
 void SteadyStokes<Grid>::setSchurDeflation(double theta) {
-  if (pc_)
+  if (rebuildsPreconditioner())
     pc_->setDeflation(theta);  // validates theta
   else
     steady::checkDeflation(theta);

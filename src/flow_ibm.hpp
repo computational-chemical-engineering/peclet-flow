@@ -5340,6 +5340,10 @@ class Solver {
   // (domain BCs, aperture order, exact crossings / openness overrides, the fluid-only constraint,
   // the ghost overlay) refuse a later call instead of being silently ignored (QUALITY_PLAN F).
   bool geometryBuilt_ = false;
+  // Counts the changes of the geometry and of the block layout. SteadyStokes, which keeps views of
+  // the operator, compares it to refuse a stale set-up. Host only: never read by a kernel, never an
+  // input of a step.
+  long operatorStamp_ = 0;
   int faceInterp_ = 9;  // collocated scheme: 9 = gauge-exact (DEFAULT), 0 = plain, 5/6/7 = embed
   // A0: fill the advection inputs' masked (solid) rows with the WALL velocity instead of zeros.
   // ON by default; setAdvectionWallVelocity(false) is the pre-A0 ablation. See advWallInputs.

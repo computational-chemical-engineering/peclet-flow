@@ -388,6 +388,7 @@ std::vector<CutcellMG::PlanRow> Solver<Grid>::pressureMgPlan() const {
 
 template <class Grid>
 void Solver<Grid>::resizeForBlock() {
+  ++operatorStamp_;  // redistribute: the block layout changed
   reallocOwnedFields();
   rebindFieldAliases();
   resizeBlockScratch();

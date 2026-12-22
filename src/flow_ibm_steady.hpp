@@ -189,6 +189,7 @@ typename Solver<Grid>::SteadyAccess Solver<Grid>::steadyAccess() const {
   a.globalCells = globalResolution();
   a.origin = blockOrigin();
   a.e = e_;
+  a.operatorStamp = operatorStamp_;
 #ifdef PECLET_FLOW_MPI
   a.decomposition = dec_;
   a.comm = comm_;
