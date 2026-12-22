@@ -330,7 +330,7 @@ void Solver<Grid>::stepPredictorOperator() {
   // stencil path (inflow/outflow) -- implicitAdv() -> fully-implicit upwind advection (stable
   // at large dt). That path includes a solid with the velocity MG selected: the mixed MG, and the
   // red-black sweeps it gives way to under drag or variable density. The staggered all-fluid
-  // velocity-MG BC path does not read this stencil.
+  // velocity-MG BC path (foldedVelocityMg) does not read this stencil.
   if (implicitAdv() && (!hasBc_ || bcStencilPath()))
     for (int c = 0; c < 3; ++c)
       (varProps_ || effVarRho()) ? buildAdvStencilVar(c) : buildAdvStencil(c);

@@ -1,5 +1,9 @@
 #!/usr/bin/env python3
-"""Upwind-convective velocity-MG on the DOMAIN-BC path (lid-driven cavity, Ghia Re=100), task #56.
+"""Implicit advection with a selected velocity-MG on the DOMAIN-BC path (lid-driven cavity, Ghia Re=100), task #56.
+
+NOTE 2026-12: without a solid this combination runs the red-black sweeps ('gauss_seidel') on the implicit-FOU
+stencil. The upwind-convective V-cycle described below existed on this path in the CUDA code only; the
+Kokkos solver has it on the IBM path, and left the first-order-upwind part out of the solve here.
 
 This exercises the implicit-FOU advection + upwind-convective velocity multigrid on a problem with native
 domain boundary conditions (no immersed solid) -- the cavity. The point is the CFL >> 1 regime: with

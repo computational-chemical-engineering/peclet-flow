@@ -490,6 +490,14 @@ if(PECLET_FLOW_BUILD_TESTS)
            WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
   set_tests_properties(drag_velocity_solver PROPERTIES ENVIRONMENT "${_flow_py_env}"
                        LABELS verify SKIP_RETURN_CODE 77)
+  # Walls without a solid: a selected velocity multigrid gives way to 'gauss_seidel' under drag, variable
+  # density or implicit advection (its folded operator holds none of them): bitwise.
+  add_test(NAME velocity_mg_walls_fallback
+           COMMAND ${Python_EXECUTABLE}
+                   ${CMAKE_CURRENT_SOURCE_DIR}/tests/python/test_velocity_mg_walls_fallback.py
+           WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
+  set_tests_properties(velocity_mg_walls_fallback PROPERTIES ENVIRONMENT "${_flow_py_env}"
+                       LABELS verify SKIP_RETURN_CODE 77)
   # The velocity multigrid is rebuilt after a late set_velocity_solver, a new geometry or a rebalance
   # (np 2, also with the default solver); it used to crash.
   add_test(NAME velocity_mg_rebuild

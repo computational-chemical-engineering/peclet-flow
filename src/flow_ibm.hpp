@@ -1685,14 +1685,18 @@ class Solver {
  public:  // nvcc forbids extended __host__ __device__ lambdas inside private/protected members.
   // Advection treated implicitly (implicit-FOU upwind + deferred correction): the user opt-in
   // (set_implicit_advection) on any path, OR the DEFAULT on the domain-BC path (inflow/outflow),
-  // where explicit advection is unstable. The velocity-MG BC path carries its own FOU coarse
-  // operator, so the default does not apply there (it still honours the explicit opt-in).
+  // where explicit advection is unstable.
   // Advection is implicit (first-order upwind in the stencil, stable at large dt) when the user
   // asks for it, and ALWAYS on the domain-BC stencil path -- which includes the mixed velocity MG
   // (solid + domain BCs), so switching that solver on does not silently change the momentum
-  // discretization. The all-fluid domain-BC velocity MG (folded const-coefficient operator) keeps
-  // explicit advection, as before.
+  // discretization. The all-fluid domain-BC velocity MG (foldedVelocityMg) keeps explicit
+  // advection, as before.
   bool implicitAdv() const;
+  // The all-fluid domain-BC velocity MG runs: walls or open faces, no solid. Its operator is the
+  // folded constant-coefficient diffusion on every level, so a set_implicit_advection request or a
+  // per-cell coefficient (variable density, drag) gives way to the red-black sweeps on the
+  // assembled stencil, as with a solid; without that they were left out of the solve.
+  bool foldedVelocityMg() const;
   // Whether the solver's OWN momentum-advection operator runs: set_advection, unless
   // enable_vof_momentum is on -- there the VoF fluxes already carry rho*u (buildRhsVarMom reads
   // uAdv_, never advRhs_), so a second advection would double-count it. Every advect_ read goes

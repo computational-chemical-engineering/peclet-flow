@@ -1044,13 +1044,21 @@ int Solver<Grid>::nz() const {
 
 template <class Grid>
 bool Solver<Grid>::implicitAdv() const {
-  return advectsMomentum() && (implicitFou_ || (hasBc_ && (!useVelocityMg_ || hasSolid_)));
+  return advectsMomentum() && (implicitFou_ || (hasBc_ && !foldedVelocityMg()));
+}
+
+template <class Grid>
+bool Solver<Grid>::foldedVelocityMg() const {
+  if (!hasBc_ || !useVelocityMg_ || hasSolid_ || (implicitFou_ && advectsMomentum()))
+    return false;
+  // The collocated sweeps always read the assembled stencil, which holds these.
+  return Grid::collocated || !(varProps_ || varRho_ || hasDrag_);
 }
 
 template <class Grid>
 bool Solver<Grid>::bcStencilPath() const {
-  return hasBc_ &&
-         (hasSolid_ || (!useVelocityMg_ && (implicitAdv() || varProps_ || varRho_ || hasDrag_)));
+  return hasBc_ && (hasSolid_ ||
+                    (!foldedVelocityMg() && (implicitAdv() || varProps_ || varRho_ || hasDrag_)));
 }
 
 template <class Grid>

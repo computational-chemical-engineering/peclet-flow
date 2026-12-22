@@ -125,6 +125,10 @@ quasi-2D grid builds a deep hierarchy (nz=4 cavity → 7 levels). Validated: lid
 V-cycle θ≈0.015; stiff regime (dt=30) −33% steps/wall vs RB-GS; 72/72 green. This is **diffusion-only**
 (convection explicit in the RHS) — correct + sufficient for time-accurate unsteady inertial (moderate dt).
 
+> **CORRECTION (2026-12):** in the Kokkos solver the domain-BC path without a solid has no upwind-convective
+> V-cycle: `set_velocity_multigrid(True)` with `set_implicit_advection(True)` runs the red-black sweeps
+> there, and so do drag and variable density (`Solver::foldedVelocityMg`). Until then those terms were left out of the solve.
+
 **Upwind-convective coarse operator (Phase 4, task #56) — DONE + LANDED (2026-06-16, IBM path).** For
 *implicit-advection* large-dt high-Re **steady-state acceleration** (where the velocity operator is
 advection-dominated/stiff). Opt-in: `set_velocity_multigrid(on,…)` **together with**
