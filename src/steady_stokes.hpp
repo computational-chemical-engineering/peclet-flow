@@ -206,8 +206,8 @@ template <class Grid>
 void SteadyStokes<Grid>::setRegion(const std::vector<std::uint8_t>& cells) {
   dropRegion();
   s_.steadyRequireScope("SteadyStokes.set_region");
-  // The momentum operator current: steadyResidual folds a pending set_rho/set_mu/set_dt in
-  // exactly as the next step() would (and restores every field it writes).
+  // The momentum operator current: steadyResidual rebuilds it from the present rho, mu, dt and
+  // geometry, whatever the last step() left there (and restores every field it writes).
   const auto c = s_.steadyAccess().cells;
   const std::size_t ni = (std::size_t)c[0] * c[1] * c[2];
   if (cells.size() != ni)
