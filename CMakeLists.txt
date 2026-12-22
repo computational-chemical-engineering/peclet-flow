@@ -458,6 +458,14 @@ if(PECLET_FLOW_BUILD_TESTS)
     set_tests_properties(pressure_operator_switch_off_np2 PROPERTIES ENVIRONMENT "${_flow_py_env}"
                          LABELS verify PROCESSORS 2 SKIP_RETURN_CODE 77)
   endif()
+  # set_mu (or, in a physical domain, the first set_dt) after the geometry reaches the stored wall
+  # fold of the constant-coefficient domain-BC operator: bitwise the run that set it before.
+  add_test(NAME late_viscosity_wall_fold
+           COMMAND ${Python_EXECUTABLE}
+                   ${CMAKE_CURRENT_SOURCE_DIR}/tests/python/test_late_viscosity_wall_fold.py
+           WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
+  set_tests_properties(late_viscosity_wall_fold PROPERTIES ENVIRONMENT "${_flow_py_env}"
+                       LABELS verify SKIP_RETURN_CODE 77)
   # Full viscous stress at large dt (doc/full_viscous_stress.md WO-3, G3 (ii) short form): the
   # rotating-core Stokes problem at mu ratio 100, D = 1e4: no growth as design Amendment A3 states it
   # (d_n = max|u^n - u^N| <= 2 d_0, d_{N-1} <= 1e-8 d_0). The full G3 set:

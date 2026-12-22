@@ -5334,6 +5334,7 @@ class Solver {
   int bcProfNb_[6] = {0, 0, 0, 0, 0, 0};  // buffer above can be rebuilt when the block is resized
   int bcProfRawNc_[6] = {0, 0, 0, 0, 0, 0};
   CCField bcDcorr_[3], bcBrhs_[3];        // implicit-diffusion face fold (per component)
+  double bcFoldMu_ = 0.0;                 // the mu_ that fold was built with; -1 = stale
   bool advect_ = true;  // momentum advection ON by default (user directive 2026-10-23)
   bool cutcellPressure_ = false, implicitFou_ = false;
   bool deferredCorr_ = true;  // deferred-correction advection (off = pure implicit FOU, 1st order)

@@ -178,6 +178,9 @@ void Solver<Grid>::stepStencils() {
        momStencilNonConst_) &&
       !implicitAdv())
     rebuildStencils();
+  // The wall fold of the constant-coefficient domain-BC operator bakes mu (not rho/dt).
+  if (dtDirty_ && geometryBuilt_ && hasBc_ && !Grid::collocated && bcFoldMu_ != mu_)
+    setupBcDiffusion();
   dtDirty_ = false;  // implicit-FOU rebuilds per Picard below (reads dt_ live) — clear either way
 }
 

@@ -382,9 +382,10 @@ void Solver<Grid>::applyVelocityBcAll(int fold, bool doOutflow) {
 template <class Grid>
 void Solver<Grid>::setupBcDiffusion() {
   B3 e{e_.x, e_.y, e_.z};
+  bcFoldMu_ = mu_;
   for (int c = 0; c < 3; ++c) {
-    Kokkos::deep_copy(bcDcorr_[c], 0.0);
-    Kokkos::deep_copy(bcBrhs_[c], 0.0);
+    Kokkos::deep_copy(CCExec(), bcDcorr_[c], 0.0);  // instance-scoped: stepStencils may call this
+    Kokkos::deep_copy(CCExec(), bcBrhs_[c], 0.0);
     for (int a = 0; a < 3; ++a) {
       // The fold uses the beta of the FACE's own axis (doc/anisotropic_metric.md §2/§4.1);
       // b_a == mu_ exactly on the isotropic path.

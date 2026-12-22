@@ -192,6 +192,7 @@ void Solver<Grid>::refreshUnitDerived() {
     if (!bcProfRaw_[face].empty())
       resampleBcProfile(face);
   }
+  bcFoldMu_ = -1.0;  // the wall fold bakes mu_ and bcVel_: rebuilt by stepStencils
   // rho/mu/dt all feed the momentum diagonal; a scale that moved after the operator was built
   // must rebuild it. (Only reachable on the physical path — the cell-unit path never calls
   // this, so no existing run gains a rebuild.)
