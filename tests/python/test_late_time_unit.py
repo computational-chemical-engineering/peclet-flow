@@ -1,0 +1,85 @@
+#!/usr/bin/env python
+"""In a physical domain, a stored field follows the time unit that the first set_dt fixes.
+
+The solver works in units of the cell, the first density and the first time step. A field that is
+converted once and stored before the first set_dt used to keep the unit in force then:
+  the wall velocity of a moving body (set_solid_from_scene before set_dt): sphere spinning at rest,
+      max|u| 88 instead of 0.69.
+
+Each case compares, bitwise in u, v, w, p on 16^3, a solver whose first set_dt comes late with one that
+calls set_dt first: same numbers, same kernels. Each case also requires a flow (max|u| > 0).
+
+Run: OMP_NUM_THREADS=4 PYTHONPATH=<build> python tests/python/test_late_time_unit.py
+Exit 0 pass, 1 fail, 77 skipped (no module).
+"""
+import sys
+
+import numpy as np
+
+try:
+    import peclet.flow as pf
+except ImportError:
+    print("SKIP: peclet.flow not importable")
+    sys.exit(77)
+
+N, STEPS, DT = 16, 30, 2.0 / 16**2
+
+
+def finish(s):
+    s.diagnostics.set_velocity_solver("gauss_seidel")
+    s.set_pressure_pcg(True, 200, 1e-10)
+    for _ in range(STEPS):
+        s.step()
+    return [np.asarray(a()) for a in (s.get_u, s.get_v, s.get_w)] + [np.asarray(s.get_field("p"))]
+
+
+def solver(dt_first, collocated=False):
+    s = (pf.SolverColocated if collocated else pf.Solver)((N, N, N), extent=(1.0,) * 3)
+    s.set_rho(1.0)
+    s.set_mu(1.0)
+    if dt_first:
+        s.set_dt(DT)
+    s.set_advection(False)
+    if collocated:
+        s.set_collocated_scheme("gauge-exact")
+    return s
+
+
+def spinning_sphere(dt_first, **args):
+    s = solver(dt_first, **args)
+    node_int = np.array([1, -1, -1], dtype=np.int32)
+    node_real = np.zeros(16)
+    node_real[0] = 0.27  # radius
+    node_real[14] = node_real[15] = 1.0
+    inst_int = np.array([0, -1], dtype=np.int32)
+    inst_real = np.zeros(17)
+    inst_real[:3] = 0.5  # center
+    inst_real[6] = inst_real[7] = 1.0
+    s.set_scene(node_int, node_real, inst_int, inst_real, periodic=True)
+    s.set_instance_motion(0, ang_vel=[0.0, 0.0, 3.0], center=[0.5] * 3)
+    s.set_solid_from_scene(cutcell_pressure=True)
+    s.set_dt(DT)
+    return finish(s)
+
+
+CASES = [
+    ("spinning sphere", spinning_sphere),
+    ("spinning sphere, collocated", lambda first: spinning_sphere(first, collocated=True)),
+]
+
+
+def main():
+    ok = True
+    for name, case in CASES:
+        a, r = case(False), case(True)
+        same = all(np.array_equal(x, y) for x, y in zip(a, r, strict=True))
+        va, vr = (max(np.max(np.abs(x)) for x in q[:3]) for q in (a, r))
+        ok &= same and vr > 0
+        print(f"{name:42s} max|u| {va:.6e} (reference {vr:.6e})  (bitwise)  "
+              f"{'ok' if same and vr > 0 else 'FAIL'}", flush=True)
+    print("PASS" if ok else "FAIL")
+    return 0 if ok else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())
