@@ -2,7 +2,7 @@
 /// @brief flow — SteadyStokes: the steady Stokes solve of a region with held data
 /// (an object beside the Solver, as AndersonAccelerator).
 ///
-/// set_region(cells) builds the region's unknowns (SteadyRegion), its operator K (SteadyOperator)
+/// set_region(mask) builds the region's unknowns (SteadyRegion), its operator K (SteadyOperator)
 /// and the block preconditioner (SteadyPreconditioner) once; solve(u, v, w, p) takes the held data
 /// (physical units, this rank's block) and returns the fields with the region's unknowns solved:
 /// FGMRES(m) right preconditioned on W K x = W b (W = 1/mu on the momentum rows, 1 on the
@@ -66,7 +66,7 @@ struct SteadyStokesResult {
   double seconds = 0.0;
   int floorSegments = 0;        // segments of D accepted at the 1e-13 S floor (rtol s_c below it)
   int noDataSegments = 0;       // segments off D (the extra segment included)
-  double pressureOffset = 0.0;  // p0, internal units
+  double pressureOffset = 0.0;  // p0, physical units
   std::vector<std::uint8_t> data;  // per segment: 1 = in D (a component with data)
   // Per segment (component id = SteadyRegion::componentIds; the extra segment last), internal
   // units:
@@ -147,14 +147,14 @@ SteadyStokes<Grid>::SteadyStokes(Solver<Grid>& solver) : s_(solver) {
 template <class Grid>
 const steady::SteadyRegion<Grid>& SteadyStokes<Grid>::region() const {
   if (!region_)
-    throw std::runtime_error("SteadyStokes: call set_region(cells) first");
+    throw std::runtime_error("SteadyStokes: call set_region(mask) first");
   return *region_;
 }
 
 template <class Grid>
 steady::SteadyPreconditioner<Grid>& SteadyStokes<Grid>::preconditioner() {
   if (!pc_)
-    throw std::runtime_error("SteadyStokes: call set_region(cells) first");
+    throw std::runtime_error("SteadyStokes: call set_region(mask) first");
   return *pc_;
 }
 
@@ -192,7 +192,8 @@ void SteadyStokes<Grid>::setSchurCycles(int k) {
   if (rebuildsPreconditioner())
     pc_->setCycles(k);  // validates k
   else if (k < 1 || k > steady::kSchurCyclesMax)
-    throw std::invalid_argument("SteadyStokes.set_schur_cycles: k must be in [1, 16]");
+    throw std::invalid_argument(
+        "SteadyStokes.diagnostics.set_schur_cycles: cycles must be in [1, 16]");
   schur_.cycles = k;
 }
 
@@ -400,8 +401,8 @@ template <class Grid>
 SteadyStokesResult SteadyStokes<Grid>::solve(Fields& f, const SteadyStokesParams& p) {
   const auto t0 = std::chrono::steady_clock::now();
   if (!region_)
-    throw std::runtime_error("SteadyStokes.solve: call set_region(cells) first");
-  region_->requireCurrent(s_, "SteadyStokes.solve", "call set_region(cells) again");
+    throw std::runtime_error("SteadyStokes.solve: call set_region(mask) first");
+  region_->requireCurrent(s_, "SteadyStokes.solve", "call set_region(mask) again");
   const std::size_t ni = (std::size_t)region_->block().inner();
   for (const auto& x : f)
     if (x.size() != ni)
@@ -412,7 +413,7 @@ SteadyStokesResult SteadyStokes<Grid>::solve(Fields& f, const SteadyStokesParams
   Fields z = f;
   double p0 = 0.0;
   toInternal(z, p0);
-  res.pressureOffset = p0;
+  res.pressureOffset = p0 * region_->access().units.pToPhys();
   const char* names[4] = {"u", "v", "w", "p"};
   for (int t = 0; t < 4; ++t)
     s_.scatterInner(s_.fieldView(names[t]), z[t]);

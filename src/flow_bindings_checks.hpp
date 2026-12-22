@@ -129,11 +129,11 @@ inline void scalarArgs(double diffusivity, const std::optional<int>& iters) {
   }
 }
 /// SteadyStokes.solve: rtol in (0, 1), at least one iteration, FGMRES(m) with m in [1, 63].
-inline void steadyStokesArgs(double rtol, int maxIterations, int restart) {
+inline void steadyStokesArgs(double rtol, int max_iter, int restart) {
   const char* who = "SteadyStokes.solve";
   require(std::isfinite(rtol) && rtol > 0.0 && rtol < 1.0, who, "rtol",
           "finite and in (0, 1) (dimensionless)", rtol);
-  count(who, "max_iterations", maxIterations, 1);
+  count(who, "max_iter", max_iter, 1);
   require(restart >= 1 && restart <= 63, who, "restart", "an integer in [1, 63]",
           static_cast<double>(restart));
 }

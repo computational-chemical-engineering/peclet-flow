@@ -56,6 +56,13 @@ struct BoundSteadyStokes final : peclet::flow::SteadyStokes<Grid>,
       : peclet::flow::SteadyStokes<Grid>(solver), s(solver) {}
   void release() noexcept override { peclet::core::python::destruct_bound_instance(this); }
   BoundSolver<Grid>& s;
+  SteadyStokesResult last;  // of the last solve, for diagnostics
+};
+
+// Its developer tier (SteadyStokes.diagnostics): a view, no state of its own, as Diagnostics<Grid>.
+template <class Grid>
+struct SteadyStokesDiagnostics {
+  BoundSteadyStokes<Grid>* t;
 };
 
 inline steady::SchurApproximation steady_schur(const std::string& name) {
@@ -371,11 +378,12 @@ inline void bindDiagnosticsSteady(C& cls) {
 inline void bind_steady_result(nb::module_& m) {
   using Res = peclet::flow::SteadyStokesResult;
   nb::class_<Res>(m, "SteadyStokesResult", "The outcome of one SteadyStokes.solve (read-only).")
-      .def_ro("converged", &Res::converged,
-              "every segment met its threshold; a component of floor_segments may be above rtol "
-              "(see rtol_met)")
+      .def_ro(
+          "converged", &Res::converged,
+          "every segment met its threshold; a component of num_floor_segments may be above rtol "
+          "(see rtol_met)")
       .def_ro("iterations", &Res::iterations, "FGMRES iterations done")
-      .def_ro("restarts", &Res::restarts, "FGMRES cycles begun after the first")
+      .def_ro("num_restarts", &Res::restarts, "FGMRES cycles begun after the first")
       .def_ro("residual", &Res::residual,
               "max over the components with data of ||W r||_c / ||W b||_c (last true residual)")
       .def_ro("rtol_met", &Res::rtolMet,
@@ -383,21 +391,21 @@ inline void bind_steady_result(nb::module_& m) {
       .def_ro("rtol_residual", &Res::rtolResidual,
               "residual over the components held to rtol (0 if there are none)")
       .def_ro("floor_residual", &Res::floorResidual,
-              "residual over the floor_segments (0 if there are none)")
+              "residual over the num_floor_segments components (0 if there are none)")
       .def_ro(
           "consistency", &Res::consistency,
           "largest relative net flux of the held data into a component; above rtol the solve is "
           "refused as 'inconsistent'")
       .def_ro("reason", &Res::reason, "'converged', 'max_iterations' or 'inconsistent'")
       .def_ro("seconds", &Res::seconds, "wall time of the solve on this rank")
-      .def_ro("floor_segments", &Res::floorSegments,
+      .def_ro("num_floor_segments", &Res::floorSegments,
               "number of components with data held to the 1e-13 ||W b|| floor instead of rtol")
-      .def_ro("no_data_segments", &Res::noDataSegments,
+      .def_ro("num_no_data_segments", &Res::noDataSegments,
               "segments without data (the extra velocity segment included)")
       .def_ro("pressure_offset", &Res::pressureOffset,
-              "p0 subtracted from the input pressure (internal units)")
+              "the mean gauge pressure subtracted from the input during the solve (physical units)")
       .def_prop_ro(
-          "data",
+          "has_data",
           [](const Res& r) {
             std::vector<bool> d;
             for (const std::uint8_t x : r.data)
@@ -405,15 +413,7 @@ inline void bind_steady_result(nb::module_& m) {
             return d;
           },
           "per component, then one entry for the faces next to no unknown pressure: True where the "
-          "right-hand side is not round-off")
-      .def_ro("data_norms", &Res::dataNorm,
-              "||W b|| per segment, internal units; segment = component_ids() of the unknown "
-              "pressures, the last one the velocity faces that belong to no component")
-      .def_ro("residual_norms", &Res::residualNorm,
-              "||W r|| per segment, the last true residual, internal units, ordered as data_norms "
-              "(empty when 'inconsistent')")
-      .def_ro("estimate", &Res::estimate, "Arnoldi residual estimate per iteration")
-      .def_ro("true_norm", &Res::trueNorm, "||W r|| at the end of every FGMRES cycle");
+          "right-hand side is not round-off");
 }
 
 template <class Grid>
@@ -431,12 +431,11 @@ inline void bind_steady_stokes_solve(nb::class_<BoundSteadyStokes<Grid>>& cls) {
           nb::arg("solver"), "SolverColocated: refused by name.")
       .def(
           "set_region",
-          [](T& t, nb::ndarray<std::uint8_t, nb::f_contig> cells) {
-            t.setRegion(
-                peclet::core::python::ndarray_to_vector<std::uint8_t>(nb::ndarray<>(cells)));
+          [](T& t, nb::ndarray<std::uint8_t, nb::f_contig> mask) {
+            t.setRegion(peclet::core::python::ndarray_to_vector<std::uint8_t>(nb::ndarray<>(mask)));
           },
-          nb::arg("cells"),
-          "cells: uint8 (nx, ny, nz) mask of this rank's block, nonzero = in the region. A "
+          nb::arg("mask"),
+          "mask: uint8 (nx, ny, nz) mask of this rank's block, nonzero = in the region. A "
           "velocity "
           "is unknown when both cells of its face are in the region and it is not solid. Builds "
           "the "
@@ -446,20 +445,21 @@ inline void bind_steady_stokes_solve(nb::class_<BoundSteadyStokes<Grid>>& cls) {
           "solve",
           [](T& t, nb::ndarray<double, nb::f_contig> u, nb::ndarray<double, nb::f_contig> v,
              nb::ndarray<double, nb::f_contig> w, nb::ndarray<double, nb::f_contig> p, double rtol,
-             int maxIterations, int restart) {
-            chk::steadyStokesArgs(rtol, maxIterations, restart);
+             int max_iter, int restart) {
+            chk::steadyStokesArgs(rtol, max_iter, restart);
             typename T::Fields f{grid_in(u), grid_in(v), grid_in(w), grid_in(p)};
             peclet::flow::SteadyStokesParams prm;
             prm.rtol = rtol;
-            prm.maxIterations = maxIterations;
+            prm.maxIterations = max_iter;
             prm.restart = restart;
-            const peclet::flow::SteadyStokesResult res = t.solve(f, prm);
+            t.last = {};  // a throw leaves no norms of an earlier solve
+            t.last = t.solve(f, prm);
             return nb::make_tuple(field_out(t.s, std::move(f[0])), field_out(t.s, std::move(f[1])),
                                   field_out(t.s, std::move(f[2])), field_out(t.s, std::move(f[3])),
-                                  res);
+                                  t.last);
           },
           nb::arg("u"), nb::arg("v"), nb::arg("w"), nb::arg("p"), nb::arg("rtol") = 1e-10,
-          nb::arg("max_iterations") = 400, nb::arg("restart") = 40,
+          nb::arg("max_iter") = 400, nb::arg("restart") = 40,
           "Solve the region with everything else held at the input. In and out: (nx, ny, nz) "
           "arrays "
           "in physical units, as get_u() and get_p(); returns (u, v, w, p, result), held entries "
@@ -484,7 +484,7 @@ inline void bind_steady_stokes_queries(nb::class_<BoundSteadyStokes<Grid>>& cls)
          "num_components", [](const T& t) { return t.region().numComponents(); },
          "Connected components of the region's unknown pressures.")
       .def(
-          "gauge_cells",
+          "get_gauge_cells",
           [](const T& t) {
             std::vector<std::int64_t> g;
             for (double v : t.region().gaugeCells())
@@ -493,13 +493,13 @@ inline void bind_steady_stokes_queries(nb::class_<BoundSteadyStokes<Grid>>& cls)
           },
           "Global flat index (x + NX (y + NY z)) of each component's gauge cell.")
       .def(
-          "component_ids",
+          "get_component_ids",
           [](const T& t) {
             return steady_inner_out<std::int32_t>(t.region().block(), t.region().componentIds());
           },
           "int32 (nx, ny, nz): component id of an unknown pressure, -1 elsewhere.")
       .def(
-          "unknown_masks",
+          "get_unknown_masks",
           [](const T& t) {
             const auto& r = t.region();
             const auto& b = r.block();
@@ -509,74 +509,124 @@ inline void bind_steady_stokes_queries(nb::class_<BoundSteadyStokes<Grid>>& cls)
                                   steady_inner_out<std::uint8_t>(b, r.unknownCells()));
           },
           "(u, v, w, p) uint8 (nx, ny, nz): 1 = unknown; p: 2 = gauge.")
-      .def(
-          "set_schur_approximation",
-          [](T& t, const std::string& name) { t.setSchurApproximation(steady_schur(name)); },
-          nb::arg("approximation"),
-          "'darcy' (default: the pressure multigrid on face weights probed from the velocity "
-          "block, plus a diagonal term) or 'simple' (the weights without the probe, for "
-          "comparison). After set_region a change rebuilds the weights. Collective under MPI.")
-      .def(
-          "set_schur_cycles", [](T& t, int k) { t.setSchurCycles(k); }, nb::arg("k"),
-          "k FCG iterations of the Schur block's pressure multigrid (1 <= k <= 16, default 8; 1 = "
-          "one V-cycle; k >= 2 a fixed count, no stop decision). Collective under MPI.")
       .def_prop_ro(
-          "probe_cycles",
-          [](T& t) {
-            const auto& c = t.preconditioner().probeInfo().cycles;
-            return std::vector<int>(c.begin(), c.end());
-          },
-          "V-cycles of the set-up probe solve per velocity component (0 for 'simple').")
-      .def_prop_ro(
-          "probe_residual",
-          [](T& t) {
-            const auto& c = t.preconditioner().probeInfo().residual;
-            return std::vector<double>(c.begin(), c.end());
-          },
-          "max|r|/max|b| of the probe solve at exit per velocity component (-1 for 'simple').");
+          "diagnostics", [](T& t) { return SteadyStokesDiagnostics<Grid>{&t}; },
+          nb::keep_alive<0, 1>(),
+          "The developer tier of this object: tuning of the preconditioner, its set-up record, and "
+          "the raw norms of the last solve. Not needed to solve a case.");
 }
 
-// SteadyStokes' pocket deflation: the setter and the set-up record.
+// SteadyStokes.diagnostics: tuning of the Schur block.
 template <class Grid>
-inline void bind_steady_stokes_deflation(nb::class_<BoundSteadyStokes<Grid>>& cls) {
-  using T = BoundSteadyStokes<Grid>;
+inline void bind_steady_stokes_tuning(nb::class_<SteadyStokesDiagnostics<Grid>>& cls) {
+  using D = SteadyStokesDiagnostics<Grid>;
   cls.def(
-         "set_schur_deflation", [](T& t, double theta) { t.setSchurDeflation(theta); },
-         nb::arg("theta"),
-         "Pocket deflation of the pressure block at threshold theta: cells joined by faces "
-         "stronger than theta form pieces; a piece other than the one that holds its component's "
-         "gauge cell is a pocket, solved exactly beside the V-cycle. 0 <= theta <= 1, default 0.1; "
-         "0 = off. Raises if one group exceeds 4096 pockets (lower theta). After set_region a "
-         "change rebuilds it. Collective under MPI.")
+         "set_schur_approximation",
+         [](D& d, const std::string& name) { d.t->setSchurApproximation(steady_schur(name)); },
+         nb::arg("approximation"),
+         "'darcy' (default: the pressure multigrid on face weights probed from the velocity "
+         "block, plus a diagonal term) or 'simple' (the weights without the probe, for "
+         "comparison). After set_region a change rebuilds the weights. Collective under MPI.")
+      .def(
+          "set_schur_cycles", [](D& d, int cycles) { d.t->setSchurCycles(cycles); },
+          nb::arg("cycles"),
+          "FCG iterations of the Schur block's pressure multigrid (1 to 16, default 8; 1 = one "
+          "V-cycle; from 2 on a fixed count, no stop decision). Collective under MPI.")
+      .def(
+          "set_schur_deflation", [](D& d, double threshold) { d.t->setSchurDeflation(threshold); },
+          nb::arg("threshold"),
+          "Pocket deflation of the pressure block: cells joined by faces stronger than the "
+          "threshold (relative to the smaller diagonal of its two cells) form pieces; a piece "
+          "other than the one that holds its component's gauge cell is a pocket, solved exactly "
+          "beside the V-cycle. 0 to 1, default 0.1; 0 = off. Raises if one group exceeds 4096 "
+          "pockets (lower the threshold). After set_region a change rebuilds it. Collective under "
+          "MPI.");
+}
+
+// SteadyStokes.diagnostics: the preconditioner's set-up record.
+template <class Grid>
+inline void bind_steady_stokes_setup(nb::class_<SteadyStokesDiagnostics<Grid>>& cls) {
+  using D = SteadyStokesDiagnostics<Grid>;
+  cls.def_prop_ro(
+         "probe_cycles",
+         [](const D& d) {
+           const auto& c = d.t->preconditioner().probeInfo().cycles;
+           return std::vector<int>(c.begin(), c.end());
+         },
+         "V-cycles of the set-up probe solve per velocity component (0 for 'simple').")
       .def_prop_ro(
-          "deflation_pockets", [](T& t) { return t.preconditioner().deflationInfo().pockets; },
-          "Pockets m_c of the deflation (0 when off).")
+          "probe_residual",
+          [](const D& d) {
+            const auto& c = d.t->preconditioner().probeInfo().residual;
+            return std::vector<double>(c.begin(), c.end());
+          },
+          "max|r|/max|b| of the probe solve at exit per velocity component (-1 for 'simple').")
       .def_prop_ro(
-          "deflation_cells", [](T& t) { return t.preconditioner().deflationInfo().cells; },
+          "num_deflation_pockets",
+          [](const D& d) { return d.t->preconditioner().deflationInfo().pockets; },
+          "Pockets of the deflation (0 when off).")
+      .def_prop_ro(
+          "num_deflation_cells",
+          [](const D& d) { return d.t->preconditioner().deflationInfo().cells; },
           "Unknown pressure cells in the pockets (global; 0 when off).")
       .def_prop_ro(
-          "deflation_group_max", [](T& t) { return t.preconditioner().deflationInfo().groupMax; },
+          "deflation_group_max",
+          [](const D& d) { return d.t->preconditioner().deflationInfo().groupMax; },
           "Pockets of the largest coarse group (0 when off).")
       .def_prop_ro(
-          "inner_breakdowns", [](T& t) { return t.preconditioner().deflationInfo().breakdowns; },
+          "num_inner_breakdowns",
+          [](const D& d) { return d.t->preconditioner().deflationInfo().breakdowns; },
           "Deflated FCG iterations stopped at p^T L_P p <= 0 since set_region.");
 }
 
+// SteadyStokes.diagnostics: the raw norms of the last solve, W = 1/mu on the momentum rows.
 template <class Grid>
-inline void bind_steady_stokes(nb::module_& m, const char* name) {
+inline void bind_steady_stokes_norms(nb::class_<SteadyStokesDiagnostics<Grid>>& cls) {
+  using D = SteadyStokesDiagnostics<Grid>;
+  cls.def_prop_ro(
+         "data_norms", [](const D& d) { return d.t->last.dataNorm; },
+         "||W b|| of the last solve per segment, internal units; segment = get_component_ids() of "
+         "the unknown pressures, the last one the velocity faces that belong to no component "
+         "(empty before the first solve)")
+      .def_prop_ro(
+          "residual_norms", [](const D& d) { return d.t->last.residualNorm; },
+          "||W r|| of the last solve per segment, the last true residual, internal units, ordered "
+          "as data_norms (empty when 'inconsistent')")
+      .def_prop_ro(
+          "estimate", [](const D& d) { return d.t->last.estimate; },
+          "Arnoldi residual estimate per iteration of the last solve, internal units")
+      .def_prop_ro(
+          "true_norm", [](const D& d) { return d.t->last.trueNorm; },
+          "||W r|| at the end of every FGMRES cycle of the last solve, internal units");
+}
+
+template <class Grid>
+inline void bind_steady_stokes_diagnostics(nb::module_& m, const char* name) {
+  nb::class_<SteadyStokesDiagnostics<Grid>> cls(
+      m, name,
+      "Developer tier of a SteadyStokes, reached as `st.diagnostics`: tuning of the "
+      "preconditioner (it changes the iterations, not the equations), its set-up record, and the "
+      "raw norms of the last solve in internal units.");
+  bind_steady_stokes_tuning<Grid>(cls);
+  bind_steady_stokes_setup<Grid>(cls);
+  bind_steady_stokes_norms<Grid>(cls);
+}
+
+template <class Grid>
+inline void bind_steady_stokes(nb::module_& m, const char* name, const char* diag_name) {
   bind_steady_result(m);
+  bind_steady_stokes_diagnostics<Grid>(m, diag_name);
   nb::class_<BoundSteadyStokes<Grid>> cls(
       m, name,
       "Direct solve of the steady Stokes equations of a Solver (those step() is stationary for), "
       "on the periodic box or on a region of it: every velocity and pressure outside the region's "
-      "unknowns is held at its input value. set_region(cells), then solve(u, v, w, p) any number "
+      "unknowns is held at its input value. set_region(mask), then solve(u, v, w, p) any number "
       "of times. Scope: the staggered Solver, cut-cell pressure, set_advection(False), single "
       "phase, constant rho and mu, a periodic box, static geometry; the rest raises by name. "
       "Guide: doc/steady_stokes.md. New and unreleased: names may change before the first "
       "release.");
   bind_steady_stokes_solve<Grid>(cls);
   bind_steady_stokes_queries<Grid>(cls);
-  bind_steady_stokes_deflation<Grid>(cls);
 }
 
 template <class Grid>

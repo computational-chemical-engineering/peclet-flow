@@ -212,7 +212,7 @@ def stale(sdf):
         st.set_region(region())
         out = st.solve(*z)
         change(s)
-        refused = T.raises(lambda: st.solve(*z), "changed since the region was set; call set_region(cells) again")
+        refused = T.raises(lambda: st.solve(*z), "changed since the region was set; call set_region(mask) again")
         T.check(out[4].converged and umax(out) > FLOWS and refused, f"stale: {name} after set_region is refused by name")
     s = make_plain(sdf)
     pf.SteadyStokes(s).set_region(region())
@@ -270,14 +270,14 @@ def setters(sdf):
     st = pf.SteadyStokes(s)
     st.set_region(region())
     s.set_solid(F(sdf + 0.32 * H), cutcell_pressure=True)
-    st.set_schur_deflation(0.05)
-    st.set_schur_cycles(4)
-    st.set_schur_approximation("simple")
-    T.check(T.raises(lambda: st.solve(*z), "call set_region(cells) first"),
+    st.diagnostics.set_schur_deflation(0.05)
+    st.diagnostics.set_schur_cycles(4)
+    st.diagnostics.set_schur_approximation("simple")
+    T.check(T.raises(lambda: st.solve(*z), "call set_region(mask) first"),
             "setters: on a stale region they drop it, solve asks for set_region")
-    st.set_schur_deflation(0.1)
-    st.set_schur_cycles(8)
-    st.set_schur_approximation("darcy")
+    st.diagnostics.set_schur_deflation(0.1)
+    st.diagnostics.set_schur_cycles(8)
+    st.diagnostics.set_schur_approximation("darcy")
     out = []
     for q in (st, pf.SteadyStokes(make_smaller(sdf))):
         q.set_region(region())
@@ -296,7 +296,7 @@ def inconsistent(sdf):
     r = out[4]
     print(f"  data: consistency {r.consistency:.2e}, reason {r.reason}")
     T.check(r.reason == "inconsistent" and not r.converged and not r.rtol_met and r.iterations == 0
-            and len(r.residual_norms) == 0 and len(r.data_norms) == st.num_components + 1
+            and len(st.diagnostics.residual_norms) == 0 and len(st.diagnostics.data_norms) == st.num_components + 1
             and all(np.array_equal(np.asarray(a), b) for a, b in zip(out[:4], z)),
             "data: an unbalanced right-hand side is refused, the input comes back")
 
@@ -318,11 +318,11 @@ def strength(sdf):
         one = pf.SteadyStokes(s)
         one.set_region(F(cells, np.uint8))
         alone = one.solve(*z, rtol=1e-12)
-        unk = [np.asarray(m) == 1 for m in one.unknown_masks()[:3]]
+        unk = [np.asarray(m) == 1 for m in one.get_unknown_masks()[:3]]
         d = max(float(np.abs(np.asarray(out[t]) - np.asarray(alone[t]))[unk[t]].max()) for t in range(3))
         err.append(d / max(float(np.abs(np.asarray(alone[t])[unk[t]]).max()) for t in range(3)))
     r = out[4]
-    print(f"  strength 1 : {weak:g}: iterations {r.iterations}, {r.reason}, floor {r.floor_segments}, velocity error "
+    print(f"  strength 1 : {weak:g}: iterations {r.iterations}, {r.reason}, floor {r.num_floor_segments}, velocity error "
           f"strong {err[0]:.2e}, weak {err[1]:.2e}")
     T.check(r.converged and max(err) <= 1e-9, "strength: each component to 1e-9 of its own velocity")
 

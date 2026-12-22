@@ -61,7 +61,8 @@ using PocketIds = Kokkos::View<int*, CCMem>;
 // theta in [0, 1] (0 = off); refuses by name otherwise.
 inline void checkDeflation(double theta) {
   if (!(theta >= 0.0 && theta <= 1.0))
-    throw std::invalid_argument("SteadyStokes.set_schur_deflation: theta must be in [0, 1]");
+    throw std::invalid_argument(
+        "SteadyStokes.diagnostics.set_schur_deflation: threshold must be in [0, 1]");
 }
 
 // What the pockets are built from (all padded fields with valid ghosts, unless noted).
@@ -437,8 +438,9 @@ inline void CoarseGroups::group(int m, const std::vector<PocketFace>& faces) {
     slot_[(std::size_t)a] = (int)members_[(std::size_t)g].size();
     members_[(std::size_t)g].push_back(a);
     if ((int)members_[(std::size_t)g].size() > kMaxGroup)
-      throw std::runtime_error("SteadyStokes.set_schur_deflation: a pocket group exceeds " +
-                               std::to_string(kMaxGroup) + " pockets; lower theta");
+      throw std::runtime_error(
+          "SteadyStokes.diagnostics.set_schur_deflation: a pocket group exceeds " +
+          std::to_string(kMaxGroup) + " pockets; lower the threshold");
   }
 }
 
@@ -450,7 +452,8 @@ inline void CoarseGroups::factor(std::vector<double>& a, int s) {
       d -= a[(std::size_t)j * s + k] * a[(std::size_t)j * s + k];
     if (!(d > 0.0))
       throw std::runtime_error(
-          "SteadyStokes.set_schur_deflation: the pocket coarse matrix is not positive definite");
+          "SteadyStokes.diagnostics.set_schur_deflation: the pocket coarse matrix is not positive "
+          "definite");
     const double ljj = std::sqrt(d);
     a[(std::size_t)j * s + j] = ljj;
     for (int i = j + 1; i < s; ++i) {

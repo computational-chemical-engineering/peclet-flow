@@ -354,7 +354,8 @@ void SteadyPreconditioner<Grid>::setSchur(SchurApproximation a) {
 template <class Grid>
 void SteadyPreconditioner<Grid>::setCycles(int k) {
   if (k < 1 || k > kSchurCyclesMax)
-    throw std::invalid_argument("SteadyStokes.set_schur_cycles: k must be in [1, 16]");
+    throw std::invalid_argument(
+        "SteadyStokes.diagnostics.set_schur_cycles: cycles must be in [1, 16]");
   cycles_ = k;
   allocateScratch();
 }

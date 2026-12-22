@@ -242,8 +242,8 @@ def g31_g34(s, sdf):
     out = st.solve(*z, rtol=1e-12)
     res = out[4]
     print(f"  direct: components {st.num_components}, iterations {res.iterations}, restarts "
-          f"{res.restarts}, residual {res.residual:.2e}, consistency {res.consistency:.2e}, floor "
-          f"{res.floor_segments}, reason {res.reason}, {res.seconds:.2f} s", flush=True)
+          f"{res.num_restarts}, residual {res.residual:.2e}, consistency {res.consistency:.2e}, floor "
+          f"{res.num_floor_segments}, reason {res.reason}, {res.seconds:.2f} s", flush=True)
     entries = probe_k(s)
     ref = reference(s, h, z, entries)
     eu, ep = block_err(out[:4], ref, (0, 1, 2)), block_err(out[:4], ref, (3,))
@@ -253,10 +253,10 @@ def g31_g34(s, sdf):
     again = st.solve(*z, rtol=1e-12)
     check(all(np.array_equal(np.asarray(a), np.asarray(b)) for a, b in zip(out[:4], again[:4]))
           and again[4].iterations == res.iterations, "rerun: a second solve is bitwise the first")
-    print(f"  probe: cycles {st.probe_cycles}, residual "
-          f"{[f'{x:.1e}' for x in st.probe_residual]}", flush=True)
-    st.set_schur_approximation("simple")
-    rm = st.solve(*z, rtol=1e-12, max_iterations=400)[4]
+    print(f"  probe: cycles {st.diagnostics.probe_cycles}, residual "
+          f"{[f'{x:.1e}' for x in st.diagnostics.probe_residual]}", flush=True)
+    st.diagnostics.set_schur_approximation("simple")
+    rm = st.solve(*z, rtol=1e-12, max_iter=400)[4]
     print(f"  INFO simple arm: iterations {rm.iterations}, reason {rm.reason}", flush=True)
     return h, z, entries, ref, cells
 
@@ -433,16 +433,16 @@ def gt3b(h, entries):
 def gt3b_solve(s, cells, z, ref):
     """The ball solve with pocket deflation at (0.1, 8): spsolve to 1e-9 in <= 60 iterations, a rerun bitwise."""
     st = pf.SteadyStokes(s)
-    st.set_schur_deflation(0.1)
-    st.set_schur_cycles(8)
+    st.diagnostics.set_schur_deflation(0.1)
+    st.diagnostics.set_schur_cycles(8)
     st.set_region(np.asfortranarray(cells))
     out = st.solve(*z, rtol=1e-12)
     res = out[4]
     eu, ep = block_err(out[:4], ref, (0, 1, 2)), block_err(out[:4], ref, (3,))
     again = st.solve(*z, rtol=1e-12)
     bit = all(np.array_equal(np.asarray(a), np.asarray(b)) for a, b in zip(out[:4], again[:4]))
-    print(f"  pockets: ball solve (0.1, 8): iterations {res.iterations}, pockets {st.deflation_pockets}, error "
-          f"velocity {eu:.2e}, pressure {ep:.2e}, rerun bitwise {bit}, breakdowns {st.inner_breakdowns}", flush=True)
+    print(f"  pockets: ball solve (0.1, 8): iterations {res.iterations}, pockets {st.diagnostics.num_deflation_pockets}, error "
+          f"velocity {eu:.2e}, pressure {ep:.2e}, rerun bitwise {bit}, breakdowns {st.diagnostics.num_inner_breakdowns}", flush=True)
     check(res.converged and res.iterations <= 60 and eu <= 1e-9 and ep <= 1e-9 and bit
           and again[4].iterations == res.iterations, "pockets: deflated solve = spsolve(K) to 1e-9 in <= 60, bitwise")
 
@@ -458,7 +458,7 @@ def g32(s, sdf):
     for cells in (both, a, b):
         st = pf.SteadyStokes(s)
         st.set_region(np.asfortranarray(cells))
-        outs.append((st.solve(*z, rtol=1e-12), [np.asarray(m) == 1 for m in st.unknown_masks()]))
+        outs.append((st.solve(*z, rtol=1e-12), [np.asarray(m) == 1 for m in st.get_unknown_masks()]))
     # each alone vs the combined mask, on the alone region's unknowns
     err = 0.0
     for k in (1, 2):
@@ -496,10 +496,12 @@ def floor_report(s, sdf):
     for q in z:
         q[10:] *= tiny                                  # the held data of the second ball
     st = pf.SteadyStokes(s)
-    st.set_schur_cycles(2)  # at k = 8 this solve stalls at 3e-13 S (net-sum round-off per component)
+    st.diagnostics.set_schur_cycles(2)  # at k = 8 this solve stalls at 3e-13 S (net-sum round-off per component)
     st.set_region(both)
     out = st.solve(*z, rtol=rtol)
     res = out[4]
+    bn, rn = np.array(st.diagnostics.data_norms), np.array(st.diagnostics.residual_norms)
+    true_norm = st.diagnostics.true_norm[-1]
     nr, sc, total = component_residuals(s, h, z, out[:4])
     data = sc > 1e-13 * total
     floor = data & (rtol * sc < 1e-13 * total)
@@ -507,21 +509,20 @@ def floor_report(s, sdf):
     want = (rel[data & ~floor].max(initial=0.0), rel[floor].max(initial=0.0))
     st.set_region(np.asfortranarray(b))
     alone = st.solve(*z, rtol=rtol)[4]
-    print(f"  floor report: components {len(sc)}, floor {res.floor_segments} (numpy {int(floor.sum())}), rtol residual "
+    print(f"  floor report: components {len(sc)}, floor {res.num_floor_segments} (numpy {int(floor.sum())}), rtol residual "
           f"{res.rtol_residual:.3e} ({want[0]:.3e}), floor residual {res.floor_residual:.3e} ({want[1]:.3e}), "
           f"rtol_met {res.rtol_met}, reason {res.reason}, iterations {res.iterations}; second ball alone: "
-          f"floor {alone.floor_segments}, rtol_met {alone.rtol_met}, residual {alone.residual:.3e}", flush=True)
-    check(res.converged and not res.rtol_met and res.floor_segments == int(floor.sum()) >= 1
+          f"floor {alone.num_floor_segments}, rtol_met {alone.rtol_met}, residual {alone.residual:.3e}", flush=True)
+    check(res.converged and not res.rtol_met and res.num_floor_segments == int(floor.sum()) >= 1
           and res.rtol_residual <= rtol < res.floor_residual
           and res.residual == max(res.rtol_residual, res.floor_residual)
           and abs(res.rtol_residual - want[0]) <= 1e-2 * want[0]
           and abs(res.floor_residual - want[1]) <= 1e-2 * want[1],
           "floor report: a floor-accepted component is not rtol_met, class residuals = numpy's (1e-2)")
-    bn, rn = np.array(res.data_norms), np.array(res.residual_norms)
     check(len(bn) == len(rn) == len(sc) + 1 and np.all(np.abs(bn[:-1] - sc) <= 1e-12 * total)
-          and np.all(np.abs(rn[:-1] - nr) <= 1e-2 * nr) and abs(np.linalg.norm(rn) / res.true_norm[-1] - 1.0) <= 1e-12,
+          and np.all(np.abs(rn[:-1] - nr) <= 1e-2 * nr) and abs(np.linalg.norm(rn) / true_norm - 1.0) <= 1e-12,
           "norms: data_norms and residual_norms per segment = numpy's, their total = true_norm")
-    check(alone.converged and alone.rtol_met and alone.floor_segments == 0 and alone.floor_residual == 0.0
+    check(alone.converged and alone.rtol_met and alone.num_floor_segments == 0 and alone.floor_residual == 0.0
           and alone.rtol_residual == alone.residual, "floor report: the same component alone meets rtol, no floor segment")
 
 
@@ -532,13 +533,17 @@ def zero_data(s, cells):
     rng = np.random.default_rng(5)
     p_held = 0.7
     z = [np.asfortranarray(np.where(np.asarray(m) == 1, rng.standard_normal((N, N, N)), v))
-         for m, v in zip(st.unknown_masks(), (0.0, 0.0, 0.0, p_held))]
+         for m, v in zip(st.get_unknown_masks(), (0.0, 0.0, 0.0, p_held))]
+    before = st.diagnostics.data_norms
     out = st.solve(*z)
+    check(before == [] and len(st.diagnostics.data_norms) == st.num_components + 1,
+          "zero data: diagnostics hold the norms of the last solve, none before it")
     umax = max(float(np.abs(np.asarray(q)).max()) for q in out[:3])
     perr = float(np.abs(np.asarray(out[3]) - p_held).max())
     print(f"  zero data: {out[4].reason}, iterations {out[4].iterations}, max|u| {umax:.2e}, pressure error {perr:.2e}")
     check(out[4].converged and out[4].rtol_met and out[4].iterations == 0 and umax == 0.0 and perr <= 1e-14,
           "zero data: returns u = 0, p = the held pressure on the unknowns")
+    check(abs(out[4].pressure_offset - p_held) <= 1e-14, "zero data: pressure_offset is the held pressure, physical units")
 
 
 def caught_throw(sdf):
@@ -550,7 +555,7 @@ def caught_throw(sdf):
     st = pf.SteadyStokes(s)
     st.set_region(cells)
     ref = st.solve(*z)
-    threw = raises(lambda: st.set_schur_deflation(0.2), "lower theta")
+    threw = raises(lambda: st.diagnostics.set_schur_deflation(0.2), "lower the threshold")
     again = st.solve(*z)
     same = all(np.array_equal(np.asarray(a), np.asarray(b)) for a, b in zip(ref[:4], again[:4]))
     umax = max(float(np.abs(np.asarray(q)).max()) for q in ref[:3])
@@ -558,11 +563,11 @@ def caught_throw(sdf):
     check(threw and ref[4].converged and umax > 1e-3 * 1e-3 * L * L / MU and same,
           "failed set-up: set_schur_deflation that throws leaves the previous state usable, bitwise")
     fresh = pf.SteadyStokes(s)
-    fresh.set_schur_deflation(0.2)
-    threw = raises(lambda: fresh.set_region(cells), "lower theta")
-    check(threw and raises(lambda: fresh.solve(*z), "call set_region(cells) first"),
+    fresh.diagnostics.set_schur_deflation(0.2)
+    threw = raises(lambda: fresh.set_region(cells), "lower the threshold")
+    check(threw and raises(lambda: fresh.solve(*z), "call set_region(mask) first"),
           "failed set-up: set_region that throws leaves no region: solve asks for set_region")
-    fresh.set_schur_deflation(0.1)
+    fresh.diagnostics.set_schur_deflation(0.1)
     fresh.set_region(cells)
     out = fresh.solve(*z)
     check(all(np.array_equal(np.asarray(a), np.asarray(b)) for a, b in zip(ref[:4], out[:4])),
