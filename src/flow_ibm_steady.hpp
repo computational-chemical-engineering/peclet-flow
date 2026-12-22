@@ -28,6 +28,9 @@ void Solver<Grid>::steadyRequireScope(const char* who) const {
   const char* const plain =
       "the plain cut-cell projection only (ghost projection / fluid-only constraint)";
   const char* const source = "no phase change or divergence source";
+  bool forceClosure = false;
+  for (const auto& cl : closures_)
+    forceClosure |= cl.outName == "force_x" || cl.outName == "force_y" || cl.outName == "force_z";
   const struct {
     bool refused;
     const char* why;
@@ -50,6 +53,12 @@ void Solver<Grid>::steadyRequireScope(const char* who) const {
       {fluidOnlyMode_ != 0, plain},
       {!incremental_, "the incremental pressure scheme only"},
       {hasMovingInstance(), "static geometry only"},
+      {sceneDirty_,
+       "an instance transform changed since the last geometry build: call rebuild_geometry() "
+       "first"},
+      {forceClosure,
+       "static cell forces only: a property model or table (set_property_model / "
+       "set_property_table) writes a cell force, and only step() evaluates it"},
       {pcEnabled_, source},
       {pcHasUser_, source},
       {superficialAxis_ >= 0, "not with set_superficial_velocity"},

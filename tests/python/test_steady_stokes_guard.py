@@ -228,6 +228,32 @@ def stale(sdf):
     T.check(again[4].converged and umax(first) > FLOWS and same(first, again), "stale: a step in scope changes nothing, bitwise")
 
 
+def force_from_model(s):
+    s.add_field("T")
+    s.set_property_model("force_x", "linear", "T", [0.0, 1.0])
+
+
+def outside_scope(sdf):
+    """States whose force or geometry only step() or a rebuild brings up to date: every entry point refuses them by name."""
+    z = held()
+    for name, make, change, word in (
+        ("a force written by a property model", make_plain, force_from_model, "static cell forces only"),
+        ("a transform without rebuild_geometry", make_scene, lambda s: s.set_instance_transform(0, [0.52, 0.5, 0.5]), "rebuild_geometry() first"),
+    ):
+        s = make(sdf)
+        st = pf.SteadyStokes(s)
+        st.set_region(region())
+        good = st.solve(*z)
+        s.diagnostics.steady_residual(*z)
+        change(s)
+        # solve first: a refused set_region drops the region. A moved instance already counts as a changed geometry there.
+        refused = [T.raises(lambda: st.solve(*z), word) or T.raises(lambda: st.solve(*z), "changed since the region was set")]
+        calls = (lambda: st.set_region(region()), lambda: pf.SteadyStokes(s), lambda: s.diagnostics.steady_residual(*z))
+        refused += [T.raises(c, word) for c in calls]
+        T.check(good[4].converged and umax(good) > FLOWS and all(refused),
+                f"scope: {name} is refused by name (solve, set_region, new object, steady_residual: {refused})")
+
+
 def same(a, b):
     return all(np.array_equal(np.asarray(x), np.asarray(y)) for x, y in zip(a[:4], b[:4]))
 
@@ -351,6 +377,7 @@ def main():
     sdf = T.spheres_sdf()
     stale(sdf)
     cured(sdf)
+    outside_scope(sdf)
     setters(sdf)
     inconsistent(sdf)
     strength(sdf)
