@@ -391,6 +391,14 @@ if(PECLET_FLOW_BUILD_TESTS)
                WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
       set_tests_properties(scalar_cutcell_stale_mpi_np${_np} PROPERTIES ENVIRONMENT "${_flow_py_env}"
                            LABELS verify PROCESSORS ${_np} SKIP_RETURN_CODE 77)
+      # A conjugate body keeps its solid material after a rebalance, also when a block keeps its size and
+      # moves (before the fix: solid mass 26 % off).
+      add_test(NAME scalar_cutcell_body_mpi_np${_np}
+               COMMAND ${MPIEXEC_EXECUTABLE} -np ${_np} ${MPIEXEC_PREFLAGS} ${Python_EXECUTABLE}
+                       ${CMAKE_CURRENT_SOURCE_DIR}/tests/python/test_scalar_cutcell_body_mpi.py
+               WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
+      set_tests_properties(scalar_cutcell_body_mpi_np${_np} PROPERTIES ENVIRONMENT "${_flow_py_env}"
+                           LABELS verify PROCESSORS ${_np} SKIP_RETURN_CODE 77)
     endforeach()
   endif()
   # The per-cell body force and drag coefficient are placed where the velocity lives (face mean on
