@@ -552,7 +552,7 @@ first line of the `advanceScalars` loop, and the 12 state hashes are the gate.
     `scalar_facets()['flux'] == 0` exactly; it must be 0 (not for an insulating wall, where a lost facet does no harm).
     *Avoid it there:* move the body, or the
     origin, by 1e-6 of a cell. Now a sample within 1e-9 h of the wall is solid, and `inactive_facet_area` in the
-    census must be 0 (it warns once).
+    census stays below 1e-6 of the wall (else it warns once).
   - **Solids one cell thick are not supported for scalars with flow.** The flow leaks through a one-cell plate whose
     walls do not reach past its faces; within 1e-9 h of them the scalar also drops that flux and c = 1 is not preserved next to the plate
     (the total mass is). Use two cells or more; census `guarded_flux` warns once above 1e-6.

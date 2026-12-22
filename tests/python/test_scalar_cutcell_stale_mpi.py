@@ -2,7 +2,7 @@
 
 The operator arrays of a cut-cell scalar (per facet, per cell) belong to the geometry and the block they
 were built for. After redistribute() / rebalance_by_weights() or a new set_solid, and before the next
-advance or steady solve, a read-out must refuse. Before the fix (found by session vof, 2026-12-22) at
+advance or steady solve, a read-out must refuse. Before the fix (2026-12-22) at
 np = 2 scalar_wall_flux returned 21.18 instead of 12.10 and the heap was corrupted (read/write past the
 old facet arrays; 'free(): invalid pointer' at exit).
 

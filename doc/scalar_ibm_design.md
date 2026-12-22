@@ -1466,7 +1466,8 @@ Both `Solver` and `SolverColocated`. Names were checked against `../../docs/NAMI
   - `num_thin_solid > 0` (a solid thinner than about a cell; one fluid DOF spans both sides);
   - R2 rungs > 1 % of facets;
   - `num_sealed > 0` with sealed_volume > 1e-6 of the fluid volume;
-  - `inactive_facet_area` > 0: immersed wall that carries no flux (Amendment A4).
+  - `inactive_facet_area` above 1e-6 of the immersed wall: wall that carries no flux (Amendment A4; slivers at
+    contacts stay near 1e-7 and are only counted).
 - **Dropped advective flux** (once per scalar, any advance): `guarded_flux` > 1e-6. The flow enters cells the scalar
   treats as solid; the usual cause is a solid one cell thick (Amendment A4).
 - **Optional post-processor (not in this package):** a 2nd-order local wall gradient from a quadratic

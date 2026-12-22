@@ -1969,17 +1969,20 @@ void Solver<Grid>::countInactiveFacets(ScalarField& sc) {
   const std::vector<char> key = st.conj ? st.solidKey : std::vector<char>();
   if (st.inactiveVersion == scg_.version && st.inactiveKey == key)
     return;
-  double a = sco::inactiveFacetAlphaLocal(scg_.fac, CCConst(scg_.unknown), st.conj,
-                                          Kokkos::View<const std::uint8_t*, CCMem>(st.conjF),
-                                          CCConst(st.sunk));
+  double a[2] = {0.0, 0.0};  // the dropped facets, all facets
+  a[0] = sco::inactiveFacetAlphaLocal(scg_.fac, CCConst(scg_.unknown), st.conj,
+                                      Kokkos::View<const std::uint8_t*, CCMem>(st.conjF),
+                                      CCConst(st.sunk), a[1]);
 #ifdef PECLET_FLOW_MPI
   if (distributed_) {
-    double o = 0.0;
-    MPI_Allreduce(&a, &o, 1, MPI_DOUBLE, MPI_SUM, comm_);
-    a = o;
+    double o[2] = {0.0, 0.0};
+    MPI_Allreduce(a, o, 2, MPI_DOUBLE, MPI_SUM, comm_);
+    a[0] = o[0];
+    a[1] = o[1];
   }
 #endif
-  st.inactiveFacetArea = a * u_.vol * u_.areaToPhys();
+  st.inactiveFacetArea = a[0] * u_.vol * u_.areaToPhys();
+  st.inactiveFacetShare = a[1] > 0.0 ? a[0] / a[1] : 0.0;
   st.inactiveVersion = scg_.version;
   st.inactiveKey = key;
 }
@@ -2029,12 +2032,13 @@ void Solver<Grid>::scalarCutWarnings(ScalarField& sc) {
                  "faces, not unknowns) hold %.2e of the fluid volume, more than 1e-6 "
                  "(diagnostics.scalar_census 'num_sealed' / 'sealed_volume', printed once)\n",
                  nm, c.numSealed, c.fluidVolume > 0.0 ? c.sealedVolume / c.fluidVolume : 0.0);
-  if (st.inactiveFacetArea > 0.0)
+  // slivers at contacts drop about 1e-7 of the wall; a lost wall is far above this
+  if (st.inactiveFacetShare > 1e-6)
     std::fprintf(stderr,
-                 "peclet.flow: cut-cell scalar '%s': immersed wall of area %.3e carries no flux: "
-                 "its cells are not unknowns of both sides (diagnostics.scalar_census "
-                 "'inactive_facet_area', printed once)\n",
-                 nm, st.inactiveFacetArea);
+                 "peclet.flow: cut-cell scalar '%s': immersed wall of area %.3e (%.1e of the wall) "
+                 "carries no flux: its cells are not unknowns of both sides "
+                 "(diagnostics.scalar_census 'inactive_facet_area', printed once)\n",
+                 nm, st.inactiveFacetArea, st.inactiveFacetShare);
 }
 
 template <class Grid>

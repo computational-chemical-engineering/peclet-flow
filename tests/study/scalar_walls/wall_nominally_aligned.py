@@ -1,4 +1,4 @@
-"""How often does a wall that is meant to lie on a cell face vanish? (review REV1, finding 2)
+"""How often does a wall that is meant to lie on a cell face vanish?
 
 A slab of solid, half thickness 1/4, centred in a unit box of n cells (n a multiple of 4: its faces are nominally on
 cell faces). The signed distance is formed as a user would, from s.cell_centers(). One SINGLE scalar.

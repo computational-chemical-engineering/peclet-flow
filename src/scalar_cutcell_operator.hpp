@@ -100,6 +100,7 @@ struct ScalarCutState {
   /// Census `inactive_facet_area` (physical, all ranks): the area of the facets the operator drops
   /// because their cell is not an unknown of every phase they couple; what it was counted for.
   double inactiveFacetArea = 0.0;
+  double inactiveFacetShare = 0.0;  ///< the same as a share of the whole immersed wall
   long inactiveVersion = -1;
   std::vector<char> inactiveKey;
   bool warnedKoren = false;  ///< the koren-above-bulk-Courant-1/2 warning was issued (once)
@@ -1316,21 +1317,23 @@ inline void meanFluxLocal(CCConst th, CCConst kappa, CCConst unk, CCConst sax, C
 
 /// Sum of alpha over the facets the operator drops on this rank: the cell is not a fluid unknown,
 /// or the facet is conjugate (`conjF`, `sunk`, read when `conj`) and the cell is not a solid
-/// unknown.
+/// unknown. `total`: the sum over all facets.
 inline double inactiveFacetAlphaLocal(const scg::ScalarFacetOverlay& fo, CCConst unk, bool conj,
-                                      Kokkos::View<const std::uint8_t*, CCMem> conjF,
-                                      CCConst sunk) {
+                                      Kokkos::View<const std::uint8_t*, CCMem> conjF, CCConst sunk,
+                                      double& total) {
   auto fcell = fo.cell;
   auto falpha = fo.alpha;
   double sum = 0.0;
+  total = 0.0;
   Kokkos::parallel_reduce(
       "peclet::flow::sco_inactive_facets", Kokkos::RangePolicy<CCExec>(0, fo.n),
-      KOKKOS_LAMBDA(const long f, double& acc) {
+      KOKKOS_LAMBDA(const long f, double& acc, double& all) {
         const long i = fcell(f);
+        all += falpha(f);
         if (!(unk(i) > 0.5) || (conj && conjF(f) != 0 && !(sunk(i) > 0.5)))
           acc += falpha(f);
       },
-      sum);
+      sum, total);
   return sum;
 }
 
