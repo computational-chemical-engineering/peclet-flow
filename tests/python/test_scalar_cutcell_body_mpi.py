@@ -8,8 +8,8 @@ Two spheres (D_s 0.2 and 20, C_s 1 and 3) in a 64 x 16 x 16 box, end faces at c 
 twin never moves; both march on.
   A. np 2, 4: the split planes move and the block sizes change.
   B. np 4: the planes go from x = 16, 32, 48 to 24, 40, 56, so the two middle ranks keep their size and move.
-Pass: solid mass, fluid mass, the wall flux per body and the end-face flux agree to 1e-10 relative after the
-next step and after the steady solve; np 1 runs the pair without a move.
+Pass: solid mass, fluid mass, the end-face flux and the wall flux per body (relative to the end-face flux) agree
+to 1e-10 after the next step and after the steady solve; np 1 runs the pair without a move.
 Run: mpirun --bind-to none -np 4 python test_scalar_cutcell_body_mpi.py   (also np 1, 2)
 """
 import sys
@@ -85,11 +85,9 @@ def main():
                     inflow=comm.allreduce(left))
 
     def compare(tag, a, b, only=None):
-        scale = {k: abs(a[k]) for k in a}
         for k in a:
-            if scale[k] < 1e-9:  # a steady wall flux is zero
-                scale[k] = 1.0
-            d = abs(a[k] - b[k]) / scale[k]
+            # a body's net flux is a small difference (0 when steady): relative to the end-face flux
+            d = abs(a[k] - b[k]) / abs(a["inflow" if k.startswith("wall") else k])
             worst[0] = max(worst[0], d)
             if not d <= 1e-10:
                 errs.append(f"{tag} {k}: {b[k]:.8g} after the rebalance, {a[k]:.8g} without ({d:.1e})")
