@@ -510,7 +510,9 @@ Design and numbers: [`doc/steady_acceleration.md`](doc/steady_acceleration.md); 
 steady Stokes equations of `steady_residual` on a region's unknowns, every other DoF held at its input
 (physical units). FGMRES(40) (`src/fgmres.hpp`, generic) with the lower block-triangular preconditioner of
 `src/steady_preconditioner.hpp` (velocity V-cycles at κ ≈ 2e6 on the ALIASED stencil, Darcy-weighted
-Schur V-cycle); per-component stop rule and pressure offset in `src/steady_stokes.hpp`. Refuses after
+Schur V-cycle); per-component stop rule and pressure offset in `src/steady_stokes.hpp`. `converged` accepts a component
+with tiny data at 1e-13 of the whole right-hand side: read `rtol_met`, `rtol_residual` (components held to
+rtol), `floor_residual` and `floor_segments` before trusting a small component. Refuses after
 set_rho/set_mu/set_dt until `set_region` is called again. Ctests `steady_stokes`, `steady_stokes_mpi_np*`.
 
 **The Schur block** (design: study A7's design note, Amendments T.3a and T.3b). Model `'darcy'` (default;

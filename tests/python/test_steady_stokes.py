@@ -21,6 +21,10 @@ continuity data removed through its outer held faces). Checks (WO T-3 gates):
           pressures, and D_s vs diag(-B diag(A)^-1 Bt), both <= 1e-12 relative (max entry);
   G-T3a.2 the probe: max|r|/max|b| <= 1e-2 within 30 V-cycles per component, and flow's t vs
           spsolve(A_a, s_a) on the unknown faces <= 1e-2 relative (max).
+  G-T3i.1 the report of a floor-accepted component: two disjoint regions, the held data of the second
+          scaled so that rtol s_c < 1e-13 S. converged but not rtol_met, floor_segments and the two
+          class residuals = the per-component residuals of K x - b taken from steady_residual, and
+          the same region alone meets rtol with no floor segment.
 Reported, not gated: iterations of the 'simple' Schur arm.
 
 Run: OMP_NUM_THREADS=4 PYTHONPATH=<build> python tests/python/test_steady_stokes.py
@@ -460,6 +464,56 @@ def g32(s, sdf):
           "G-T3.2 two disjoint regions in one mask = each alone (1e-10)")
 
 
+def component_residuals(s, h, z, sol):
+    """(||W r||_c, ||W b||_c, S) per component: r = K sol - b from steady_residual on the unknown rows, b from h."""
+    vs, ps = s.unit_scales["velocity_to_internal"], s.unit_scales["pressure_to_internal"]
+    k = [vs[0], vs[1], vs[2], ps]
+    zi, xi = ([np.asfortranarray(np.asarray(f[t]) * k[t]) for t in range(4)] for f in (z, sol))
+    c = h.consistency(h.rhs(*zi))
+    r = s.diagnostics.steady_residual(*xi)
+    rc = np.concatenate([np.asarray(q).ravel(order="F")[np.asarray(m).ravel(order="F") > 0]
+                         for q, m in zip(r, h.unknown_masks())])   # the compact order: u, v, w, p, x fastest
+    nr = h.consistency(rc)["scale"]
+    nc = h.num_components
+    return np.array(nr[:nc]), np.array(c["scale"][:nc]), c["total"]
+
+
+def floor_report(s, sdf):
+    """G-T3i.1: a component accepted at the 1e-13 S floor is told apart from those held to rtol."""
+    rtol, tiny = 1e-10, 1e-7
+    # The first ball is small, so it converges first and the stop is left to the floor of the second.
+    a, b = ball(sdf, (5.0, 16.0, 16.0), 3.0), ball(sdf, (21.0, 16.0, 16.0), 9.0)
+    both = np.asfortranarray((a | b).astype(np.uint8))
+    h = _flow._SteadyRegion(s, both)
+    z = balanced(s, h, smooth_fields()[:3] + [np.zeros((N, N, N), order="F")])  # p = 0: no pressure offset
+    for q in z:
+        q[10:] *= tiny                                  # the held data of the second ball
+    st = pf.SteadyStokes(s)
+    st.set_schur_cycles(2)  # at k = 8 this solve stalls at 3e-13 S (net-sum round-off per component; study A7 T-3i)
+    st.set_region(both)
+    out = st.solve(*z, rtol=rtol)
+    res = out[4]
+    nr, sc, total = component_residuals(s, h, z, out[:4])
+    data = sc > 1e-13 * total
+    floor = data & (rtol * sc < 1e-13 * total)
+    rel = np.where(data, nr / np.where(data, sc, 1.0), 0.0)
+    want = (rel[data & ~floor].max(initial=0.0), rel[floor].max(initial=0.0))
+    st.set_region(np.asfortranarray(b))
+    alone = st.solve(*z, rtol=rtol)[4]
+    print(f"  G-T3i.1 components {len(sc)}, floor {res.floor_segments} (numpy {int(floor.sum())}), rtol residual "
+          f"{res.rtol_residual:.3e} ({want[0]:.3e}), floor residual {res.floor_residual:.3e} ({want[1]:.3e}), "
+          f"rtol_met {res.rtol_met}, reason {res.reason}, iterations {res.iterations}; second ball alone: "
+          f"floor {alone.floor_segments}, rtol_met {alone.rtol_met}, residual {alone.residual:.3e}", flush=True)
+    check(res.converged and not res.rtol_met and res.floor_segments == int(floor.sum()) >= 1
+          and res.rtol_residual <= rtol < res.floor_residual
+          and res.residual == max(res.rtol_residual, res.floor_residual)
+          and abs(res.rtol_residual - want[0]) <= 1e-2 * want[0]
+          and abs(res.floor_residual - want[1]) <= 1e-2 * want[1],
+          "G-T3i.1 floor-accepted component reported: not rtol_met, class residuals = numpy's (1e-2)")
+    check(alone.converged and alone.rtol_met and alone.floor_segments == 0 and alone.floor_residual == 0.0
+          and alone.rtol_residual == alone.residual, "G-T3i.1 the same component alone meets rtol, no floor segment")
+
+
 def raises(fn, word):
     try:
         fn()
@@ -512,6 +566,7 @@ def main():
     gt3b(h, entries)
     gt3b_solve(s, cells, z, ref)
     g32(s, sdf)
+    floor_report(s, sdf)
     g35(sdf)
     if FAILS:
         print(f"FAILED {len(FAILS)}: " + "; ".join(FAILS))

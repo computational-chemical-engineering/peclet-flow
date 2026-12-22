@@ -361,16 +361,24 @@ inline void bind_steady_result(nb::module_& m) {
   using Res = peclet::flow::SteadyStokesResult;
   nb::class_<Res>(m, "SteadyStokesResult",
                   "The outcome of one SteadyStokes.solve (read-only).")
-      .def_ro("converged", &Res::converged)
+      .def_ro("converged", &Res::converged,
+              "every segment met its threshold; a component of floor_segments may be above rtol "
+              "(see rtol_met)")
       .def_ro("iterations", &Res::iterations)
       .def_ro("restarts", &Res::restarts)
       .def_ro("residual", &Res::residual,
               "max over the components with data of ||W r||_c / ||W b||_c (last true residual)")
+      .def_ro("rtol_met", &Res::rtolMet,
+              "every component with data has ||W r||_c <= rtol ||W b||_c")
+      .def_ro("rtol_residual", &Res::rtolResidual,
+              "residual over the components held to rtol (0 if there are none)")
+      .def_ro("floor_residual", &Res::floorResidual,
+              "residual over the floor_segments (0 if there are none)")
       .def_ro("consistency", &Res::consistency, "max_c delta_c of the right-hand side")
       .def_ro("reason", &Res::reason, "'converged', 'max_iterations' or 'inconsistent'")
       .def_ro("seconds", &Res::seconds)
       .def_ro("floor_segments", &Res::floorSegments,
-              "components with data accepted at the 1e-13 ||W b|| floor")
+              "number of components with data held to the 1e-13 ||W b|| floor instead of rtol")
       .def_ro("no_data_segments", &Res::noDataSegments,
               "segments without data (the extra velocity segment included)")
       .def_ro("pressure_offset", &Res::pressureOffset,

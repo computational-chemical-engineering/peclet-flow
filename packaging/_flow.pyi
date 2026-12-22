@@ -3624,7 +3624,10 @@ class SteadyStokesResult:
     """The outcome of one SteadyStokes.solve (read-only)."""
 
     @property
-    def converged(self) -> bool: ...
+    def converged(self) -> bool:
+        """
+        every segment met its threshold; a component of floor_segments may be above rtol (see rtol_met)
+        """
 
     @property
     def iterations(self) -> int: ...
@@ -3639,6 +3642,18 @@ class SteadyStokesResult:
         """
 
     @property
+    def rtol_met(self) -> bool:
+        """every component with data has ||W r||_c <= rtol ||W b||_c"""
+
+    @property
+    def rtol_residual(self) -> float:
+        """residual over the components held to rtol (0 if there are none)"""
+
+    @property
+    def floor_residual(self) -> float:
+        """residual over the floor_segments (0 if there are none)"""
+
+    @property
     def consistency(self) -> float:
         """max_c delta_c of the right-hand side"""
 
@@ -3651,7 +3666,9 @@ class SteadyStokesResult:
 
     @property
     def floor_segments(self) -> int:
-        """components with data accepted at the 1e-13 ||W b|| floor"""
+        """
+        number of components with data held to the 1e-13 ||W b|| floor instead of rtol
+        """
 
     @property
     def no_data_segments(self) -> int:

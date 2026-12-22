@@ -13,7 +13,9 @@
 /// segment has ||W r||_t <= max(rtol s_t, 1e-13 S) for t in D and <= max(1e-13 S, rtol min_D s_d)
 /// off D (the extra segment included); the Arnoldi target is max(rtol min_D s_d, 1e-13 S). A
 /// right-hand side with max_c delta_c > rtol is refused as "inconsistent" before any iteration; an
-/// empty D returns the held data, converged.
+/// empty D returns the held data, converged. "converged" is that test: a component with rtol s_t <
+/// 1e-13 S (a floor segment) may end far above rtol. The result says so (rtolMet, rtolResidual,
+/// floorResidual, floorSegments); under MPI every rank has the same values.
 ///
 /// Pressure offset (T-3 brief item 3): b carries rscale p at the held/unknown interfaces, so a
 /// constant added to the input pressure would move s_t, S and D. The solve subtracts p0 = the mean
@@ -53,6 +55,9 @@ struct SteadyStokesResult {
   int iterations = 0;
   int restarts = 0;
   double residual = 0.0;     // max over D of ||W r||_c / ||W b||_c (the last true residual)
+  bool rtolMet = false;        // every component of D has ||W r||_c <= rtol ||W b||_c
+  double rtolResidual = 0.0;   // `residual` over the components of D held to rtol
+  double floorResidual = 0.0;  // `residual` over the floorSegments, held to 1e-13 S instead
   double consistency = 0.0;  // max_c delta_c
   std::string reason;        // "converged", "max_iterations" or "inconsistent"
   double seconds = 0.0;
@@ -117,7 +122,9 @@ struct SteadyStokes<Grid>::Stop {
   std::vector<double> threshold;  // per segment
   std::vector<std::uint8_t> data;
   std::vector<double> scale;
+  double rtol = 0.0;
   double target = 0.0;
+  bool atFloor(std::size_t t) const { return threshold[t] > rtol * scale[t]; }  // t in D
 };
 
 template <class Grid>
@@ -270,6 +277,7 @@ typename SteadyStokes<Grid>::Stop SteadyStokes<Grid>::stopRule(const steady::Con
   st.threshold.resize(ns);
   st.data = c.data;
   st.scale = c.scale;
+  st.rtol = rtol;
   res.data = c.data;
   res.floorSegments = 0;
   res.noDataSegments = 0;
@@ -290,13 +298,17 @@ template <class Grid>
 bool SteadyStokes<Grid>::accept(const Stop& st, CCConst r, SteadyStokesResult& res) const {
   const std::vector<double> nr = region_->segmentNorms(r, 1.0);  // r is W-scaled already
   bool ok = true;
-  double worst = 0.0;
+  res.rtolMet = true;
+  res.rtolResidual = res.floorResidual = 0.0;
   for (std::size_t t = 0; t < nr.size(); ++t) {
     ok = ok && nr[t] <= st.threshold[t];
-    if (st.data[t])
-      worst = std::max(worst, nr[t] / st.scale[t]);
+    if (!st.data[t])
+      continue;
+    double& worst = st.atFloor(t) ? res.floorResidual : res.rtolResidual;
+    worst = std::max(worst, nr[t] / st.scale[t]);
+    res.rtolMet = res.rtolMet && nr[t] <= st.rtol * st.scale[t];
   }
-  res.residual = worst;
+  res.residual = std::max(res.rtolResidual, res.floorResidual);
   return ok;
 }
 
@@ -375,6 +387,7 @@ SteadyStokesResult SteadyStokes<Grid>::solve(Fields& f, const SteadyStokesParams
     res.reason = "inconsistent";
   } else if (!anyData) {
     res.converged = true;
+    res.rtolMet = true;
     res.reason = "converged";
   } else {
     op_->refresh();
