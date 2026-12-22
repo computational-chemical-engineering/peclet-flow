@@ -176,6 +176,7 @@ void Solver<Grid>::refreshUnitDerived() {
   for (int a = 0; a < 3; ++a)
     f_[a] = fPhys_[a] * u_.forceToInt(a);
   sigmaCsf_ = sigmaPhys_ * u_.sigmaToInt();
+  vofDyn_.muLiquid = contactMuPhys_ * u_.muToInt();
   // The block container keeps its own copy of the internal sigma (enable_vof_block_csf): it must
   // follow a scale that moves after it, e.g. tRef pinned by the first set_dt (sigma' ~ tRef^2).
   if (vofBlocks_ && vofBlocks_->csfEnabled)
@@ -893,6 +894,7 @@ void Solver<Grid>::setMultigridAspectThreshold(double theta) {
   aspectTheta_ = theta;
   mg_.setAspectThreshold(theta);
   vmg_.setAspectThreshold(theta);
+  vmgBuiltLevels_ = 0;  // rebuilt with the pressure hierarchy, by the next geometry build
 }
 
 template <class Grid>
@@ -2239,6 +2241,8 @@ void Solver<Grid>::setPressureExactResidual(bool on) {
 
 template <class Grid>
 void Solver<Grid>::setOutflowOperatorCoefficient(bool on) {
+  if (on != outflowOpCoeff_)
+    presOpNonConst_ = true;  // the stored pressure operator has the other coefficient
   outflowOpCoeff_ = on;
 }
 

@@ -6,7 +6,10 @@ converted once and stored before the first set_dt used to keep the unit in force
   the wall velocity of a moving body (set_solid_from_scene before set_dt): sphere spinning at rest,
       max|u| 88 instead of 0.69;
   the default field of set_property_mode('variable') (the scalar viscosity, never written by the
-      user): mean u 4.9e-4 instead of 6.3e-2.
+      user): mean u 4.9e-4 instead of 6.3e-2;
+  the liquid viscosity of set_contact_angle_dynamic: the contact-line capillary number was too large
+      by 1 / dt, so the angle sat at its clamp.
+Its `sigma` argument was not converted at all: the surface tension given twice must change nothing.
 
 Each case compares, bitwise in u, v, w, p on 16^3, a solver whose first set_dt comes late with one that
 calls set_dt first: same numbers, same kernels. Each case also requires a flow (max|u| > 0).
@@ -35,12 +38,12 @@ def finish(s):
     return [np.asarray(a()) for a in (s.get_u, s.get_v, s.get_w)] + [np.asarray(s.get_field("p"))]
 
 
-def solver(dt_first, collocated=False):
+def solver(dt_first, collocated=False, dt=DT):
     s = (pf.SolverColocated if collocated else pf.Solver)((N, N, N), extent=(1.0,) * 3)
     s.set_rho(1.0)
     s.set_mu(1.0)
     if dt_first:
-        s.set_dt(DT)
+        s.set_dt(dt)
     s.set_advection(False)
     if collocated:
         s.set_collocated_scheme("gauge-exact")
@@ -75,12 +78,30 @@ def default_viscosity_field(dt_first, **args):
     return finish(s)
 
 
+def spreading_drop(dt_first, angle_sigma=False):
+    """A hemisphere on a wall, dynamic contact angle. mu dt / (rho h^2) = 0.25, sigma dt^2 / (rho h^3) = 0.02."""
+    h, wall = 1.0 / N, 4.25
+    s = solver(dt_first, dt=0.25 * h**2)
+    x, y, z = np.meshgrid(*(np.arange(N) + 0.5,) * 3, indexing="ij")
+    s.set_solid(np.asfortranarray(np.minimum(z - wall, N - wall - z) * h), cutcell_pressure=True)
+    r = np.sqrt((x - 8) ** 2 + (y - 8) ** 2 + (z - wall) ** 2)
+    s.enable_vof()
+    s.set_vof(np.asfortranarray(np.clip(5.5 - r, 0.0, 1.0) * np.clip(z - wall + 0.5, 0.0, 1.0)))
+    sigma = 0.02 * h**3 / (0.25 * h**2) ** 2
+    s.set_surface_tension(sigma)
+    s.set_contact_angle_dynamic(True, 30.0, 0.1 * h, 1.0, sigma if angle_sigma else 0.0)
+    s.set_dt(0.25 * h**2)
+    return [*finish(s), np.asarray(s.get_field("C"))]
+
+
 CASES = [
     ("spinning sphere", spinning_sphere),
     ("spinning sphere, collocated", lambda first: spinning_sphere(first, collocated=True)),
     ("default viscosity field", default_viscosity_field),
     ("default viscosity field, collocated",
      lambda first: default_viscosity_field(first, collocated=True)),
+    ("dynamic contact angle", spreading_drop),
+    ("dynamic contact angle, sigma given", spreading_drop, lambda first: spreading_drop(first, True)),
 ]
 
 
@@ -101,8 +122,8 @@ def early_view_refused():
 
 def main():
     ok = True
-    for name, case in CASES:
-        a, r = case(False), case(True)
+    for name, case, *late in CASES:
+        a, r = (late[0] if late else case)(False), case(True)
         same = all(np.array_equal(x, y) for x, y in zip(a, r, strict=True))
         va, vr = (max(np.max(np.abs(x)) for x in q[:3]) for q in (a, r))
         ok &= same and vr > 0

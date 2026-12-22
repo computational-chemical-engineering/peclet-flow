@@ -5365,8 +5365,9 @@ class Solver {
   // read by stepStencils, which then rebuilds it. No mode setter has to remember it.
   bool momStencilNonConst_ = false;
   // The same for the pressure operator: its face coefficients, or the Chebyshev bounds kept for
-  // it, are a mode's (variable density, porous; the ghost projection after it was dropped). Set by
-  // projectBuildCoefficients and dropGhostProjection, cleared by
+  // it, are a mode's (variable density, porous; the ghost projection after it was dropped; the
+  // other outflow coefficient). Set by projectBuildCoefficients, dropGhostProjection and
+  // setOutflowOperatorCoefficient, cleared by
   // buildGeometricPressureOperator, which the first projection with both modes off runs
   // (pressureOperatorStale).
   bool presOpNonConst_ = false;
@@ -5689,7 +5690,8 @@ class Solver {
   // set_contact_angle_dynamic / _hysteresis is called (`vofDyn_.active()`), in which case the
   // whole V5b battery is byte-identical.
   vof::VofDynamicWetting vofDyn_;
-  double contactSigmaOverride_ = 0.0;
+  double contactSigmaOverride_ = 0.0;  // as given, in the caller's units
+  double contactMuPhys_ = 0.0;  // set_contact_angle_dynamic's mu_liquid as given (vofDyn_ holds mu')
   bool contactSigmaWarned_ = false;
   CCField vofDynVel_[3];
   vof::WyAdvector vofAdv_;         // the g=3 working block: PLIC + Weymouth-Yue sweeps

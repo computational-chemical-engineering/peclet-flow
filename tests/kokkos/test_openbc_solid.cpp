@@ -77,14 +77,17 @@ struct Result {
 
 // cx < 0 with solid == false selects the all-fluid control.
 template <class S>
-Result run(double cx, bool solid, bool outflowOpCoeff = true) {
+Result run(double cx, bool solid, bool outflowOpCoeff = true, bool afterGeometry = false) {
   S s(NX, NY, NZ);
   configure(s);
-  s.setOutflowOperatorCoefficient(outflowOpCoeff);
+  if (!afterGeometry)
+    s.setOutflowOperatorCoefficient(outflowOpCoeff);
   if (solid)
     s.setSolid(sphereSdf(cx), /*cutcellPressure=*/true);
   else
     s.setPressureGeometry(std::vector<double>((std::size_t)NX * NY * NZ, 1e30));
+  if (afterGeometry)
+    s.setOutflowOperatorCoefficient(outflowOpCoeff);
   Result r{0, 0.0};
   for (int it = 0; it < STEPS; ++it) {
     s.step();
@@ -146,6 +149,12 @@ int main(int argc, char** argv) {
         "[openbc-solid] staggered  %-26s iters %3ld  projected max|div| %.3e (the defect)\n",
         "OUTLET, literal-1.0 row:", ablated.iters, ablated.divp);
     CHECK(ablated.divp > 1e-4);  // measured 6.7e-3
+    // The same setting made after the geometry reaches the stored operator (it used to wait for the
+    // next operator build).
+    const Result late = run<peclet::flow::IbmSolver>(NX - 0.5, true, false, /*afterGeometry=*/true);
+    std::printf("[openbc-solid] staggered  %-26s iters %3ld  projected max|div| %.3e\n",
+                "the same, set late:", late.iters, late.divp);
+    CHECK(late.iters == ablated.iters && late.divp == ablated.divp);
 
     CHECK(sealedPocketRejected<peclet::flow::IbmSolver>());
 

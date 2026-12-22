@@ -80,6 +80,7 @@ void Solver<Grid>::setContactAngleDynamic(double thetaEDeg, double slipCells, do
     throw std::runtime_error("set_contact_angle_dynamic: mu_liquid must be positive");
   vofDyn_.dynamic = true;
   vofDyn_.slip = slipInt;
+  contactMuPhys_ = muLiquid;
   vofDyn_.muLiquid = muLiquid * u_.muToInt();
   contactSigmaOverride_ = sigma;
   // ONE lambda across the two halves of Afkhami-Zaleski-Bussmann (WO-V6b): this call and
@@ -180,7 +181,7 @@ void Solver<Grid>::setContactAngleClamp(double loDeg, double hiDeg) {
 
 template <class Grid>
 double Solver<Grid>::effectiveContactSigma() const {
-  return contactSigmaOverride_ > 0.0 ? contactSigmaOverride_ : sigmaCsf_;
+  return contactSigmaOverride_ > 0.0 ? contactSigmaOverride_ * u_.sigmaToInt() : sigmaCsf_;
 }
 
 template <class Grid>
