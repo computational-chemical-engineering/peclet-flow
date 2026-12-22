@@ -2850,6 +2850,8 @@ class Solver {
 
 
   void projectBuildCoefficients();
+  void buildGeometricPressureOperator();
+  bool pressureOperatorStale() const { return presOpNonConst_ && !varRho_ && !porous_; }
 
 
   void projectSolve();
@@ -5351,6 +5353,11 @@ class Solver {
   // is written (rebuildStencils with a mode on, buildAdvStencil*), read by stepStencils, which
   // rebuilds it once the mode is off. No mode setter has to remember it.
   bool momStencilNonConst_ = false;
+  // The same for the pressure operator: its face coefficients, or the Chebyshev bounds kept for
+  // it, are a mode's (variable density, porous). Set by projectBuildCoefficients, cleared by
+  // buildGeometricPressureOperator, which the first projection with both modes off runs
+  // (pressureOperatorStale).
+  bool presOpNonConst_ = false;
   // Set once setSolidDevice has built the operators. The settings that are FOLDED INTO that build
   // (domain BCs, aperture order, exact crossings / openness overrides, the fluid-only constraint,
   // the ghost overlay) refuse a later call instead of being silently ignored (QUALITY_PLAN F).

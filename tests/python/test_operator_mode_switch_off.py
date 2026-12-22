@@ -14,9 +14,10 @@ the mode; it takes A's u, v, w, p. Both then take 5 steps. Expected agreement:
            what a mode changes for good (the momentum smoother, the pressure driver, the per-cell
            force field) by explicit calls on both solvers, and u + p is the whole state of a
            first-order step without scalars.
-  1e-13    density, porous: these modes also write the pressure operator's face coefficients, which
-           the switch does not restore. The flow below has div u = 0, so that operator sees round-off
-           only; velocity relative to max|u|, pressure to rho U h / dt.
+  1e-13    density, porous: these modes also write the pressure operator's face coefficients, whose
+           restoration is test_pressure_operator_switch_off.py's subject. The flow below has
+           div u = 0, so that operator sees round-off only; velocity relative to max|u|, pressure to
+           rho U h / dt.
 Each case also requires that the mode did act: A's velocity after its mode-on steps differs from that
 of a solver without the mode.
 

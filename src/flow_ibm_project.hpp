@@ -733,6 +733,8 @@ void Solver<Grid>::applyBalancedForceProjection() {
     coeffBuiltThisStep_ = true;
     if (prefactorHoist_ && !useChebyshev_ && !ghostProjection_)
       mg_.prefactorBottom();  // X: the factor on the side instance from the early build
+  } else if (pressureOperatorStale()) {  // variable density went off: not its last operator
+    buildGeometricPressureOperator();
   }
   registerBalancedForceState();  // normally already registered by the setter that enabled it
   if (pb1_.extent(0) != n1_)
@@ -1434,6 +1436,10 @@ void Solver<Grid>::projectAssembleDivergence() {
 
 template <class Grid>
 void Solver<Grid>::projectBuildCoefficients() {
+  if (varRho_ || porous_)
+    presOpNonConst_ = true;
+  else if (pressureOperatorStale())  // the first projection after both modes went off
+    buildGeometricPressureOperator();
   // Variable density: rebuild the Poisson operator with the face coefficients
   // c_f = open_f * rho0/rho_f (rho0 = the scalar rho_, so uniform rho == rho_ reduces exactly to
   // the openness operator). The coefficient fields ride the openness rails: bridge rho to the g=1

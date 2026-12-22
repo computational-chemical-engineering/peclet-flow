@@ -289,7 +289,8 @@ void Solver<Grid>::redistribute(const peclet::core::decomp::BlockDecomposer<3>& 
     // A repartition is not an operator change: the balanced-force pre-projection keeps its
     // Chebyshev bounds across it, as the main solve keeps its own (setSolid's MG rebuild would
     // otherwise force a re-estimate, and an np = 1 rebalance would stop being bit-exact).
-    const bool keepBfpBounds = bfpChebSet_;
+    // Bounds of a mode that went off since the last projection are not kept.
+    const bool keepBfpBounds = bfpChebSet_ && !pressureOperatorStale();
     setSolid(gatherInner(sdf_), cutcellPressure_);
     bfpChebSet_ = keepBfpBounds;
   }

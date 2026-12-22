@@ -442,6 +442,22 @@ if(PECLET_FLOW_BUILD_TESTS)
            WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
   set_tests_properties(operator_mode_switch_off PROPERTIES ENVIRONMENT "${_flow_py_env}"
                        LABELS verify SKIP_RETURN_CODE 77)
+  # The same for the PRESSURE operator (variable density, porous continuity), on flows whose
+  # predictor is not solenoidal, over 20 steps; every driver, open faces, serial and np 2.
+  add_test(NAME pressure_operator_switch_off
+           COMMAND ${Python_EXECUTABLE}
+                   ${CMAKE_CURRENT_SOURCE_DIR}/tests/python/test_pressure_operator_switch_off.py
+           WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
+  set_tests_properties(pressure_operator_switch_off PROPERTIES ENVIRONMENT "${_flow_py_env}"
+                       LABELS verify SKIP_RETURN_CODE 77)
+  if(PECLET_FLOW_MPI)
+    add_test(NAME pressure_operator_switch_off_np2
+             COMMAND ${MPIEXEC_EXECUTABLE} -np 2 ${MPIEXEC_PREFLAGS} ${Python_EXECUTABLE}
+                     ${CMAKE_CURRENT_SOURCE_DIR}/tests/python/test_pressure_operator_switch_off.py
+             WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
+    set_tests_properties(pressure_operator_switch_off_np2 PROPERTIES ENVIRONMENT "${_flow_py_env}"
+                         LABELS verify PROCESSORS 2 SKIP_RETURN_CODE 77)
+  endif()
   # Full viscous stress at large dt (doc/full_viscous_stress.md WO-3, G3 (ii) short form): the
   # rotating-core Stokes problem at mu ratio 100, D = 1e4: no growth as design Amendment A3 states it
   # (d_n = max|u^n - u^N| <= 2 d_0, d_{N-1} <= 1e-8 d_0). The full G3 set:

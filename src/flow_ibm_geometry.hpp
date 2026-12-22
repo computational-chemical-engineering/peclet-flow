@@ -895,6 +895,25 @@ void Solver<Grid>::setSolidInitPressureMg() {
              nLevels_);  // geometric multigrid on the cut-cell openness (MG-PCG pressure)
   bfpChebSet_ =
       false;  // a new hierarchy: the balanced-force pre-projection re-estimates its bounds
+  buildGeometricPressureOperator();
+  Kokkos::deep_copy(phi_, 0.0);
+  Kokkos::deep_copy(P_, 0.0);
+}
+
+// The constant-density pressure operator, from the openness rails ox1_/oy1_/oz1_ the geometry build
+// left (sampled, overridden, or the ghost projection's binary openness, with the outflow planes).
+// Run by the geometry build and, once, after variable density / the porous continuity went off.
+template <class Grid>
+void Solver<Grid>::buildGeometricPressureOperator() {
+  // The mode's spectral bounds go with its operator (a structural change, as in the mode's setter).
+  // A geometry build with a mode still on keeps both the bounds and the flag: the next projection
+  // rebuilds either way.
+  if (pressureOperatorStale()) {
+    presOpNonConst_ = false;
+    chebBoundsSet_ = false;
+    chebWarmOk_ = false;
+    bfpChebSet_ = false;
+  }
   // Phase 2 C2 (doc/anisotropic_metric.md §1.3/§3): the per-axis pressure weight
   // w_a = 1/h_a'^2 IS `setOpenness`'s idx2/idy2/idz2 (the coarse levels already form
   // w_a/cfac_a^2).  Exactly 1.0 on the isotropic path.
@@ -906,8 +925,6 @@ void Solver<Grid>::setSolidInitPressureMg() {
   // ablation back to the literal 1.0; a bed clear of the open faces is byte-identical either way.
   mg_.setOutflowCoefficient(hasOutflow_ && outflowOpCoeff_);
   mg_.setOpenness(CCConst(ox1_), CCConst(oy1_), CCConst(oz1_), u_.w[0], u_.w[1], u_.w[2]);
-  Kokkos::deep_copy(phi_, 0.0);
-  Kokkos::deep_copy(P_, 0.0);
 }
 
 template <class Grid>
