@@ -10,9 +10,12 @@ bound (1e9 after 20 steps past a sphere).
 Per case, on 16^3 with a predictor whose divergence is not zero: solver A takes 3 steps with the mode
 on, then switches it off. Solver R never had the mode; it takes A's u, v, w, p. Both then take 20
 steps. Bars, over all 20 steps:
-  max |u_A - u_R| <= 1e-10 max|u_R|: the pressure solver's rtol. Both solvers rebuild the same
-      operator from the same openness and run the same driver, so the measured difference is 0 (host
-      and CUDA, np 1 and 2); the bar leaves room for reductions that are not reproducible on a device.
+  u, v, w, p bitwise on a host backend: both solvers rebuild the same operator from the same openness
+      and run the same driver.
+  max |u_A - u_R| <= 1e-10 max|u_R| on a device: the pressure solver's rtol, room for reductions that
+      are not reproducible (measured: 0, CUDA, np 1 and 2).
+  1e-8 with the default momentum solver, not pinned: R runs the velocity multigrid (1 + 12 mu dt /
+      (rho h^2) = 25 >= 13), A stays on 'gauss_seidel' after the mode; each to the residual 1e-10.
   max|div u_A| <= 10 max|div u_R| + 1e-10 max|u_R| per cell width.
 Each case also requires that the mode did act (A before the switch differs from a solver without it).
 Settings that switching a mode on changes for good (momentum smoother, pressure driver and bottom,
@@ -20,7 +23,9 @@ collocated scheme) are pinned on both solvers.
 
 The porous continuity is staggered-only; the ghost projection refuses both modes at step().
 
-Under mpirun every solver is distributed (openness_override is single-rank only and is left out).
+Under mpirun every solver is distributed (left out: openness_override, single-rank only, and the
+default momentum solver, which does not pick the multigrid on blocks of 8 cells), and four more cases move the blocks (rebalance_by_weights on both solvers) just before or just after the
+switch: the rebalance rebuilds the pressure operator and carries the kept Chebyshev bounds along.
 Run: OMP_NUM_THREADS=4 PYTHONPATH=<build> [mpirun -np 2] python tests/python/test_pressure_operator_switch_off.py
 Exit 0 pass, 1 fail, 77 skipped (no module, or a multi-rank run without MPI support).
 """
@@ -69,13 +74,13 @@ def gmax(a):
 
 
 def build(collocated=False, solid=True, open_faces=False, override=False, drag=False,
-          balanced=False, driver="pcg"):
+          balanced=False, driver="pcg", solver="gauss_seidel", dt=DT):
     s = (pf.SolverColocated if collocated else pf.Solver)(*LOCAL)
     if COMM is not None:
         s.init_mpi(N, N, N)
     s.set_rho(RHO)
     s.set_mu(MU)
-    s.set_dt(DT)
+    s.set_dt(dt)
     s.set_advection(False)
     if collocated:
         s.set_collocated_scheme("gauge-exact")
@@ -101,13 +106,14 @@ def build(collocated=False, solid=True, open_faces=False, override=False, drag=F
         s.diagnostics.exchange_field("drag_beta")
     if balanced:
         s.set_balanced_force_projection(True)
-    pin(s, driver, drag)
+    pin(s, driver, drag, solver)
     return s
 
 
-def pin(s, driver, drag):
+def pin(s, driver, drag, solver="gauss_seidel"):
     """What switching a mode on changes and switching it off does not restore. Called after it."""
-    s.diagnostics.set_velocity_solver("gauss_seidel")
+    if solver:
+        s.diagnostics.set_velocity_solver(solver)
     if drag:
         s.set_pressure_bottom("agglomerated")
     if driver == "chebyshev":
@@ -136,6 +142,12 @@ def density_off_new_geometry(s):
     s.set_field("p", F(p[3]))
 
 
+def rebalance(s):
+    w = np.ones((N,) * 3)
+    w[:5] = 6.0
+    s.diagnostics.rebalance_by_weights(w.ravel(order="F"))
+
+
 def porous(conservative):
     def on(s):
         s.diagnostics.set_porous_conservative(conservative)
@@ -151,6 +163,7 @@ def porous_off(s):
 
 
 RHO_MODE = (density_on, density_off)
+DEFAULT = dict(solver=None, dt=20.0)
 CASES = [
     ("density", {}, *RHO_MODE),
     ("density, inflow / outflow", dict(open_faces=True), *RHO_MODE),
@@ -159,6 +172,7 @@ CASES = [
     ("density, balanced-force projection", dict(balanced=True), *RHO_MODE),
     ("density, balanced-force projection, Chebyshev", dict(balanced=True, driver="chebyshev"),
      *RHO_MODE),
+    ("density, default momentum solver", DEFAULT, *RHO_MODE),
     ("density, openness override", dict(override=True), *RHO_MODE),
     ("density, geometry rebuilt after the switch, Chebyshev", dict(driver="chebyshev"), density_on,
      density_off_new_geometry),
@@ -172,24 +186,41 @@ CASES = [
 ]
 
 
+MOVE_CASES = [  # np > 1: (name, build arguments, rebalance before the switch)
+    (f"density, rebalance {'before' if first else 'after'} the switch, {name}", args, first)
+    for first in (False, True)
+    for name, args in (("CG", {}), ("balanced force, Chebyshev", dict(balanced=True, driver="chebyshev")))
+]
+
+
 def velocity(s):
     return [np.asarray(a()) for a in (s.get_u, s.get_v, s.get_w)]
 
 
-def run(args, on, off):
-    """(velocity change by the mode, max rel |u_A - u_R|, max rel div of A, of R, bitwise)."""
+def run(args, on, off, move=None):
+    """(velocity change by the mode, max rel |u_A - u_R|, max rel div of A, of R, bitwise). move:
+    None, or whether both solvers are rebalanced before (True) or after (False) the switch."""
     a, plain, ref = build(**args), build(**args), build(**args)
     drv, drag = args.get("driver", "pcg"), args.get("drag", False)
     on(a)
-    pin(a, drv, drag)
+    pin(a, drv, drag, args.get("solver", "gauss_seidel"))
     for _ in range(ON_STEPS):
         a.step()
         plain.step()
     acted = gmax(velocity(a)[0] - velocity(plain)[0]) / gmax(velocity(a)[0])
-    off(a)  # no pin(): a driver setter would drop the kept Chebyshev bounds and hide stale ones
+    if not move:
+        off(a)  # no pin(): a driver setter would drop the kept Chebyshev bounds and hide stale ones
     ref.set_state(*(F(x) for x in velocity(a)))
     for name in ("p", "p_balanced") if args.get("balanced") else ("p",):
         ref.set_field(name, F(np.asarray(a.get_field(name))))
+    if move is not None:
+        shape = np.asarray(a.get_u()).shape
+        rebalance(a)
+        rebalance(ref)
+        if not COMM.allreduce(np.asarray(a.get_u()).shape != shape, MPI.LOR):
+            raise SystemExit("the rebalance moved no block: nothing tested")
+    if move:
+        off(a)
     du = div_a = div_r = 0.0
     for _ in range(OFF_STEPS):
         a.step()
@@ -200,19 +231,30 @@ def run(args, on, off):
         du = max(du, d) if np.isfinite(d) else np.inf
         div_a = max(div_a, a.max_open_divergence_projected() / scale)
         div_r = max(div_r, ref.max_open_divergence_projected() / scale)
-    return acted, du, div_a, div_r
+    if args is DEFAULT and ref.diagnostics.velocity_solver() != "multigrid":
+        raise SystemExit("the default momentum solver is not the multigrid here: nothing tested")
+    same = all(np.array_equal(x, y) for x, y in zip(
+        [*velocity(a), np.asarray(a.get_field("p"))], [*velocity(ref), np.asarray(ref.get_field("p"))],
+        strict=True))
+    return acted, du, div_a, div_r, same if COMM is None else COMM.allreduce(same, MPI.LAND)
 
 
 def main():
     ok, root = True, COMM is None or COMM.Get_rank() == 0
-    for name, args, on, off in CASES:
-        if COMM is not None and args.get("override"):
+    host = pf.execution_space not in ("Cuda", "HIP")
+    cases = [(*c, None) for c in CASES]
+    if COMM is not None:
+        cases += [(name, args, *RHO_MODE, first) for name, args, first in MOVE_CASES]
+    for name, args, on, off, move in cases:
+        if COMM is not None and (args.get("override") or args is DEFAULT):
             continue
-        acted, du, div_a, div_r = run(args, on, off)
-        good = du <= TOL_U and div_a <= 10 * div_r + 1e-10 and acted > 1e-4
+        acted, du, div_a, div_r, same = run(args, on, off, move)
+        near = du <= 1e-8 if args is DEFAULT else same if host else du <= TOL_U
+        good = near and div_a <= 10 * div_r + 1e-10 and acted > 1e-4
         ok &= good
         if root:
-            print(f"{name:54s} mode effect {acted:.1e}  max rel dU {du:.1e}  max div {div_a:.1e} "
+            print(f"{name:54s} mode effect {acted:.1e}  max rel dU {du:.1e} "
+                  f"{'(bitwise)' if same else ''}  max div {div_a:.1e} "
                   f"(reference {div_r:.1e})  {'ok' if good else 'FAIL'}", flush=True)
     if root:
         print("PASS" if ok else "FAIL")

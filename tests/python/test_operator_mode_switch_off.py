@@ -18,6 +18,8 @@ the mode; it takes A's u, v, w, p. Both then take 5 steps. Expected agreement:
            restoration is test_pressure_operator_switch_off.py's subject. The flow below has
            div u = 0, so that operator sees round-off only; velocity relative to max|u|, pressure to
            rho U h / dt.
+  1e-8     default momentum solver, not pinned: R runs the multigrid (1 + 12 mu dt / (rho h^2) = 25
+           >= 13), A stays on 'gauss_seidel' after the mode; each solves to the residual 1e-10.
 Each case also requires that the mode did act: A's velocity after its mode-on steps differs from that
 of a solver without the mode.
 
@@ -73,13 +75,13 @@ def gmax(a):
     return m if COMM is None else COMM.allreduce(m, MPI.MAX)
 
 
-def build(grid, flow, solid=True, walls=False, advection=False, solver="gauss_seidel"):
+def build(grid, flow, solid=True, walls=False, advection=False, solver="gauss_seidel", dt=DT):
     s = (pf.SolverColocated if grid == "collocated" else pf.Solver)(*LOCAL)
     if COMM is not None:
         s.init_mpi(N, N, N)
     s.set_rho(RHO)
     s.set_mu(MU)
-    s.set_dt(DT)
+    s.set_dt(dt)
     s.set_advection(advection)
     if walls:
         s.set_domain_bc("-y", "wall", (0, 0, 0))
@@ -102,7 +104,8 @@ def build(grid, flow, solid=True, walls=False, advection=False, solver="gauss_se
 
 def pin(s, solver):
     """The settings that switching a mode on changes and switching it off does not restore."""
-    s.diagnostics.set_velocity_solver(solver)
+    if solver:
+        s.diagnostics.set_velocity_solver(solver)
     s.set_pressure_pcg(True, 200, 1e-10)
 
 
@@ -154,6 +157,7 @@ def implicit_off(s):
 
 # name, grid, build arguments of the mode-on solver, of the reference, mode on, mode off, tolerance
 STOKES, NS = dict(flow="spheres"), dict(flow="spheres", advection=True)
+DEFAULT = dict(STOKES, solver=None, dt=20.0)
 SHEAR = dict(flow="shear")
 CASES = [
     ("variable viscosity", "staggered", STOKES, STOKES, property_on, property_off, 0.0),
@@ -171,6 +175,8 @@ CASES = [
      dict(STOKES, walls=True), implicit_on, advection_off, 0.0),
     ("implicit advection -> Stokes, velocity multigrid", "staggered",
      dict(NS, solver="multigrid"), dict(STOKES, solver="multigrid"), implicit_on, advection_off, 0.0),
+    ("variable viscosity, default momentum solver", "staggered", DEFAULT, DEFAULT, property_on,
+     property_off, 1e-8),
 ]
 
 
@@ -191,9 +197,11 @@ def run(grid, on_args, ref_args, on, off):
     for _ in range(OFF_STEPS):
         a.step()
         ref.step()
+    if ref_args is DEFAULT and ref.diagnostics.velocity_solver() != "multigrid":
+        raise SystemExit("the default momentum solver is not the multigrid here: nothing tested")
     sa, sr = state(a), state(ref)
     vel = max(gmax(x) for x in sr[:3])
-    prs = RHO * vel / DT  # rho U h / dt, h = 1
+    prs = RHO * vel / ref_args.get("dt", DT)  # rho U h / dt, h = 1
     d = max(gmax(x - y) / (prs if i == 3 else vel)
             for i, (x, y) in enumerate(zip(sa, sr, strict=True)))
     same = all(np.array_equal(x, y) for x, y in zip(sa, sr, strict=True))
@@ -203,6 +211,8 @@ def run(grid, on_args, ref_args, on, off):
 def main():
     ok, root = True, COMM is None or COMM.Get_rank() == 0
     for name, grid, on_args, ref_args, on, off, tol in CASES:
+        if COMM is not None and ref_args is DEFAULT:
+            continue  # blocks of 8 cells: too short, the default solver is 'gauss_seidel'
         acted, d, same = run(grid, on_args, ref_args, on, off)
         good = (same if tol == 0.0 else d <= tol) and acted > 1e-4
         ok &= good
