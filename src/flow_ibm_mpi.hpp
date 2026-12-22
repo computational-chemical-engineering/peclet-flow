@@ -292,6 +292,7 @@ void Solver<Grid>::redistribute(const peclet::core::decomp::BlockDecomposer<3>& 
     // otherwise force a re-estimate, and an np = 1 rebalance would stop being bit-exact).
     // Bounds of a mode that went off since the last projection are not kept.
     const bool keepBfpBounds = bfpChebSet_ && !pressureOperatorStale();
+    resampleOwners();
     setSolid(gatherInner(sdf_), cutcellPressure_);
     bfpChebSet_ = keepBfpBounds;
   }
@@ -569,9 +570,8 @@ void Solver<Grid>::resizeBlockScratch() {
         tEx_[c][k] = CCField();  // exact crossings are single-rank only; drop the stale set
         hasExactCross_ = false;
       }
-  // `cutOwner_` is deliberately NOT resized: every consumer guards on
-  // `extent(0) == nx_*ny_*nz_` and skips, so a stale-sized owner map is inert, while a
-  // freshly-zeroed one would silently name instance 0 as the owner of every cut cell.
+  // `cutOwner_` is not resized here: `redistribute` samples it again from the scene (step 5). The
+  // consumers' guard `extent(0) == nx_*ny_*nz_` does not see a move to a block of the same size.
 }
 
 }  // namespace peclet::flow

@@ -10,6 +10,7 @@
 #include <cmath>
 #include <cstdio>
 #include <Kokkos_Core.hpp>
+#include <memory>
 #include <vector>
 
 #include "flow_ibm.hpp"
@@ -78,6 +79,63 @@ static double localUSum(IbmSolver& s) {
   for (double v : u)
     sum += v;
   return sum;
+}
+
+// Two spheres of an analytic scene, moved from an x cut to a z cut of 16^3. At np 2 every block
+// keeps its cell count (8x16x16 -> 16x16x8), so a size check cannot see the move. The owner map
+// must be the one a new solver samples on the new partition, and the traction integral must not
+// change.
+static bool sceneOwnersFollow(int size, int rank) {
+  constexpr int M = 16;
+  const IVec<3> g{M, M, M}, one{1, 1, 1};
+  BlockDecomposer<3> Dx, Dz;
+  Dx.init((std::size_t)size, g, one, IVec<3>{2, 1, 1});
+  Dz.init((std::size_t)size, g, one, IVec<3>{1, 1, 2});
+  std::vector<int> nodeInts{1, -1, -1}, instInts{0, -1, 0, -1};
+  std::vector<double> nodeReals(16, 0.0), instReals(34, 0.0);
+  nodeReals[0] = 3.3;  // radius
+  nodeReals[14] = nodeReals[15] = 1.0;
+  for (int i = 0; i < 2; ++i) {
+    for (int a = 0; a < 3; ++a)
+      instReals[(std::size_t)(17 * i + a)] = i == 0 ? 3.6 : 11.4;
+    instReals[(std::size_t)(17 * i + 6)] = instReals[(std::size_t)(17 * i + 7)] = 1.0;
+  }
+  auto make = [&](const BlockDecomposer<3>& d) {
+    const auto b = d.block(rank);
+    auto s = std::make_unique<IbmSolver>((int)b.size[0], (int)b.size[1], (int)b.size[2]);
+    s->initMpi(d, MPI_COMM_WORLD);
+    configure(*s);
+    s->setScene(nodeInts, nodeReals, instInts, instReals, /*periodic=*/true);
+    s->setSolidFromScene(true);
+    return s;
+  };
+  auto s = make(Dx);
+  for (int it = 0; it < 5; ++it)
+    s->step();
+  s->redistribute(Dx);  // the same partition: only refills the ghost layers the traction reads
+  const std::vector<double> before = s->hydroForceTorque();  // summed over the ranks
+  s->redistribute(Dz);
+  const std::vector<double> after = s->hydroForceTorque();
+  const std::vector<int> own = s->getCutOwner(), ref = make(Dz)->getCutOwner();
+  long wrong = own.size() == ref.size() ? 0 : (long)ref.size(), all = 0;
+  for (std::size_t i = 0; i < ref.size() && own.size() == ref.size(); ++i)
+    wrong += own[i] != ref[i];
+  MPI_Allreduce(&wrong, &all, 1, MPI_LONG, MPI_SUM, MPI_COMM_WORLD);
+  double top = 0.0, d = 0.0;
+  for (std::size_t i = 0; i < 6; ++i) {  // the forces on the two bodies
+    top = std::max(top, std::fabs(before[i]));
+    d = std::max(d, std::fabs(after[i] - before[i]));
+  }
+  const auto bx = Dx.block(rank), bz = Dz.block(rank);
+  const bool sameSize =
+      bx.size[0] * bx.size[1] * bx.size[2] == bz.size[0] * bz.size[1] * bz.size[2];
+  const bool ok = all == 0 && top > 0.0 && d <= 1e-12 * top && (size != 2 || sameSize);
+  if (rank == 0)
+    std::printf(
+        "  scene owners after an x cut -> z cut move: %ld wrong cells, force %.3e, change %.1e, "
+        "same block size: %s  %s\n",
+        all, top, d / top, sameSize ? "yes" : "no", ok ? "ok" : "FAIL");
+  return ok;
 }
 
 int main(int argc, char** argv) {
@@ -153,6 +211,8 @@ int main(int argc, char** argv) {
           "  k_dist=%.8e  k_ref=%.8e  rel=%.2e  div=%.2e  (np=%d, tol %.0e, redistributed)\n",
           k_dist, k_ref, reld, div_dist, size, tol);
     if (reld > tol || !(div_dist < 1e-5))
+      fail = 1;
+    if (!sceneOwnersFollow(size, rank))
       fail = 1;
   }
   int totalFail = 0;

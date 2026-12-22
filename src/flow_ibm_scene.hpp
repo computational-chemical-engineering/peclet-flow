@@ -266,9 +266,7 @@ std::vector<int> Solver<Grid>::getCutOwner() const {
 }
 
 template <class Grid>
-void Solver<Grid>::setSolidFromScene(bool cutcellPressure) {
-  if (!hasScene_)
-    throw std::runtime_error("set_solid_from_scene: call set_scene first");
+CCField Solver<Grid>::sampleScene() {
   const std::size_t n = (std::size_t)nx_ * ny_ * nz_;
   CCField din("peclet::flow::sceneSdf", n);
   if (cutOwner_.extent(0) != n)
@@ -294,6 +292,24 @@ void Solver<Grid>::setSolidFromScene(bool cutcellPressure) {
         own(idx) = oi;
       });
   space.fence();
+  return din;
+}
+
+template <class Grid>
+void Solver<Grid>::resampleOwners() {
+  if (hasScene_ && cutOwner_.extent(0) != 0)
+    sampleScene();
+}
+
+template <class Grid>
+void Solver<Grid>::setSolidFromScene(bool cutcellPressure) {
+  if (!hasScene_)
+    throw std::runtime_error("set_solid_from_scene: call set_scene first");
+  CCField din = sampleScene();
+  const int nx = nx_, ny = ny_, nz = nz_;
+  const C3 og = og_;
+  const SceneMap sm = sceneMap();
+  CCExec space;
   // PERIODIC IMAGES ARE A UNION. The query takes the minimum over an instance's 27 neighbour
   // images -- right for a body straddling a periodic face, and a silent TRAP for a leaf WIDER
   // than the box: its images overlap, and a cavity carved from it (a container wall built as

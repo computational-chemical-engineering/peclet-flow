@@ -1139,6 +1139,18 @@ class Solver {
 
 
 
+  /// Sample the scene on this rank's inner grid: returns the signed distance in cells and fills the
+  /// owner map `cutOwner_`. Changes nothing else.
+  CCField sampleScene();
+
+
+
+  /// Bring an existing owner map to this rank's current block. It is not a registered field, so
+  /// `redistribute` does not move it; the scene is on every rank.
+  void resampleOwners();
+
+
+
   /// Sample the scene onto this rank's inner grid and install it as the solid, entirely on device
   /// -- no nx*ny*nz float64 host round trip, and correct on every rank.
   void setSolidFromScene(bool cutcellPressure);
