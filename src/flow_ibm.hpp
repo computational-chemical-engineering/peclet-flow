@@ -1369,21 +1369,24 @@ class Solver {
   // At a steady state of the march (u^{n+1} = u^n, P^{n+1} = P^n) the projection potential
   // vanishes, so u* = u and both rows are the march's own residuals. It calls the step's kernels
   // (stepStencils, stepPressureGhosts, stepPredictorRhs, residualVarPin, constraintDivergence)
-  // and re-implements nothing. Inert: every field it writes is restored, and the one state
-  // change it may make -- folding a set_rho/set_mu/set_dt made since the momentum operator was
-  // built into that operator -- is the one the next step() makes at its head, with the same
-  // result. Affine in z (Stokes). Scope: the staggered Solver, cut-cell pressure, Stokes
+  // and re-implements nothing. The momentum stencil and the wall-velocity fields are rebuilt at
+  // every call: those in place may belong to a mode that is off by now (implicit advection,
+  // variable viscosity or density, porous continuity, a stopped wall), because switching a mode off
+  // marks nothing for a rebuild. Every flow field it writes is restored. A stencil that was current
+  // is rebuilt bitwise and its ghost ring is marked for re-exchange, so the next step() is
+  // unchanged; a left-over stencil, or one older than the last set_rho/set_mu/set_dt, stays
+  // replaced, and the next step() then uses the one of the present settings. Affine in z (Stokes). Scope: the staggered Solver, cut-cell pressure, Stokes
   // (set_advection(False)), single phase, constant rho and mu, a periodic box, static geometry;
   // the rest is refused by name. Collective under MPI (ghost exchanges).
   std::array<std::vector<double>, 4> steadyResidual(const std::vector<double>& u,
                                                     const std::vector<double>& v,
                                                     const std::vector<double>& w,
                                                     const std::vector<double>& p);
-  // A7 steady (route C, Amendment T): the device side of steadyResidual for SteadyStokes, defined
-  // in flow_ibm_steady.hpp (A7-owned). steadyRequireScope throws, naming the first feature outside
+  // The device side of steadyResidual, for SteadyStokes; defined in flow_ibm_steady.hpp.
+  // steadyRequireScope throws, naming the first feature outside
   // steadyResidual's scope. steadyResidualLive runs steadyResidual's kernel sequence on the LIVE
   // fields (C[c].u, P_; u^n = u) into `out`: nothing restored, no host transfer, the momentum
-  // operator must be current (no set_rho/set_mu/set_dt since the last step or steadyResidual).
+  // operator must be current (call steadyResidual first; it rebuilds it).
   // steadyAccess: read-only views of that operator, the geometry, properties, metric, partition.
   struct SteadyResidualOut;
   struct SteadyAccess;
@@ -1458,7 +1461,7 @@ class Solver {
   // changes the map (the last three: review R5). `forceFingerprint` is the same for the static
   // cell force fields force_x|y|z (0 without them): an order-independent 64-bit hash of their
   // inner-cell bit patterns (summed over ranks), so a write between accelerator calls is a new
-  // map like a new set_body_force (WO-F1).
+  // map like a new set_body_force.
   struct MarchState {
     std::vector<CCField> fields;
     std::vector<peclet::core::solver::AndersonRole> roles;
@@ -1478,7 +1481,7 @@ class Solver {
   // FIRST configuration the steady acceleration refuses (doc/steady_acceleration.md §5.3, D10): a
   // collocated scheme other than the fluid-only 'ghost' projection; phase change; VoF; transported
   // scalars; porous continuity; variable density or viscosity; a drag_beta field; a closure
-  // writing a cell force field (the static fields themselves are allowed, WO-F1); moving scene
+  // writing a cell force field (the static fields themselves are allowed); moving scene
   // instances; a superficial-velocity target; the pressure warm start; the balanced-force
   // projection. A re-evaluation of host flags only, so the accelerator repeats it at every step.
   MarchState marchState();
