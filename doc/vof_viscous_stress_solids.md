@@ -682,3 +682,23 @@ everything else in §11 stands.
 4. **Performance package R1/R2** for the sharp viscous stress is opened separately (not a condition for B2):
    R1 split of the SharpFaceProps kernels (bulk faces on the averaged path, band cells from a compacted list; bitwise
    gate), R2 occupancy of sharpFit / addSharpViscousRhs (needs GPU profiling counters, an admin setting on TRS2).
+
+## Amendment S6 (orchestrator, 2026-12-22): G-B7 host protocol, like for like (USER, Desk vof-gb7-host, A)
+
+Decided by the user on the Decision Desk (card vof-gb7-host, option A, signed 2026-12-22T10:48Z, verified). It replaces the
+host protocol of S5.3; the quantity, the bar and the GPU result of S5.3 stand. Written before the judged run.
+
+1. **The host run under S5.3 missed, and stays recorded as a miss**: overhead **1.45 against ≤ 1.05** (quiet run
+   2026-12-19 02:15Z, OMP 8, build d6e4277; sharp/averaged with solids 1.39, averaged/laplacian 1.006).
+2. **Two faults of that protocol.** (a) Run order: the configuration that runs first in the process is slower per momentum
+   sweep (sharp with solids 572 µs run first, 475 µs run last; averaged 474 µs); why is not identified. (b) Unequal work in
+   the control: without a solid, sharp stops at 418 sweeps per step (median), averaged runs to its cap of 600. Reversing the
+   order alone still gives 1.25.
+3. **Protocol.** One process, OMP 8, quiet TRS2 run. Velocity residual tolerance 0, so that every configuration does 600
+   sweeps per step. One discarded warm-up configuration, then sharp/averaged with solids and sharp/averaged without, forward
+   and then reversed; 40 steps each, median wall time of steps 10–39, the two passes averaged per configuration.
+4. **Criterion:** (sharp/averaged with solids) / (sharp/averaged without solid) **≤ 1.05**. Above it nothing lands.
+5. Reported beside it, not gated: sharp/averaged with solids, and the extra time per step of sharp outside the momentum
+   sweeps with and without solids. The ratio falls below 1 when that extra time is equal, because the averaged step with
+   solids is the longer one; the extra times are the direct reading. The protocol was chosen after the miss; a run on a shared
+   host gave 0.93 before this amendment (evidence, not the gate).
