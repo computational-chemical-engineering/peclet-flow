@@ -400,6 +400,14 @@ if(PECLET_FLOW_BUILD_TESTS)
       set_tests_properties(scalar_cutcell_body_mpi_np${_np} PROPERTIES ENVIRONMENT "${_flow_py_env}"
                            LABELS verify PROCESSORS ${_np} SKIP_RETURN_CODE 77)
     endforeach()
+    foreach(_np 2 4)  # np 2: a wall on the rank boundary; np 4: both walls
+      add_test(NAME scalar_cutcell_face_walls_np${_np}
+               COMMAND ${MPIEXEC_EXECUTABLE} -np ${_np} ${MPIEXEC_PREFLAGS} ${Python_EXECUTABLE}
+                       ${CMAKE_CURRENT_SOURCE_DIR}/tests/python/test_scalar_cutcell_face_walls.py
+               WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
+      set_tests_properties(scalar_cutcell_face_walls_np${_np} PROPERTIES ENVIRONMENT "${_flow_py_env}"
+                           LABELS verify PROCESSORS ${_np} SKIP_RETURN_CODE 77 TIMEOUT 1800)
+    endforeach()
   endif()
   # The per-cell body force and drag coefficient are placed where the velocity lives (face mean on
   # the MAC grid, cell value collocated) on every density model; second-order steady Stokes.
@@ -499,6 +507,13 @@ if(PECLET_FLOW_BUILD_TESTS)
     set_tests_properties(scalar_cutcell_${g} PROPERTIES ENVIRONMENT "${_flow_py_env}"
                          LABELS verify SKIP_RETURN_CODE 77 TIMEOUT 7200)
   endforeach()
+  # An immersed wall on, or within round-off of, a plane of cell faces is never lost (design A4).
+  add_test(NAME scalar_cutcell_face_walls
+           COMMAND ${Python_EXECUTABLE}
+                   ${CMAKE_CURRENT_SOURCE_DIR}/tests/python/test_scalar_cutcell_face_walls.py
+           WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
+  set_tests_properties(scalar_cutcell_face_walls PROPERTIES ENVIRONMENT "${_flow_py_env}"
+                       LABELS verify SKIP_RETURN_CODE 77 TIMEOUT 1800)
   # Steady marches (doc/steady_acceleration.md WO-4): march_to_steady(accelerate=False) is the
   # study's march bit for bit (G0(b)), the accelerated and plain fixed points agree to 1e-8 (a small
   # G1), a march-unstable case is not certified by either driver (G7a), and the driver's
