@@ -232,8 +232,7 @@ void Fgmres<Exec, Mem>::backSolve(int k, std::vector<double>& y) {
 // One Arnoldi cycle from V(:, 0) = r_ / ||r_|| (g_[0] = ||r_||); returns the columns built and
 // leaves the least-squares coefficients in y.
 template <class Exec, class Mem>
-int Fgmres<Exec, Mem>::cycle(int budget, double target, FgmresResult& res,
-                             std::vector<double>& y) {
+int Fgmres<Exec, Mem>::cycle(int budget, double target, FgmresResult& res, std::vector<double>& y) {
   int k = 0;
   for (int j = 0; j < m_ && j < budget; ++j) {
     const double hn = arnoldi(j);

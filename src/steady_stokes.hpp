@@ -15,8 +15,8 @@
 /// right-hand side with max_c delta_c > rtol is refused as "inconsistent" before any iteration;
 /// S = 0 returns the exact solution x = 0 without iterating. D can be empty with S > 0 (data on the
 /// extra segment only): that is solved like any other. "converged" is that test: a component with
-/// rtol s_t < 1e-13 S (a floor segment) may end far above rtol. The result says so (rtolMet, rtolResidual,
-/// floorResidual, floorSegments); under MPI every rank has the same values.
+/// rtol s_t < 1e-13 S (a floor segment) may end far above rtol. The result says so (rtolMet,
+/// rtolResidual, floorResidual, floorSegments); under MPI every rank has the same values.
 ///
 /// Pressure offset: b carries rscale p at the held/unknown interfaces, so a
 /// constant added to the input pressure would move s_t, S and D. The solve subtracts p0 = the mean
@@ -55,22 +55,23 @@ struct SteadyStokesResult {
   bool converged = false;
   int iterations = 0;
   int restarts = 0;
-  double residual = 0.0;     // max over D of ||W r||_c / ||W b||_c (the last true residual)
+  double residual = 0.0;       // max over D of ||W r||_c / ||W b||_c (the last true residual)
   bool rtolMet = false;        // every component of D has ||W r||_c <= rtol ||W b||_c
   double rtolResidual = 0.0;   // `residual` over the components of D held to rtol
   double floorResidual = 0.0;  // `residual` over the floorSegments, held to 1e-13 S instead
-  double consistency = 0.0;  // max_c delta_c
-  std::string reason;        // "converged", "max_iterations" or "inconsistent"
+  double consistency = 0.0;    // max_c delta_c
+  std::string reason;          // "converged", "max_iterations" or "inconsistent"
   double seconds = 0.0;
-  int floorSegments = 0;      // segments of D accepted at the 1e-13 S floor (rtol s_c below it)
-  int noDataSegments = 0;     // segments off D (the extra segment included)
+  int floorSegments = 0;        // segments of D accepted at the 1e-13 S floor (rtol s_c below it)
+  int noDataSegments = 0;       // segments off D (the extra segment included)
   double pressureOffset = 0.0;  // p0, internal units
   std::vector<std::uint8_t> data;  // per segment: 1 = in D (a component with data)
-  // Per segment (component id = SteadyRegion::componentIds; the extra segment last), internal units:
+  // Per segment (component id = SteadyRegion::componentIds; the extra segment last), internal
+  // units:
   std::vector<double> dataNorm;      // ||W b||_t
   std::vector<double> residualNorm;  // ||W r||_t, the last true residual; empty when "inconsistent"
-  std::vector<double> estimate;  // the Arnoldi residual estimate per iteration (absolute)
-  std::vector<double> trueNorm;  // ||W r||_2 at the end of every cycle
+  std::vector<double> estimate;      // the Arnoldi residual estimate per iteration (absolute)
+  std::vector<double> trueNorm;      // ||W r||_2 at the end of every cycle
 };
 
 template <class Grid>
@@ -433,8 +434,8 @@ SteadyStokesResult SteadyStokes<Grid>::solve(Fields& f, const SteadyStokesParams
       scaleMomentum(b, 1.0 / region_->access().mu);  // W b
       runKrylov(b, x, st, p, res);
     }
-    region_->scatter(x, {s_.fieldView("u"), s_.fieldView("v"), s_.fieldView("w"),
-                         s_.fieldView("p")});
+    region_->scatter(x,
+                     {s_.fieldView("u"), s_.fieldView("v"), s_.fieldView("w"), s_.fieldView("p")});
     fromInternal(f, in, p0);
   }
   CCExec().fence();

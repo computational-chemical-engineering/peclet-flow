@@ -37,10 +37,10 @@ using IdView = Kokkos::View<int*, CCMem>;
 // One rank's padded block and its place in the global grid: everything a kernel needs to turn a
 // padded index into a global flat index.
 struct BlockIndex {
-  C3 e{0, 0, 0};        // padded extents (inner + 2 ghost)
-  int g = 0;            // ghost width
-  C3 origin{0, 0, 0};   // global index of the first inner cell
-  C3 global{0, 0, 0};   // the global inner grid
+  C3 e{0, 0, 0};       // padded extents (inner + 2 ghost)
+  int g = 0;           // ghost width
+  C3 origin{0, 0, 0};  // global index of the first inner cell
+  C3 global{0, 0, 0};  // the global inner grid
   long inner() const { return (long)(e.x - 2 * g) * (e.y - 2 * g) * (e.z - 2 * g); }
   // The padded index of the n-th inner cell (x fastest).
   KOKKOS_INLINE_FUNCTION long padded(long n) const {
@@ -51,7 +51,8 @@ struct BlockIndex {
   // The global flat index of the n-th inner cell, as a double (exact).
   KOKKOS_INLINE_FUNCTION double flat(long n) const {
     const int nx = e.x - 2 * g, ny = e.y - 2 * g;
-    const long x = origin.x + n % nx, y = origin.y + (n / nx) % ny, z = origin.z + n / ((long)nx * ny);
+    const long x = origin.x + n % nx, y = origin.y + (n / nx) % ny,
+               z = origin.z + n / ((long)nx * ny);
     return (double)(x + (long)global.x * (y + (long)global.y * z));
   }
 };
@@ -59,10 +60,10 @@ struct BlockIndex {
 // What the components are computed from. uk and open must have valid ghosts (the high face of the
 // last inner cell is read); pk is read on the inner cells only.
 struct ComponentInput {
-  CCConst pk;                     // unknown pressure cell (> 0)
-  std::array<CCConst, 3> uk;      // unknown velocity face (> 0.5), face a of cell i = i - e_a | i
-  std::array<CCConst, 3> open;    // face openness, same indexing
-  CCConst sdf;                    // sampled SDF on the cells
+  CCConst pk;                   // unknown pressure cell (> 0)
+  std::array<CCConst, 3> uk;    // unknown velocity face (> 0.5), face a of cell i = i - e_a | i
+  std::array<CCConst, 3> open;  // face openness, same indexing
+  CCConst sdf;                  // sampled SDF on the cells
   BlockIndex blk;
 #ifdef PECLET_FLOW_MPI
   MPI_Comm comm = MPI_COMM_NULL;  // null: one rank
@@ -71,11 +72,11 @@ struct ComponentInput {
 
 struct Components {
   int count = 0;
-  IdView id;                    // padded: dense component id of an unknown pressure, -1 elsewhere
-  CCField idHalo;               // id as a double, ghosts filled (for faces on the block boundary)
-  std::vector<double> gauge;    // global flat index of each component's gauge cell
-  CCField isGauge;              // padded: 1 on the gauge cells, 0 elsewhere (inner only)
-  int sweeps = 0;               // propagation sweeps to the fixed point
+  IdView id;                  // padded: dense component id of an unknown pressure, -1 elsewhere
+  CCField idHalo;             // id as a double, ghosts filled (for faces on the block boundary)
+  std::vector<double> gauge;  // global flat index of each component's gauge cell
+  CCField isGauge;            // padded: 1 on the gauge cells, 0 elsewhere (inner only)
+  int sweeps = 0;             // propagation sweeps to the fixed point
 };
 
 namespace detail {
@@ -231,8 +232,8 @@ inline std::vector<std::pair<double, double>> localRoots(const ComponentInput& i
 }
 
 // Every rank's roots, sorted by label (the dense numbering).
-inline std::vector<std::pair<double, double>> globalRoots(const ComponentInput& in,
-                                                          std::vector<std::pair<double, double>> mine) {
+inline std::vector<std::pair<double, double>> globalRoots(
+    const ComponentInput& in, std::vector<std::pair<double, double>> mine) {
 #ifdef PECLET_FLOW_MPI
   if (in.comm != MPI_COMM_NULL) {
     int np = 1;

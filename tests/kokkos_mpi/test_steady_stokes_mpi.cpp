@@ -52,8 +52,8 @@ static std::size_t flat(int x, int y, int z) {
 }
 
 static std::vector<double> spheresSdf() {
-  const double c[8][3] = {{5.5, 6.0, 7.0},   {21.0, 5.0, 9.5},   {9.0, 22.5, 4.0},
-                          {26.0, 24.0, 6.5}, {6.5, 9.0, 24.0},   {23.5, 8.5, 25.0},
+  const double c[8][3] = {{5.5, 6.0, 7.0},    {21.0, 5.0, 9.5},  {9.0, 22.5, 4.0},
+                          {26.0, 24.0, 6.5},  {6.5, 9.0, 24.0},  {23.5, 8.5, 25.0},
                           {10.5, 25.5, 21.0}, {25.0, 27.0, 26.5}};
   std::vector<double> sdf((std::size_t)N * N * N, 1e30);
   for (int z = 0; z < N; ++z)
@@ -141,7 +141,8 @@ static std::vector<double> gather(const Block& b, const std::vector<double>& loc
   int rank = 0;
   MPI_Comm_rank(MPI_COMM_WORLD, &rank);
   int mine[6] = {b.org[0], b.org[1], b.org[2], b.ln[0], b.ln[1], b.ln[2]};
-  std::vector<int> meta(6 * (std::size_t)size), counts((std::size_t)size), displs((std::size_t)size);
+  std::vector<int> meta(6 * (std::size_t)size), counts((std::size_t)size),
+      displs((std::size_t)size);
   MPI_Gather(mine, 6, MPI_INT, meta.data(), 6, MPI_INT, 0, MPI_COMM_WORLD);
   int nloc = (int)loc.size();
   MPI_Gather(&nloc, 1, MPI_INT, counts.data(), 1, MPI_INT, 0, MPI_COMM_WORLD);
@@ -154,8 +155,8 @@ static std::vector<double> gather(const Block& b, const std::vector<double>& loc
     }
     all.resize((std::size_t)off);
   }
-  MPI_Gatherv(loc.data(), nloc, MPI_DOUBLE, all.data(), counts.data(), displs.data(), MPI_DOUBLE,
-              0, MPI_COMM_WORLD);
+  MPI_Gatherv(loc.data(), nloc, MPI_DOUBLE, all.data(), counts.data(), displs.data(), MPI_DOUBLE, 0,
+              MPI_COMM_WORLD);
   if (rank == 0) {
     g.assign((std::size_t)N * N * N, 0.0);
     for (int r = 0; r < size; ++r) {
@@ -363,8 +364,9 @@ int main(int argc, char** argv) {
     const int leftOver = afterImplicitAdvection(b, gsdf, greg, held, prm, k, theta, fd);
     const int notInert = residualBetweenSteps(b, gsdf, held);
     if (rank == 0)
-      std::printf("  after implicit advection on and off: %s; steps with steadyResidual between: %s\n",
-                  leftOver ? "DIFFERS" : "bitwise", notInert ? "DIFFER" : "bitwise");
+      std::printf(
+          "  after implicit advection on and off: %s; steps with steadyResidual between: %s\n",
+          leftOver ? "DIFFERS" : "bitwise", notInert ? "DIFFER" : "bitwise");
     fail += leftOver + notInert;
 
     // --- single-rank reference on rank 0 ---
@@ -393,8 +395,9 @@ int main(int argc, char** argv) {
       for (int t = 0; t < 3; ++t)
         for (const double x : fr[t])
           umax = std::max(umax, std::fabs(x));
-      std::printf("  max rel diff vs serial: velocity %.3e, pressure %.3e (max|u| %.3e); rerun %s\n",
-                  eu, ep, umax, anyDiffer ? "DIFFERS" : "bitwise");
+      std::printf(
+          "  max rel diff vs serial: velocity %.3e, pressure %.3e (max|u| %.3e); rerun %s\n", eu,
+          ep, umax, anyDiffer ? "DIFFERS" : "bitwise");
       if (!(rd.converged && rr.converged && eu <= 1e-9 && ep <= 1e-9 && sameComp &&
             std::abs(rd.iterations - rr.iterations) <= 3 && !anyDiffer))
         fail = 1;

@@ -4,8 +4,8 @@
 ///
 /// Split out of flow_ibm_steady.hpp because flow's one explicit
 /// instantiation (QUALITY_PLAN G.8) includes the domain headers in the instantiating TU only: a
-/// consumer that holds these structs by value (steady_region.hpp, steady_operator.hpp, the bindings)
-/// needs their definitions, while the member functions stay compiled once. Include after
+/// consumer that holds these structs by value (steady_region.hpp, steady_operator.hpp, the
+/// bindings) needs their definitions, while the member functions stay compiled once. Include after
 /// flow_ibm.hpp; flow_ibm_steady.hpp and steady_region.hpp include it.
 #ifndef PECLET_FLOW_STEADY_ACCESS_HPP
 #define PECLET_FLOW_STEADY_ACCESS_HPP

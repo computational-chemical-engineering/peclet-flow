@@ -1,8 +1,8 @@
 /// @file
 /// @brief peclet.flow binding of the steady region solve: the public class `SteadyStokes`,
-/// `diagnostics.steady_residual`, and the private class `_SteadyRegion`, the test hook through which the region's masks,
-/// components, gauges, compact K apply, consistency and preconditioner blocks are checked against
-/// numpy/scipy references.
+/// `diagnostics.steady_residual`, and the private class `_SteadyRegion`, the test hook through
+/// which the region's masks, components, gauges, compact K apply, consistency and preconditioner
+/// blocks are checked against numpy/scipy references.
 ///
 /// Binding-only: included by src/flow_bindings.cpp alone.
 #pragma once
@@ -98,54 +98,61 @@ inline void bind_steady_queries(nb::class_<BoundSteadyRegion<Grid>>& cls) {
   using R = BoundSteadyRegion<Grid>;
   cls.def_prop_ro("num_components", [](const R& r) { return r.region.numComponents(); })
       .def_prop_ro("num_segments", [](const R& r) { return r.region.numSegments(); })
-      .def_prop_ro("sweeps", [](const R& r) { return r.region.sweeps(); },
-                   "Label-propagation sweeps to the fixed point.")
-      .def_prop_ro("size", [](const R& r) { return r.region.size(); },
-                   "Compact length on this rank: unknown u, v, w faces and p cells (gauges incl.).")
-      .def_prop_ro("offsets", [](const R& r) { return r.region.offsets(); },
-                   "Compact segment bounds [0, n_u, +n_v, +n_w, +n_p].")
-      .def("gauge_cells",
-           [](const R& r) {
-             std::vector<std::int64_t> g;
-             for (double v : r.region.gaugeCells())
-               g.push_back((std::int64_t)v);
-             return g;
-           },
-           "Global flat index (x + NX (y + NY z)) of each component's gauge, by component id.")
-      .def("component_ids",
-           [](const R& r) {
-             return steady_inner_out<std::int32_t>(r.region.block(), r.region.componentIds());
-           },
-           "int32 (nx, ny, nz): dense component id of an unknown pressure, -1 elsewhere.")
-      .def("unknown_masks",
-           [](const R& r) {
-             const auto& b = r.region.block();
-             return nb::make_tuple(steady_inner_out<std::uint8_t>(b, r.region.unknownFaces(0)),
-                                   steady_inner_out<std::uint8_t>(b, r.region.unknownFaces(1)),
-                                   steady_inner_out<std::uint8_t>(b, r.region.unknownFaces(2)),
-                                   steady_inner_out<std::uint8_t>(b, r.region.unknownCells()));
-           },
-           "(u, v, w, p) uint8 (nx, ny, nz): 1 = unknown (face a of cell i is i - e_a | i); "
-           "p: 2 = gauge.")
-      .def("pin_masks",
-           [](const R& r) {
-             const auto& b = r.region.block();
-             const auto& m = r.region.access().mom;
-             return nb::make_tuple(steady_inner_out<double>(b, m[0].mask),
-                                   steady_inner_out<double>(b, m[1].mask),
-                                   steady_inner_out<double>(b, m[2].mask));
-           },
-           "The Solver's velocity pin masks (u, v, w) float64 (nx, ny, nz); > 0.5 = pinned.")
-      .def("segments",
-           [](const R& r) {
-             auto h = Kokkos::create_mirror_view_and_copy(Kokkos::HostSpace(),
-                                                          r.region.segments());
-             const std::size_t n = h.extent(0);
-             std::vector<std::int32_t> v(h.data(), h.data() + n);
-             return peclet::core::python::vector_to_ndarray(std::move(v), {n}, {1});
-           },
-           "int32 compact: the segment of each entry (component id; num_components = faces "
-           "next to no unknown pressure).");
+      .def_prop_ro(
+          "sweeps", [](const R& r) { return r.region.sweeps(); },
+          "Label-propagation sweeps to the fixed point.")
+      .def_prop_ro(
+          "size", [](const R& r) { return r.region.size(); },
+          "Compact length on this rank: unknown u, v, w faces and p cells (gauges incl.).")
+      .def_prop_ro(
+          "offsets", [](const R& r) { return r.region.offsets(); },
+          "Compact segment bounds [0, n_u, +n_v, +n_w, +n_p].")
+      .def(
+          "gauge_cells",
+          [](const R& r) {
+            std::vector<std::int64_t> g;
+            for (double v : r.region.gaugeCells())
+              g.push_back((std::int64_t)v);
+            return g;
+          },
+          "Global flat index (x + NX (y + NY z)) of each component's gauge, by component id.")
+      .def(
+          "component_ids",
+          [](const R& r) {
+            return steady_inner_out<std::int32_t>(r.region.block(), r.region.componentIds());
+          },
+          "int32 (nx, ny, nz): dense component id of an unknown pressure, -1 elsewhere.")
+      .def(
+          "unknown_masks",
+          [](const R& r) {
+            const auto& b = r.region.block();
+            return nb::make_tuple(steady_inner_out<std::uint8_t>(b, r.region.unknownFaces(0)),
+                                  steady_inner_out<std::uint8_t>(b, r.region.unknownFaces(1)),
+                                  steady_inner_out<std::uint8_t>(b, r.region.unknownFaces(2)),
+                                  steady_inner_out<std::uint8_t>(b, r.region.unknownCells()));
+          },
+          "(u, v, w, p) uint8 (nx, ny, nz): 1 = unknown (face a of cell i is i - e_a | i); "
+          "p: 2 = gauge.")
+      .def(
+          "pin_masks",
+          [](const R& r) {
+            const auto& b = r.region.block();
+            const auto& m = r.region.access().mom;
+            return nb::make_tuple(steady_inner_out<double>(b, m[0].mask),
+                                  steady_inner_out<double>(b, m[1].mask),
+                                  steady_inner_out<double>(b, m[2].mask));
+          },
+          "The Solver's velocity pin masks (u, v, w) float64 (nx, ny, nz); > 0.5 = pinned.")
+      .def(
+          "segments",
+          [](const R& r) {
+            auto h = Kokkos::create_mirror_view_and_copy(Kokkos::HostSpace(), r.region.segments());
+            const std::size_t n = h.extent(0);
+            std::vector<std::int32_t> v(h.data(), h.data() + n);
+            return peclet::core::python::vector_to_ndarray(std::move(v), {n}, {1});
+          },
+          "int32 compact: the segment of each entry (component id; num_components = faces "
+          "next to no unknown pressure).");
 }
 
 template <class Grid>
@@ -286,7 +293,8 @@ inline void bind_steady_preconditioner(nb::class_<BoundSteadyRegion<Grid>>& cls)
          },
          nb::arg("v"), nb::arg("schur") = "darcy", nb::arg("cycles") = 1,
          nb::arg("deflation") = 0.0,
-         "z = M^-1 v, the lower block-triangular preconditioner of src/steady_preconditioner.hpp on a "
+         "z = M^-1 v, the lower block-triangular preconditioner of src/steady_preconditioner.hpp "
+         "on a "
          "compact vector of K's rows (internal units, unscaled: no W). schur: 'darcy' or "
          "'simple' (a change rebuilds the Schur weights); cycles: k of the Schur inverse; "
          "deflation: the pocket threshold theta (0 = off; a change rebuilds it).")
@@ -360,8 +368,7 @@ inline void bindDiagnosticsSteady(C& cls) {
 
 inline void bind_steady_result(nb::module_& m) {
   using Res = peclet::flow::SteadyStokesResult;
-  nb::class_<Res>(m, "SteadyStokesResult",
-                  "The outcome of one SteadyStokes.solve (read-only).")
+  nb::class_<Res>(m, "SteadyStokesResult", "The outcome of one SteadyStokes.solve (read-only).")
       .def_ro("converged", &Res::converged,
               "every segment met its threshold; a component of floor_segments may be above rtol "
               "(see rtol_met)")
@@ -375,8 +382,10 @@ inline void bind_steady_result(nb::module_& m) {
               "residual over the components held to rtol (0 if there are none)")
       .def_ro("floor_residual", &Res::floorResidual,
               "residual over the floor_segments (0 if there are none)")
-      .def_ro("consistency", &Res::consistency, "largest relative net flux of the held data into a component; above rtol the solve is "
-              "refused as 'inconsistent'")
+      .def_ro(
+          "consistency", &Res::consistency,
+          "largest relative net flux of the held data into a component; above rtol the solve is "
+          "refused as 'inconsistent'")
       .def_ro("reason", &Res::reason, "'converged', 'max_iterations' or 'inconsistent'")
       .def_ro("seconds", &Res::seconds, "wall time of the solve on this rank")
       .def_ro("floor_segments", &Res::floorSegments,
@@ -409,8 +418,7 @@ template <class Grid>
 inline void bind_steady_stokes_solve(nb::class_<BoundSteadyStokes<Grid>>& cls) {
   using T = BoundSteadyStokes<Grid>;
   cls.def(
-         "__init__",
-         [](T* self, BoundSolver<Grid>& s) { new (self) T(s); }, nb::arg("solver"),
+         "__init__", [](T* self, BoundSolver<Grid>& s) { new (self) T(s); }, nb::arg("solver"),
          nb::keep_alive<1, 2>(), "Raises by name outside the steady scope.")
       .def(
           "__init__",
@@ -426,15 +434,17 @@ inline void bind_steady_stokes_solve(nb::class_<BoundSteadyStokes<Grid>>& cls) {
                 peclet::core::python::ndarray_to_vector<std::uint8_t>(nb::ndarray<>(cells)));
           },
           nb::arg("cells"),
-          "cells: uint8 (nx, ny, nz) mask of this rank's block, nonzero = in the region. A velocity "
-          "is unknown when both cells of its face are in the region and it is not solid. Builds the "
+          "cells: uint8 (nx, ny, nz) mask of this rank's block, nonzero = in the region. A "
+          "velocity "
+          "is unknown when both cells of its face are in the region and it is not solid. Builds "
+          "the "
           "unknowns, their connected components and the preconditioner. Call it again after any "
           "change of rho, mu, dt, geometry, wall slip or partition. Collective under MPI.")
       .def(
           "solve",
           [](T& t, nb::ndarray<double, nb::f_contig> u, nb::ndarray<double, nb::f_contig> v,
-             nb::ndarray<double, nb::f_contig> w, nb::ndarray<double, nb::f_contig> p,
-             double rtol, int maxIterations, int restart) {
+             nb::ndarray<double, nb::f_contig> w, nb::ndarray<double, nb::f_contig> p, double rtol,
+             int maxIterations, int restart) {
             chk::steadyStokesArgs(rtol, maxIterations, restart);
             typename T::Fields f{grid_in(u), grid_in(v), grid_in(w), grid_in(p)};
             peclet::flow::SteadyStokesParams prm;
@@ -448,9 +458,12 @@ inline void bind_steady_stokes_solve(nb::class_<BoundSteadyStokes<Grid>>& cls) {
           },
           nb::arg("u"), nb::arg("v"), nb::arg("w"), nb::arg("p"), nb::arg("rtol") = 1e-10,
           nb::arg("max_iterations") = 400, nb::arg("restart") = 40,
-          "Solve the region with everything else held at the input. In and out: (nx, ny, nz) arrays "
-          "in physical units, as get_u() and get_p(); returns (u, v, w, p, result), held entries as "
-          "given. The input on the unknowns is ignored (no initial guess). The held velocities must "
+          "Solve the region with everything else held at the input. In and out: (nx, ny, nz) "
+          "arrays "
+          "in physical units, as get_u() and get_p(); returns (u, v, w, p, result), held entries "
+          "as "
+          "given. The input on the unknowns is ignored (no initial guess). The held velocities "
+          "must "
           "have zero net flux through each component to rtol, else result.reason is 'inconsistent' "
           "and the input comes back. Overwrites the Solver's live fields, which are NOT the "
           "solution afterwards (0 on held entries). Raises if rho, mu, dt, the geometry, the wall "
@@ -570,7 +583,8 @@ inline void bind_steady_region(nb::module_& m, const char* name) {
       "__init__",
       [](R* self, BoundSolver<Grid>& s, nb::ndarray<std::uint8_t, nb::f_contig> cells) {
         s.steadyRequireScope("_SteadyRegion");
-        new (self) R(s, peclet::core::python::ndarray_to_vector<std::uint8_t>(nb::ndarray<>(cells)));
+        new (self)
+            R(s, peclet::core::python::ndarray_to_vector<std::uint8_t>(nb::ndarray<>(cells)));
       },
       nb::arg("solver"), nb::arg("cells"), nb::keep_alive<1, 2>(),
       "cells: uint8 (nx, ny, nz) region mask of this rank's block. Collective under MPI.");

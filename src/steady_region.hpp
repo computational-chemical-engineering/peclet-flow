@@ -10,8 +10,8 @@
 ///   continuity row is active.
 /// - Components: the connected sets of unknown pressure cells linked by unknown faces with
 ///   openness > 0 (steady_components.hpp). Gauge: per component the cell with the largest sampled
-///   SDF, ties to the lowest global flat index. The gauge pressure is HELD (at the input value); its
-///   continuity row stays active.
+///   SDF, ties to the lowest global flat index. The gauge pressure is HELD (at the input value);
+///   its continuity row stays active.
 /// - Everything else is held.
 ///
 /// Compact vectors hold the unknown faces and the unknown pressure cells, gauges included, in
@@ -20,10 +20,10 @@
 /// compact unknown share one layout (square). At a gauge the INPUT slot is a zero column (its
 /// pressure is held: scatter writes 0 there, zeroUnknowns keeps the input value) and the OUTPUT
 /// slot carries the gauge's continuity row, which stays active (consistent, square up to
-/// the n_comp redundant rows; no row dropped). Segments partition the compact entries for per-component norms: a pressure entry
-/// belongs to its component; a face entry to the component of its unknown pressure cells (the lower
-/// id when they differ, possible only across a closed face), or to the extra segment numComponents()
-/// when neither cell is an unknown pressure.
+/// the n_comp redundant rows; no row dropped). Segments partition the compact entries for
+/// per-component norms: a pressure entry belongs to its component; a face entry to the component of
+/// its unknown pressure cells (the lower id when they differ, possible only across a closed face),
+/// or to the extra segment numComponents() when neither cell is an unknown pressure.
 ///
 /// Consistency (the consistency and stop rule, doc/steady_stokes.md): W = 1/mu (internal) on the
 /// momentum rows and 1 on the continuity rows; per segment t, s_t = ||W b||_2 over all its compact
@@ -57,7 +57,7 @@
 namespace peclet::flow::steady {
 
 using IndexView = Kokkos::View<long*, CCMem>;
-using Fields4 = std::array<CCField, 4>;    // u, v, w, p on the padded block
+using Fields4 = std::array<CCField, 4>;  // u, v, w, p on the padded block
 using Fields4C = std::array<CCConst, 4>;
 
 // The compact layout: entry k of segment t (u, v, w, p) maps to padded index idx(k).
@@ -117,8 +117,8 @@ inline CompactMap compactMap(const BlockIndex& b, const std::array<CCConst, 4>& 
         KOKKOS_LAMBDA(long n, long& acc) { acc += mk(b.padded(n)) > 0.5 ? 1 : 0; }, count[t]);
     m.off[t + 1] = m.off[t] + count[t];
   }
-  m.idx = IndexView(Kokkos::view_alloc(Kokkos::WithoutInitializing, "steady_compact_index"),
-                    m.off[4]);
+  m.idx =
+      IndexView(Kokkos::view_alloc(Kokkos::WithoutInitializing, "steady_compact_index"), m.off[4]);
   for (int t = 0; t < 4; ++t) {
     const CCConst mk = mask[t];
     const IndexView idx = m.idx;
@@ -332,8 +332,9 @@ SteadyRegion<Grid>::SteadyRegion(Solver<Grid>& solver, const std::vector<std::ui
   blk_ = BlockIndex{acc_.e, acc_.ghost, C3{acc_.origin[0], acc_.origin[1], acc_.origin[2]},
                     C3{acc_.globalCells[0], acc_.globalCells[1], acc_.globalCells[2]}};
   if ((long)cells.size() != blk_.inner())
-    throw std::runtime_error("SteadyRegion: the region must be an (nx, ny, nz) mask of this rank's "
-                             "block");
+    throw std::runtime_error(
+        "SteadyRegion: the region must be an (nx, ny, nz) mask of this rank's "
+        "block");
   const auto fill = [&solver](CCField f) { solver.fillGhosts(f); };
   const long np = (long)acc_.e.x * acc_.e.y * acc_.e.z;  // padded cells
 
@@ -369,8 +370,7 @@ void SteadyRegion<Grid>::gather(const Fields4C& f, CCField y) const {
   const long o1 = map_.off[1], o2 = map_.off[2], o3 = map_.off[3];
   const CCConst f0 = f[0], f1 = f[1], f2 = f[2], f3 = f[3];
   Kokkos::parallel_for(
-      "peclet::flow::steady_gather", Kokkos::RangePolicy<CCExec>(0, size()),
-      KOKKOS_LAMBDA(long k) {
+      "peclet::flow::steady_gather", Kokkos::RangePolicy<CCExec>(0, size()), KOKKOS_LAMBDA(long k) {
         const long i = idx(k);
         y(k) = k < o1 ? f0(i) : k < o2 ? f1(i) : k < o3 ? f2(i) : f3(i);
       });
@@ -426,9 +426,9 @@ std::vector<double> SteadyRegion<Grid>::globalSums(CCConst b, double wm) const {
   std::vector<double> sums(3 * (std::size_t)ns, 0.0);
   Kokkos::View<double*, CCMem> d("steady_segment_sums", 3L * ns);
   detail::segmentSums(segOrder_, b, wm, d);
-  Kokkos::deep_copy(Kokkos::View<double*, Kokkos::HostSpace, Kokkos::MemoryUnmanaged>(
-                        sums.data(), sums.size()),
-                    d);
+  Kokkos::deep_copy(
+      Kokkos::View<double*, Kokkos::HostSpace, Kokkos::MemoryUnmanaged>(sums.data(), sums.size()),
+      d);
 #ifdef PECLET_FLOW_MPI
   if (acc_.comm != MPI_COMM_NULL)
     MPI_Allreduce(MPI_IN_PLACE, sums.data(), 3 * ns, MPI_DOUBLE, MPI_SUM, acc_.comm);

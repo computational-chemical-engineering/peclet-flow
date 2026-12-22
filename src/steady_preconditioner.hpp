@@ -47,7 +47,8 @@
 namespace peclet::flow::steady {
 
 // The Schur complement approximation (set_schur_approximation): "darcy" = D_s^-1 + the
-// V-cycle on the probed weights; "simple" = the same with tau = 1 (the probe skipped, the ablation).
+// V-cycle on the probed weights; "simple" = the same with tau = 1 (the probe skipped, the
+// ablation).
 enum class SchurApproximation { darcy, simple };
 
 // The Schur inverse's FCG iterations k (set_schur_cycles): 1 = one V-cycle, at most 16.
@@ -55,7 +56,8 @@ constexpr int kSchurCyclesMax = 16;
 
 // The arm, k and the pocket-deflation threshold theta (0 = off) of the Schur block. The
 // defaults are SteadyStokes' (theta 0.1, k 8: of k = 1, 2, 4, 8 the only one within the iteration
-// bounds on all four test regions); kSchurPlain is k = 1 without deflation (the test views' starting point).
+// bounds on all four test regions); kSchurPlain is k = 1 without deflation (the test views'
+// starting point).
 struct SchurOptions {
   SchurApproximation arm = SchurApproximation::darcy;
   int cycles = 8;
@@ -179,7 +181,7 @@ inline double maxSdf(const BlockIndex& b, CCConst sdf, CCConst pm) {
 
 // The Schur block's set-up record and test view (_SteadyRegion.schur_weights).
 struct ProbeInfo {
-  std::array<int, 3> cycles{0, 0, 0};          // V-cycles of each component's probe solve
+  std::array<int, 3> cycles{0, 0, 0};             // V-cycles of each component's probe solve
   std::array<double, 3> residual{0.0, 0.0, 0.0};  // its max|r|/max|b| at exit (-1: skipped)
 };
 
@@ -241,7 +243,6 @@ class SteadyPreconditioner {
   void gaugeProjection(CCField z);
 
  private:
-
   Solver<Grid>& s_;
   const SteadyRegion<Grid>& r_;
   SchurApproximation schur_ = SchurApproximation::darcy;
@@ -249,23 +250,23 @@ class SteadyPreconditioner {
   double shift_ = 0.0;  // delta_pc
   std::array<VelocityMG, 3> vmg_;
   std::array<FPV, 3> acpc_;
-  CCField rhs_, x_;              // padded velocity work fields (shared by the components)
-  std::array<CCField, 3> zu_;    // padded z_u for B z_u
-  CCField div_;                  // padded B z_u
+  CCField rhs_, x_;            // padded velocity work fields (shared by the components)
+  std::array<CCField, 3> zu_;  // padded z_u for B z_u
+  CCField div_;                // padded B z_u
   CutcellMG pmg_;
-  std::array<CCField, 3> wf_;    // padded omega_a (ghost filled): the CutcellMG's weights / w_a
-  CCField prhs_, px_;            // the Schur inverse's g = 1 fields
+  std::array<CCField, 3> wf_;  // padded omega_a (ghost filled): the CutcellMG's weights / w_a
+  CCField prhs_, px_;          // the Schur inverse's g = 1 fields
   int cycles_ = 1;
-  std::array<CCField, 5> fcg_;   // k >= 2: solveFCG's r, p, z, zp, Ap (g = 1)
+  std::array<CCField, 5> fcg_;  // k >= 2: solveFCG's r, p, z, zp, Ap (g = 1)
   long innerIts_ = 0;
   double theta_ = 0.0;  // pocket deflation; 0 = off
   std::unique_ptr<PocketDeflation> defl_;
-  CCField qc_, xc_;              // theta > 0: compact p input and output of Lambda_k
-  IndexView p1_;                 // compact p entry -> g = 1 index
-  CCField ds_;                   // compact p entry -> D_s
+  CCField qc_, xc_;  // theta > 0: compact p input and output of Lambda_k
+  IndexView p1_;     // compact p entry -> g = 1 index
+  CCField ds_;       // compact p entry -> D_s
   ProbeInfo probe_;
-  IndexView gaugeSlot_;          // component -> its gauge's compact entry here, -1 elsewhere
-  CCField gauge_;                // component -> its gauge's z_p (global)
+  IndexView gaugeSlot_;  // component -> its gauge's compact entry here, -1 elsewhere
+  CCField gauge_;        // component -> its gauge's z_p (global)
   std::vector<double> gaugeHost_;
 };
 
@@ -318,9 +319,9 @@ void SteadyPreconditioner<Grid>::buildVelocity(int a, bool alias) {
     mg.init(acc.cells[0], acc.cells[1], acc.cells[2], levels_);
   acpc_[a] = FPV(Kokkos::view_alloc(Kokkos::WithoutInitializing, "steady_pc_ac"), n);
   CCField pin("steady_pc_pin", n), theta("steady_pc_theta", n), clean("steady_pc_clean", n);
-  detail::velocityDiagonal(acpc_[a], pin,
-                           detail::VelocityInput{m.AC, m.rscale, m.mask, r_.unknownFaces(a),
-                                                 shift_ - acc.rho / acc.dt});
+  detail::velocityDiagonal(
+      acpc_[a], pin,
+      detail::VelocityInput{m.AC, m.rscale, m.mask, r_.unknownFaces(a), shift_ - acc.rho / acc.dt});
   if (alias)
     mg.bindFineStencil({FPC(acpc_[a]), m.AW, m.AE, m.AS, m.AN, m.AB, m.AT});
   else
@@ -592,8 +593,8 @@ void SteadyPreconditioner<Grid>::schurBlock(CCConst v, CCField z) {
     detail::scatterSegment(CCConst(z), idx, off[a], off[a + 1], zu_[a]);
     s_.fillVelGhostsTo(zu_[a], a, 0);
   }
-  divergOpen(CCConst(zu_[0]), CCConst(zu_[1]), CCConst(zu_[2]), acc.ox, acc.oy, acc.oz, div_,
-             acc.e, acc.ghost);
+  divergOpen(CCConst(zu_[0]), CCConst(zu_[1]), CCConst(zu_[2]), acc.ox, acc.oy, acc.oz, div_, acc.e,
+             acc.ghost);
   const long o3 = off[3], np = off[4] - off[3];
   const CCField d = div_, px = px_, pr = prhs_;
   const CCConst dl = ds_;
@@ -625,8 +626,8 @@ void SteadyPreconditioner<Grid>::schurInverse(CCField px, CCField pr) {
     return;
   }
   Kokkos::deep_copy(px, 0.0);
-  innerIts_ += pmg_.solveFCG(pr, px, fcg_[0], fcg_[1], fcg_[2], fcg_[3], fcg_[4], cycles_, 1e-30,
-                             2, 2, 4);
+  innerIts_ +=
+      pmg_.solveFCG(pr, px, fcg_[0], fcg_[1], fcg_[2], fcg_[3], fcg_[4], cycles_, 1e-30, 2, 2, 4);
   if (pmg_.lastSolveFailed())
     throw std::runtime_error(
         "SteadyStokes: the Schur inner solve (CutcellMG FCG, set_schur_cycles) failed: a "

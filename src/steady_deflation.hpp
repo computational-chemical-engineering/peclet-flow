@@ -1,7 +1,7 @@
 /// @file
-/// @brief flow — pocket deflation of the steady region solve's Schur inverse: the coarse space of pockets, the balancing (BNN) map around the CutcellMG
-/// V-cycle and the deflated FCG, on compact pressure vectors (the p segment of the region's
-/// compact layout, gauges included).
+/// @brief flow — pocket deflation of the steady region solve's Schur inverse: the coarse space of
+/// pockets, the balancing (BNN) map around the CutcellMG V-cycle and the deflated FCG, on compact
+/// pressure vectors (the p segment of the region's compact layout, gauges included).
 ///
 /// Definitions (internal units; face a of cell c is the face c - e_a | c):
 /// - W_f = w_a omega_f (L_P's weight), w^S_f = w_a uk_f open_f s_f / A_ff, D_s,c = sum w^S over
