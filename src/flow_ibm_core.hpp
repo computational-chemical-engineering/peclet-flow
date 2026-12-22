@@ -1064,6 +1064,7 @@ void Solver<Grid>::rebuildStencils() {
   for (bool& d : momStencilDirty_)
     d = true;
 #endif
+  operatorStamp_ += stencilOutsideSteadyScope();
   // Per-axis viscous coefficient b_a = mu' * w_a (doc/anisotropic_metric.md §2); w == 1.0 on
   // the isotropic path, so this is literally `beta = mu_` there.
   const double idiag = rho_ / dt_, bx = mu_ * u_.w[0], by = mu_ * u_.w[1], bz = mu_ * u_.w[2];
@@ -1406,6 +1407,7 @@ void Solver<Grid>::buildAdvStencil(int c) {
 #ifdef PECLET_FLOW_MPI
   momStencilDirty_[c] = true;  // ring rows rewritten: the CA momentum sweep re-exchanges them
 #endif
+  ++operatorStamp_;
   // b_a = mu' * w_a (doc/anisotropic_metric.md §2); the FOU part is index-native and unchanged.
   const double idiag = rho_ / dt_, fouw = rho_, bx = mu_ * u_.w[0], by = mu_ * u_.w[1],
                bz = mu_ * u_.w[2];
@@ -1453,6 +1455,7 @@ void Solver<Grid>::buildAdvStencilVar(int c) {
 #ifdef PECLET_FLOW_MPI
   momStencilDirty_[c] = true;  // ring rows rewritten: the CA momentum sweep re-exchanges them
 #endif
+  ++operatorStamp_;
   C3 e = e_;
   if (c == 0) {
     if (varProps_)

@@ -63,6 +63,11 @@ void Solver<Grid>::steadyRequireScope(const char* who) const {
 }
 
 template <class Grid>
+bool Solver<Grid>::stencilOutsideSteadyScope() const {
+  return sharpActive_ || varProps_ || effVarRho() || hasDrag_ || hasMotion_;
+}
+
+template <class Grid>
 std::array<std::vector<double>, 4> Solver<Grid>::steadyResidual(const std::vector<double>& u,
                                                                 const std::vector<double>& v,
                                                                 const std::vector<double>& w,
