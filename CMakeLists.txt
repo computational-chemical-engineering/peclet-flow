@@ -442,6 +442,14 @@ if(PECLET_FLOW_BUILD_TESTS)
            WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
   set_tests_properties(operator_mode_switch_off PROPERTIES ENVIRONMENT "${_flow_py_env}"
                        LABELS verify SKIP_RETURN_CODE 77)
+  if(PECLET_FLOW_MPI)
+    add_test(NAME operator_mode_switch_off_np2
+             COMMAND ${MPIEXEC_EXECUTABLE} -np 2 ${MPIEXEC_PREFLAGS} ${Python_EXECUTABLE}
+                     ${CMAKE_CURRENT_SOURCE_DIR}/tests/python/test_operator_mode_switch_off.py
+             WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
+    set_tests_properties(operator_mode_switch_off_np2 PROPERTIES ENVIRONMENT "${_flow_py_env}"
+                         LABELS verify PROCESSORS 2 SKIP_RETURN_CODE 77)
+  endif()
   # The same for the PRESSURE operator (variable density, porous continuity), on flows whose
   # predictor is not solenoidal, over 20 steps; every driver, open faces, serial and np 2.
   add_test(NAME pressure_operator_switch_off

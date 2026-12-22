@@ -27,9 +27,11 @@ div u = div(eps u) = 0: the case tests the momentum stencil alone.
 
 Not covered: enable_drag has no switch-off in the API; the porous continuity is staggered-only.
 
-Run: OMP_NUM_THREADS=4 PYTHONPATH=<build> python tests/python/test_operator_mode_switch_off.py
-Exit 0 pass, 1 fail, 77 skipped (no module).
+Under mpirun every solver is distributed; the bars are the same (A and R share the decomposition).
+Run: OMP_NUM_THREADS=4 PYTHONPATH=<build> [mpirun -np 2] python tests/python/test_operator_mode_switch_off.py
+Exit 0 pass, 1 fail, 77 skipped (no module, or a multi-rank run without MPI support).
 """
+import os
 import sys
 
 import numpy as np
@@ -40,9 +42,25 @@ except ImportError:
     print("SKIP: peclet.flow not importable")
     sys.exit(77)
 
+COMM = None
+if int(os.environ.get("OMPI_COMM_WORLD_SIZE", os.environ.get("PMI_SIZE", "1"))) > 1:
+    try:
+        from mpi4py import MPI
+    except ImportError:
+        print("SKIP: no mpi4py")
+        sys.exit(77)
+    if not hasattr(pf, "mpi_block"):
+        print("SKIP: serial module")
+        sys.exit(77)
+    COMM = MPI.COMM_WORLD
+
 N, ON_STEPS, OFF_STEPS = 16, 3, 5
 RHO, MU, DT = 1.0, 0.1, 2.0
-X, Y, Z = np.meshgrid(*(np.arange(N) + 0.5,) * 3, indexing="ij")
+ORIGIN, LOCAL = ((0, 0, 0), (N, N, N))
+if COMM is not None:
+    ORIGIN, LOCAL = (tuple(int(k) for k in b) for b in pf.mpi_block(N, N, N))
+X, Y, Z = np.meshgrid(*(o + np.arange(m) + 0.5 for o, m in zip(ORIGIN, LOCAL, strict=True)),
+                      indexing="ij")
 WAVE = np.sin(2 * np.pi * Y / N) * np.cos(2 * np.pi * Z / N)
 
 
@@ -50,8 +68,15 @@ def F(a):
     return np.asfortranarray(np.asarray(a, dtype=np.float64))
 
 
+def gmax(a):
+    m = float(np.max(np.abs(a)))
+    return m if COMM is None else COMM.allreduce(m, MPI.MAX)
+
+
 def build(grid, flow, solid=True, walls=False, advection=False, solver="gauss_seidel"):
-    s = (pf.SolverColocated if grid == "collocated" else pf.Solver)(N, N, N)
+    s = (pf.SolverColocated if grid == "collocated" else pf.Solver)(*LOCAL)
+    if COMM is not None:
+        s.init_mpi(N, N, N)
     s.set_rho(RHO)
     s.set_mu(MU)
     s.set_dt(DT)
@@ -60,7 +85,7 @@ def build(grid, flow, solid=True, walls=False, advection=False, solver="gauss_se
         s.set_domain_bc("-y", "wall", (0, 0, 0))
         s.set_domain_bc("+y", "wall", (0, 0, 0))
     r2 = (Y - 8) ** 2 + (Z - 8) ** 2 + ((X - 8) ** 2 if flow == "spheres" else 0.0)
-    sdf = np.sqrt(r2) - 4.3 if solid else np.full((N, N, N), 10.0)
+    sdf = np.sqrt(r2) - 4.3 if solid else np.full(LOCAL, 10.0)
     if solid:
         s.set_solid(F(sdf), cutcell_pressure=True)
     else:
@@ -68,7 +93,7 @@ def build(grid, flow, solid=True, walls=False, advection=False, solver="gauss_se
     s.enable_cell_force()
     s.set_body_force((1e-3, 0.0, 0.0))
     fluid = sdf > 0
-    zero = np.zeros((N, N, N))
+    zero = np.zeros(LOCAL)
     if flow == "shear":
         s.set_state(F(0.05 * WAVE * fluid), F(zero), F(zero))
     pin(s, solver)
@@ -127,7 +152,6 @@ def implicit_off(s):
 
 
 
-
 # name, grid, build arguments of the mode-on solver, of the reference, mode on, mode off, tolerance
 STOKES, NS = dict(flow="spheres"), dict(flow="spheres", advection=True)
 SHEAR = dict(flow="shear")
@@ -161,30 +185,33 @@ def run(grid, on_args, ref_args, on, off):
     off(a)
     pin(a, on_args.get("solver", "gauss_seidel"))
     u, v, w, p = state(a)
-    acted = np.max(np.abs(u - state(plain)[0])) / np.max(np.abs(u))
+    acted = gmax(u - state(plain)[0]) / gmax(u)
     ref.set_state(F(u), F(v), F(w))
     ref.set_field("p", F(p))
     for _ in range(OFF_STEPS):
         a.step()
         ref.step()
     sa, sr = state(a), state(ref)
-    vel = max(np.max(np.abs(x)) for x in sr[:3])
+    vel = max(gmax(x) for x in sr[:3])
     prs = RHO * vel / DT  # rho U h / dt, h = 1
-    d = max(np.max(np.abs(x - y)) / (prs if i == 3 else vel)
+    d = max(gmax(x - y) / (prs if i == 3 else vel)
             for i, (x, y) in enumerate(zip(sa, sr, strict=True)))
-    return acted, d, all(np.array_equal(x, y) for x, y in zip(sa, sr, strict=True))
+    same = all(np.array_equal(x, y) for x, y in zip(sa, sr, strict=True))
+    return acted, d, same if COMM is None else COMM.allreduce(same, MPI.LAND)
 
 
 def main():
-    ok = True
+    ok, root = True, COMM is None or COMM.Get_rank() == 0
     for name, grid, on_args, ref_args, on, off, tol in CASES:
         acted, d, same = run(grid, on_args, ref_args, on, off)
         good = (same if tol == 0.0 else d <= tol) and acted > 1e-4
         ok &= good
         bar = f"(<= {tol:.0e})" if tol else "(bitwise)"
-        print(f"{name + ' (' + grid + ')':62s} mode effect {acted:.1e}  "
-              f"after the switch: max rel diff {d:.1e} {bar}  {'ok' if good else 'FAIL'}")
-    print("PASS" if ok else "FAIL")
+        if root:
+            print(f"{name + ' (' + grid + ')':62s} mode effect {acted:.1e}  "
+                  f"after the switch: max rel diff {d:.1e} {bar}  {'ok' if good else 'FAIL'}")
+    if root:
+        print("PASS" if ok else "FAIL")
     return 0 if ok else 1
 
 
