@@ -12,6 +12,9 @@
 //     order keyed to the corner's lowest cell — ((s000+s100)+(s010+s110)) + ((s001+s101)+(s011+
 //     s111)), times 0.125 — and a face-centre sample is 0.5 (s_lo + s_hi), so a shared corner or
 //     face is the same bits from both cells and on every rank;
+//   * a sample with |phi| < 1e-9 h (h the smallest spacing) counts as solid, -1e-9 h (`wallSample`,
+//     Amendment A4), so a wall on a plane of cell faces always leaves a sliver of solid in the
+//     fluid's cell, where its facet lives;
 //   * the scalar apertures sax/say/saz are SNAPPED (both ends, 1e-3), UNGATED, and one value per
 //     face: sa_a(i) is the -a face of cell i, computed from the SDF for every inner cell AND for
 //     the high-side face at ghost index ext - G (never exchanged — SCALING_ISSUES #3);
@@ -45,6 +48,8 @@ namespace cs = peclet::core::scheme;
 inline constexpr double kKappaUnknown = 1e-14;
 /// |A^snap| below this times max_a A_a: no facet (§2.3).
 inline constexpr double kFacetAreaRel = 1e-14;
+/// |phi| below this times the smallest spacing: the sample lies on the wall (Amendment A4).
+inline constexpr double kWallSampleRel = 1e-9;
 
 /// The facet overlay (§3.5): SoA, facet index fastest. Offsets are LINEAR offsets on the block.
 struct ScalarFacetOverlay {
@@ -93,41 +98,57 @@ KOKKOS_INLINE_FUNCTION double cornerSample(const V& s, long i0, long sy, long sz
          0.125;
 }
 
+/// The tie-break width of `wallSample` for the internal cell size `hp`.
+KOKKOS_INLINE_FUNCTION double wallSampleTol(const double hp[3]) {
+  return kWallSampleRel * Kokkos::fmin(hp[0], Kokkos::fmin(hp[1], hp[2]));
+}
+
+/// The value a PL sample enters the geometry with: a sample within `tol` of the wall is solid by
+/// `tol`. Every corner, face-centre and cell-centre sample passes here, once, after it is formed;
+/// it depends on the sample alone, so both cells of a face and every rank see the same value.
+KOKKOS_INLINE_FUNCTION double wallSample(double phi, double tol) {
+  return (phi < tol && phi > -tol) ? -tol : phi;
+}
+
 /// The 15 PL samples of the cell at extended linear index i (corner index bx + 2 by + 4 bz,
-/// faces -x,+x,-y,+y,-z,+z).
+/// faces -x,+x,-y,+y,-z,+z), each through `wallSample`.
 template <class V>
-KOKKOS_INLINE_FUNCTION void cellSamples(const V& s, long i, long sy, long sz, double corner[8],
-                                        double face[6], double& centre) {
+KOKKOS_INLINE_FUNCTION void cellSamples(const V& s, long i, long sy, long sz, double tol,
+                                        double corner[8], double face[6], double& centre) {
   for (int c = 0; c < 8; ++c) {
     const long i0 =
         i + (long)((c & 1) - 1) + (long)(((c >> 1) & 1) - 1) * sy + (long)(((c >> 2) & 1) - 1) * sz;
-    corner[c] = cornerSample(s, i0, sy, sz);
+    corner[c] = wallSample(cornerSample(s, i0, sy, sz), tol);
   }
   const long st[3] = {1, sy, sz};
   for (int a = 0; a < 3; ++a) {
-    face[2 * a] = 0.5 * (s(i - st[a]) + s(i));
-    face[2 * a + 1] = 0.5 * (s(i) + s(i + st[a]));
+    face[2 * a] = wallSample(0.5 * (s(i - st[a]) + s(i)), tol);
+    face[2 * a + 1] = wallSample(0.5 * (s(i) + s(i + st[a])), tol);
   }
-  centre = s(i);
+  centre = wallSample(s(i), tol);
 }
 
 /// The snapped aperture of the -a face of the cell at extended index i (the fan of
 /// `cs::fanFaceAperture`: tangent axes t1 < t2, loop c00, c10, c11, c01).
-KOKKOS_INLINE_FUNCTION double lowFaceAperture(const CCConst& s, long i, int a, long sy, long sz) {
+KOKKOS_INLINE_FUNCTION double lowFaceAperture(const CCConst& s, long i, int a, long sy, long sz,
+                                              double tol) {
   const long st[3] = {1, sy, sz};
   const int t1 = (a == 0) ? 1 : 0, t2 = (a == 2) ? 1 : 2;
   // corner (u on t1, w on t2) of the -a face: lowest cell i - e_a + (u - 1) e_t1 + (w - 1) e_t2
   auto corner = [&](int u, int w) {
-    return cornerSample(s, i - st[a] + (long)(u - 1) * st[t1] + (long)(w - 1) * st[t2], sy, sz);
+    return wallSample(
+        cornerSample(s, i - st[a] + (long)(u - 1) * st[t1] + (long)(w - 1) * st[t2], sy, sz), tol);
   };
-  const double cc = 0.5 * (s(i - st[a]) + s(i));
+  const double cc = wallSample(0.5 * (s(i - st[a]) + s(i)), tol);
   return cs::snapAperture(
       cs::fanFaceAperture(corner(0, 0), corner(1, 0), corner(1, 1), corner(0, 1), cc));
 }
 
 /// Kernel 1 (§2.5): the snapped scalar apertures of every face of every inner cell, including the
 /// high-side face at ghost index ext - G. Faces outside that set stay 0.
-inline void buildApertures(CCField sax, CCField say, CCField saz, CCConst sdf, C3 e, int g) {
+inline void buildApertures(CCField sax, CCField say, CCField saz, CCConst sdf, C3 e, int g,
+                           const double hp[3]) {
+  const double tol = wallSampleTol(hp);
   CCExec space;
   const long sy = e.x, sz = (long)e.x * e.y;
   const int hx = e.x - g, hy = e.y - g, hz = e.z - g;  // the high-face ghost index per axis
@@ -136,11 +157,11 @@ inline void buildApertures(CCField sax, CCField say, CCField saz, CCConst sdf, C
       KOKKOS_LAMBDA(int x, int y, int z) {
         const long i = (long)x + (long)y * sy + (long)z * sz;
         if (y < hy && z < hz)
-          sax(i) = lowFaceAperture(sdf, i, 0, sy, sz);
+          sax(i) = lowFaceAperture(sdf, i, 0, sy, sz, tol);
         if (x < hx && z < hz)
-          say(i) = lowFaceAperture(sdf, i, 1, sy, sz);
+          say(i) = lowFaceAperture(sdf, i, 1, sy, sz, tol);
         if (x < hx && y < hy)
-          saz(i) = lowFaceAperture(sdf, i, 2, sy, sz);
+          saz(i) = lowFaceAperture(sdf, i, 2, sy, sz, tol);
       });
   space.fence();
 }
@@ -208,6 +229,7 @@ inline void buildCells(CCField kappa, CCField unknown, const CellPass& cp, CCCon
   const long sy = e.x, sz = (long)e.x * e.y;
   const int nx = e.x - 2 * g, ny = e.y - 2 * g;
   const double h0 = hp[0], h1 = hp[1], h2 = hp[2];
+  const double tol = wallSampleTol(hp);
   auto nfac = cp.nfac;
   auto kind = cp.kind;
   Kokkos::parallel_for(
@@ -217,7 +239,7 @@ inline void buildCells(CCField kappa, CCField unknown, const CellPass& cp, CCCon
         const long ii = (long)(x - g) + (long)(y - g) * nx + (long)(z - g) * (long)nx * ny;
         const double h[3] = {h0, h1, h2};
         double corner[8], face[6], centre;
-        cellSamples(sdf, i, sy, sz, corner, face, centre);
+        cellSamples(sdf, i, sy, sz, tol, corner, face, centre);
         const cs::CutCellGeometry gg = cs::cutCellGeometryFanTet(corner, face, centre, h);
         double ap[6];
         cellSnapped(sax, say, saz, i, sy, sz, ap);
@@ -274,6 +296,7 @@ inline void buildFacets(ScalarFacetOverlay& fo, const CellPass& cp, CCConst sdf,
   CCExec space;
   const long sy = e.x, sz = (long)e.x * e.y;
   const double h0 = hp[0], h1 = hp[1], h2 = hp[2];
+  const double tol = wallSampleTol(hp);
   const double vol = h0 * h1 * h2;
   auto fcell = fo.cell;
   auto falpha = fo.alpha;
@@ -290,7 +313,7 @@ inline void buildFacets(ScalarFacetOverlay& fo, const CellPass& cp, CCConst sdf,
         const long i = (x + g) + (y + g) * sy + (z + g) * sz;
         const double h[3] = {h0, h1, h2};
         double corner[8], face[6], centre;
-        cellSamples(sdf, i, sy, sz, corner, face, centre);
+        cellSamples(sdf, i, sy, sz, tol, corner, face, centre);
         const cs::CutCellGeometry gg = cs::cutCellGeometryFanTet(corner, face, centre, h);
         double ap[6];
         cellSnapped(sax, say, saz, i, sy, sz, ap);

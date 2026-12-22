@@ -141,7 +141,7 @@ Measure measure(IbmSolver& s, const int n[3], const double hp[3]) {
       for (int x = G; x < n[0] + G; ++x) {
         const long i = x + y * sy + z * sz;
         double corner[8], face[6], centre;
-        scg::cellSamples(sdf, i, sy, sz, corner, face, centre);
+        scg::cellSamples(sdf, i, sy, sz, scg::wallSampleTol(hp), corner, face, centre);
         const cs::CutCellGeometry g = cs::cutCellGeometryFanTet(corner, face, centre, hp);
         m.maxKappaDiff = std::fmax(m.maxKappaDiff, std::fabs(g.kappa - kap(i)));
         if (kDeviceBackend ? !(std::fabs(g.kappa - kap(i)) <= 1e-12)

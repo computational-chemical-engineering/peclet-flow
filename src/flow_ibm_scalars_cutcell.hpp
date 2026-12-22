@@ -37,7 +37,7 @@ void Solver<Grid>::ensureScalarCutGeometry() {
   r.unknown = CCField("peclet::flow::scg_unknown", n_);
   const CCConst sd(sdf_);
   // 1. apertures (every face of every inner cell + the high face at ext - G; not exchanged)
-  scg::buildApertures(r.sax, r.say, r.saz, sd, e_, G);
+  scg::buildApertures(r.sax, r.say, r.saz, sd, e_, G, u_.hp);
   // 2. kappa, unknown flags, facet counts
   scg::CellPass cp{Kokkos::View<std::int8_t*, CCMem>("peclet::flow::scg_nfac", nInner),
                    Kokkos::View<std::int8_t*, CCMem>("peclet::flow::scg_kind", nInner)};

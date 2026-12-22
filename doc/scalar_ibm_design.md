@@ -344,6 +344,32 @@ a shared corner or face bitwise identical from both cells and on every rank.
 - Smooth single bodies at R ≥ 8h give ρ ≥ 0.9 everywhere. Edges and corners of CSG solids give
   0.5 ≤ ρ < 0.9 and stay single-facet with the averaged normal.
 
+#### Amendment A4 (2026-12-22) — a sample on the wall is solid by 1e-9 h
+
+**Rule.** Each corner, face-centre and cell-centre sample passes once through one shared function after it is formed:
+|φ| < 1e-9 h becomes −1e-9 h, h the smallest spacing (`wallSample`, `src/scalar_cutcell_geometry.hpp`). The function sees
+the sample only, so both cells of a face and all ranks get the same bits. Scalar geometry only: the momentum and pressure
+geometry, the probe clearance test and the body query read the unchanged φ.
+
+**Why the strict sign was not enough.** On a wall exactly on a face plane the strict rule closes the face and gives the
+facet to the fluid's cell, with κ = 1. That cell holds no solid, so a *conjugate* facet has no solid unknown and was dropped.
+With the wall 2e-15 to 8e-15 of a cell inside the solid's cell, the facet belongs to that cell with κ ≤ 1e-14, which is no
+fluid unknown: the facet was dropped for *every* wall type. Both were silent. Round-off of a nominally aligned wall falls in
+this band: of 29 grids the wall was lost on 29 (conjugate), 15 (Dirichlet), 15 (Robin); now on none. With the
+rule the fluid's cell always holds a solid layer of order 1e-9 h, a solid unknown.
+
+**Rejected.** (a) *Snapping to the fluid side.* It removes the flux mismatch below, but a plate one cell thick would hold
+fluid slivers on both sides in one unknown, and the scalar would leak through it by diffusion. (b) *Coupling the facet to
+the solid neighbour's row.* The facet kernels write their own cell only, the neighbour may be on another rank, and it does
+not cure the Dirichlet case. (c) *Shifting the whole wall by a fixed distance.* It changes every result.
+
+**Consequence: solids one cell thick, with flow.** The flow opens a face whose centre sample is > 0. For a plate one cell
+thick whose walls lie up to 1e-9 h inside its own cell, the flow leaks through the plate (that is a defect of the flow
+geometry, and it does the same at larger offsets) while the scalar's plate cell is no unknown. The guard of `faceFluxes` drops the flux,
+c = 1 is not preserved next to the plate, the total mass is. Before this amendment the band of this mismatch was about 1e-14 h.
+Solids one cell thick are not supported for scalars with flow. Two cells and more have no such path.
+Gate: ctests `scalar_cutcell_face_walls`, `scalar_cutcell_face_walls_np{2,4}`.
+
 ### 2.3 Snapping and the operator's area vector (D5)
 
 **Snapping.** Each face aperture is snapped once, by a face kernel (one value per face, shared by
