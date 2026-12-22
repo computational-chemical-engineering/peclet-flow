@@ -27,6 +27,8 @@ continuity data removed through its outer held faces). Checks (WO T-3 gates):
           the same region alone meets rtol with no floor segment.
   L1      zero data (zero held velocity, uniform held pressure) with noise on the unknowns of the input:
           the exact solution, u = 0 and p = the held pressure, not the noise.
+  L2      a set-up that throws (whole box at theta 0.2: a pocket group above the cap): after the setter's
+          throw the previous state still solves, bitwise; after set_region's, solve asks for set_region.
 Reported, not gated: iterations of the 'simple' Schur arm.
 
 Run: OMP_NUM_THREADS=4 PYTHONPATH=<build> python tests/python/test_steady_stokes.py
@@ -532,6 +534,33 @@ def zero_data(s, cells):
           "L1 zero data returns u = 0, p = the held pressure on the unknowns")
 
 
+def caught_throw(sdf):
+    """L2: a caught set-up error leaves the previous deflation in use, or no region at all."""
+    s = solver(sdf)
+    s.set_body_force((1e-3, 0.0, 0.0))
+    cells = np.asfortranarray((sdf > 0.0).astype(np.uint8))
+    z = [np.zeros((N, N, N), order="F") for _ in range(4)]
+    st = pf.SteadyStokes(s)
+    st.set_region(cells)
+    ref = st.solve(*z)
+    threw = raises(lambda: st.set_schur_deflation(0.2), "lower theta")
+    again = st.solve(*z)
+    same = all(np.array_equal(np.asarray(a), np.asarray(b)) for a, b in zip(ref[:4], again[:4]))
+    print(f"  L2 whole box: iterations {ref[4].iterations} / {again[4].iterations} after the throw, bitwise {same}")
+    check(threw and ref[4].converged and ref[4].iterations > 0 and same,
+          "L2 set_schur_deflation that throws leaves the previous state usable, bitwise")
+    fresh = pf.SteadyStokes(s)
+    fresh.set_schur_deflation(0.2)
+    threw = raises(lambda: fresh.set_region(cells), "lower theta")
+    check(threw and raises(lambda: fresh.solve(*z), "call set_region(cells) first"),
+          "L2 set_region that throws leaves no region: solve asks for set_region")
+    fresh.set_schur_deflation(0.1)
+    fresh.set_region(cells)
+    out = fresh.solve(*z)
+    check(all(np.array_equal(np.asarray(a), np.asarray(b)) for a, b in zip(ref[:4], out[:4])),
+          "L2 the object recovers with a lower theta, bitwise to a fresh one")
+
+
 def raises(fn, word):
     try:
         fn()
@@ -586,6 +615,7 @@ def main():
     g32(s, sdf)
     floor_report(s, sdf)
     zero_data(s, cells)
+    caught_throw(sdf)
     g35(sdf)
     if FAILS:
         print(f"FAILED {len(FAILS)}: " + "; ".join(FAILS))

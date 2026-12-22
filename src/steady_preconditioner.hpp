@@ -202,7 +202,8 @@ class SteadyPreconditioner {
   // k FCG iterations of the Schur inverse (1 <= k <= 16; k >= 2 allocates its scratch once).
   void setCycles(int k);
   int cycles() const { return cycles_; }
-  // Pocket deflation at threshold theta (T.3b; 0 = off; a change rebuilds it, collective).
+  // Pocket deflation at threshold theta (T.3b; 0 = off; a change rebuilds it, collective). When
+  // the build throws (a pocket group above the cap) the previous theta and deflation stay in use.
   void setDeflation(double theta);
   double deflation() const { return theta_; }
   // The deflation's set-up record and breakdowns (zeros when off).
@@ -233,7 +234,7 @@ class SteadyPreconditioner {
   void buildGauges();
   void schurBlock(CCConst v, CCField z);
   void schurInverse(CCField px, CCField pr);
-  void buildDeflation();
+  void buildDeflation(double theta);
   void allocateScratch();
   void deflatedInverse(CCField px, CCField pr);
   void compactVcycle(CCConst r, CCField v);
@@ -274,7 +275,6 @@ SteadyPreconditioner<Grid>::SteadyPreconditioner(Solver<Grid>& solver,
                                                  bool aliasStencils, SchurOptions schur)
     : s_(solver), r_(region), schur_(schur.arm) {
   checkDeflation(schur.deflation);
-  theta_ = schur.deflation;
   const auto& acc = r_.access();
   const auto& u = acc.units;
   shift_ = kVelocityShift * acc.mu * (u.w[0] + u.w[1] + u.w[2]);
@@ -296,8 +296,8 @@ SteadyPreconditioner<Grid>::SteadyPreconditioner(Solver<Grid>& solver,
   }
   div_ = CCField("steady_pc_div", n);
   buildSchur();
-  if (theta_ > 0.0)
-    buildDeflation();
+  if (schur.deflation > 0.0)
+    buildDeflation(schur.deflation);
   setCycles(schur.cycles);
   buildGauges();
 }
@@ -347,7 +347,7 @@ void SteadyPreconditioner<Grid>::setSchur(SchurApproximation a) {
   schur_ = a;
   buildSchurWeights();
   if (theta_ > 0.0)
-    buildDeflation();  // A_c and L_P follow omega
+    buildDeflation(theta_);  // A_c and L_P follow omega
 }
 
 template <class Grid>
@@ -372,18 +372,19 @@ void SteadyPreconditioner<Grid>::setDeflation(double theta) {
   checkDeflation(theta);
   if (theta == theta_)
     return;
-  theta_ = theta;
-  if (theta_ > 0.0)
-    buildDeflation();
-  else
+  if (theta > 0.0) {
+    buildDeflation(theta);
+  } else {
     defl_.reset();
+    theta_ = 0.0;
+  }
   allocateScratch();
 }
 
 // The pockets of T.3b.3 (a): w^S per axis (buildDiagonal's kernel), ghost filled, with D_s and
-// the kept omega fields.
+// the kept omega fields. theta_ and defl_ change only once the new deflation stands.
 template <class Grid>
-void SteadyPreconditioner<Grid>::buildDeflation() {
+void SteadyPreconditioner<Grid>::buildDeflation(double theta) {
   const auto& acc = r_.access();
   const auto& off = r_.offsets();
   const long n = (long)acc.e.x * acc.e.y * acc.e.z;
@@ -408,16 +409,17 @@ void SteadyPreconditioner<Grid>::buildDeflation() {
   in.ds = ds_;
   in.sdf = acc.sdf;
   in.pidx = Kokkos::subview(r_.index(), std::make_pair(off[3], off[4]));
-  in.theta = theta_;
+  in.theta = theta;
 #ifdef PECLET_FLOW_MPI
   in.comm = acc.comm;
 #endif
-  defl_.reset();
-  defl_ = std::make_unique<PocketDeflation>(in, [this](CCField f) { s_.fillGhosts(f); });
+  auto built = std::make_unique<PocketDeflation>(in, [this](CCField f) { s_.fillGhosts(f); });
   if (qc_.extent(0) == 0) {
     qc_ = CCField("steady_pc_defl_q", off[4] - off[3]);
     xc_ = CCField("steady_pc_defl_x", off[4] - off[3]);
   }
+  defl_ = std::move(built);
+  theta_ = theta;
 }
 
 // The CutcellMG (metric, derived depth, FP64 V-cycles), its g = 1 fields and the compact p

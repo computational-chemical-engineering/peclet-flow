@@ -77,21 +77,23 @@ class SteadyStokes {
 
   explicit SteadyStokes(Solver<Grid>& solver);
 
-  // `cells`: this rank's inner block, x fastest, nonzero = in the region. Collective.
+  // `cells`: this rank's inner block, x fastest, nonzero = in the region. Collective. A throw
+  // leaves the object without a region.
   void setRegion(const std::vector<std::uint8_t>& cells);
   bool hasRegion() const { return region_ != nullptr; }
   const steady::SteadyRegion<Grid>& region() const;
   steady::SteadyPreconditioner<Grid>& preconditioner();
   // Held data in, solution out (physical units). Collective.
   SteadyStokesResult solve(Fields& f, const SteadyStokesParams& p);
-  // The Schur arm (T.3a.6); after set_region a change rebuilds the Schur weights (collective).
+  // The Schur arm (T.3a.6); after set_region a change rebuilds the Schur weights (collective). A
+  // throw in that rebuild drops the region (its weights are half replaced).
   void setSchurApproximation(steady::SchurApproximation a);
   steady::SchurApproximation schurApproximation() const { return schur_.arm; }
   // k FCG iterations of the Schur inverse (T.3a.3 (d); 1 <= k <= 16, default 8).
   void setSchurCycles(int k);
   int schurCycles() const { return schur_.cycles; }
   // Pocket deflation of the Schur inverse at threshold theta (T.3b; default 0.1, 0 = off);
-  // after set_region a change rebuilds it (collective).
+  // after set_region a change rebuilds it (collective); a throw keeps the previous theta in use.
   void setSchurDeflation(double theta);
   double schurDeflation() const { return schur_.deflation; }
 
@@ -99,6 +101,8 @@ class SteadyStokes {
   void scaleMomentum(CCField y, double s) const;
 
  private:
+  void dropRegion();
+  void indexSolved(const steady::SteadyRegion<Grid>& region);
   struct Stop;  // the segment thresholds of one right-hand side
   Stop stopRule(const steady::Consistency& c, double rtol, SteadyStokesResult& res) const;
   void toInternal(Fields& f, double& p0) const;
@@ -148,10 +152,24 @@ steady::SteadyPreconditioner<Grid>& SteadyStokes<Grid>::preconditioner() {
 }
 
 template <class Grid>
+void SteadyStokes<Grid>::dropRegion() {
+  krylov_.reset();
+  pc_.reset();
+  op_.reset();
+  region_.reset();
+}
+
+template <class Grid>
 void SteadyStokes<Grid>::setSchurApproximation(steady::SchurApproximation a) {
+  if (pc_) {
+    try {
+      pc_->setSchur(a);
+    } catch (...) {
+      dropRegion();
+      throw;
+    }
+  }
   schur_.arm = a;
-  if (pc_)
-    pc_->setSchur(a);
 }
 
 template <class Grid>
@@ -174,6 +192,7 @@ void SteadyStokes<Grid>::setSchurDeflation(double theta) {
 
 template <class Grid>
 void SteadyStokes<Grid>::setRegion(const std::vector<std::uint8_t>& cells) {
+  dropRegion();
   s_.steadyRequireScope("SteadyStokes.set_region");
   // The momentum operator current: steadyResidual folds a pending set_rho/set_mu/set_dt in
   // exactly as the next step() would (and restores every field it writes).
@@ -184,15 +203,21 @@ void SteadyStokes<Grid>::setRegion(const std::vector<std::uint8_t>& cells) {
         "SteadyStokes.set_region: the region must be an (nx, ny, nz) mask of this rank's block");
   const std::vector<double> zero(ni, 0.0);
   s_.steadyResidual(zero, zero, zero, zero);
-  pc_.reset();
-  op_.reset();
-  krylov_.reset();
-  region_ = std::make_unique<steady::SteadyRegion<Grid>>(s_, cells);
-  op_ = std::make_unique<steady::SteadyOperator<Grid>>(s_, *region_);
-  pc_ = std::make_unique<steady::SteadyPreconditioner<Grid>>(s_, *region_, true, schur_);
-  work_ = CCField("steady_stokes_work", region_->size());
-  // Host masks of the solved entries, and the gauges this rank owns.
-  const steady::BlockIndex& b = region_->block();
+  // Built into locals and moved in at the end: hasRegion() means a complete set.
+  auto region = std::make_unique<steady::SteadyRegion<Grid>>(s_, cells);
+  auto op = std::make_unique<steady::SteadyOperator<Grid>>(s_, *region);
+  auto pc = std::make_unique<steady::SteadyPreconditioner<Grid>>(s_, *region, true, schur_);
+  work_ = CCField("steady_stokes_work", region->size());
+  indexSolved(*region);
+  region_ = std::move(region);
+  op_ = std::move(op);
+  pc_ = std::move(pc);
+}
+
+// Host masks of the solved entries, and the gauges this rank owns.
+template <class Grid>
+void SteadyStokes<Grid>::indexSolved(const steady::SteadyRegion<Grid>& region) {
+  const steady::BlockIndex& b = region.block();
   const auto host = [&b](CCConst f, double lo, double hi) {
     auto h = Kokkos::create_mirror_view_and_copy(Kokkos::HostSpace(), f);
     std::vector<std::uint8_t> m((std::size_t)b.inner());
@@ -201,15 +226,15 @@ void SteadyStokes<Grid>::setRegion(const std::vector<std::uint8_t>& cells) {
     return m;
   };
   for (int a = 0; a < 3; ++a)
-    unknown_[a] = host(region_->unknownFaces(a), 0.5, 1.5);
-  unknown_[3] = host(region_->unknownCells(), 0.5, 1.5);  // gauges (2) are held
-  const std::vector<std::uint8_t> gauge = host(region_->unknownCells(), 1.5, 2.5);
-  gaugeLocal_.assign(region_->gaugeCells().size(), -1);
+    unknown_[a] = host(region.unknownFaces(a), 0.5, 1.5);
+  unknown_[3] = host(region.unknownCells(), 0.5, 1.5);  // gauges (2) are held
+  const std::vector<std::uint8_t> gauge = host(region.unknownCells(), 1.5, 2.5);
+  gaugeLocal_.assign(region.gaugeCells().size(), -1);
   for (long n = 0; n < b.inner(); ++n) {
     if (!gauge[(std::size_t)n])
       continue;
     const double g = b.flat(n);
-    const auto& gc = region_->gaugeCells();
+    const auto& gc = region.gaugeCells();
     const auto it = std::find(gc.begin(), gc.end(), g);
     if (it != gc.end())
       gaugeLocal_[(std::size_t)(it - gc.begin())] = n;
