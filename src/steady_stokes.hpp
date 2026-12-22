@@ -12,9 +12,10 @@
 /// S = ||W b|| and D = {components with s_t > 1e-13 S}, a true residual is accepted iff every
 /// segment has ||W r||_t <= max(rtol s_t, 1e-13 S) for t in D and <= max(1e-13 S, rtol min_D s_d)
 /// off D (the extra segment included); the Arnoldi target is max(rtol min_D s_d, 1e-13 S). A
-/// right-hand side with max_c delta_c > rtol is refused as "inconsistent" before any iteration; an
-/// empty D returns the held data, converged. "converged" is that test: a component with rtol s_t <
-/// 1e-13 S (a floor segment) may end far above rtol. The result says so (rtolMet, rtolResidual,
+/// right-hand side with max_c delta_c > rtol is refused as "inconsistent" before any iteration;
+/// S = 0 returns the exact solution x = 0 without iterating. D can be empty with S > 0 (data on the
+/// extra segment only): that is solved like any other. "converged" is that test: a component with
+/// rtol s_t < 1e-13 S (a floor segment) may end far above rtol. The result says so (rtolMet, rtolResidual,
 /// floorResidual, floorSegments); under MPI every rank has the same values.
 ///
 /// Pressure offset (T-3 brief item 3): b carries rscale p at the held/unknown interfaces, so a
@@ -380,19 +381,18 @@ SteadyStokesResult SteadyStokes<Grid>::solve(Fields& f, const SteadyStokesParams
   for (const double d : c.delta)
     res.consistency = std::max(res.consistency, d);
   const Stop st = stopRule(c, p.rtol, res);
-  bool anyData = false;
-  for (const std::uint8_t d : c.data)
-    anyData = anyData || d != 0;
   if (res.consistency > p.rtol) {
     res.reason = "inconsistent";
-  } else if (!anyData) {
-    res.converged = true;
-    res.rtolMet = true;
-    res.reason = "converged";
   } else {
-    op_->refresh();
-    scaleMomentum(b, 1.0 / region_->access().mu);  // W b
-    runKrylov(b, x, st, p, res);
+    if (c.total == 0.0) {  // W b = 0: x = 0 (its initial value) solves K x = b exactly
+      res.converged = true;
+      res.rtolMet = true;
+      res.reason = "converged";
+    } else {
+      op_->refresh();
+      scaleMomentum(b, 1.0 / region_->access().mu);  // W b
+      runKrylov(b, x, st, p, res);
+    }
     region_->scatter(x, {s_.fieldView("u"), s_.fieldView("v"), s_.fieldView("w"),
                          s_.fieldView("p")});
     fromInternal(f, in, p0);

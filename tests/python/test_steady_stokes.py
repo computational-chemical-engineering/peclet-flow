@@ -25,6 +25,8 @@ continuity data removed through its outer held faces). Checks (WO T-3 gates):
           scaled so that rtol s_c < 1e-13 S. converged but not rtol_met, floor_segments and the two
           class residuals = the per-component residuals of K x - b taken from steady_residual, and
           the same region alone meets rtol with no floor segment.
+  L1      zero data (zero held velocity, uniform held pressure) with noise on the unknowns of the input:
+          the exact solution, u = 0 and p = the held pressure, not the noise.
 Reported, not gated: iterations of the 'simple' Schur arm.
 
 Run: OMP_NUM_THREADS=4 PYTHONPATH=<build> python tests/python/test_steady_stokes.py
@@ -514,6 +516,22 @@ def floor_report(s, sdf):
           and alone.rtol_residual == alone.residual, "G-T3i.1 the same component alone meets rtol, no floor segment")
 
 
+def zero_data(s, cells):
+    """L1: S = 0 returns the exact solution on the unknowns, whatever the input held there."""
+    st = pf.SteadyStokes(s)
+    st.set_region(np.asfortranarray(cells))
+    rng = np.random.default_rng(5)
+    p_held = 0.7
+    z = [np.asfortranarray(np.where(np.asarray(m) == 1, rng.standard_normal((N, N, N)), v))
+         for m, v in zip(st.unknown_masks(), (0.0, 0.0, 0.0, p_held))]
+    out = st.solve(*z)
+    umax = max(float(np.abs(np.asarray(q)).max()) for q in out[:3])
+    perr = float(np.abs(np.asarray(out[3]) - p_held).max())
+    print(f"  L1 zero data: {out[4].reason}, iterations {out[4].iterations}, max|u| {umax:.2e}, pressure error {perr:.2e}")
+    check(out[4].converged and out[4].rtol_met and out[4].iterations == 0 and umax == 0.0 and perr <= 1e-14,
+          "L1 zero data returns u = 0, p = the held pressure on the unknowns")
+
+
 def raises(fn, word):
     try:
         fn()
@@ -567,6 +585,7 @@ def main():
     gt3b_solve(s, cells, z, ref)
     g32(s, sdf)
     floor_report(s, sdf)
+    zero_data(s, cells)
     g35(sdf)
     if FAILS:
         print(f"FAILED {len(FAILS)}: " + "; ".join(FAILS))
