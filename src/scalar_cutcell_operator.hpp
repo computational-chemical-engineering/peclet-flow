@@ -105,6 +105,7 @@ struct ScalarCutState {
   double incompatibility = 0.0;  ///< steady singular case: |sum b| / sum |b| before projection
   // ---- ScalarMG (§5.2): level table per geometry version / block, coefficients per build ----
   std::shared_ptr<ScalarMG> mg;
+  long opVersion = -1;  ///< the solver's geometry version (scgVersion_) the operator was built for
   long mgVersion = -1;  ///< the geometry version its level table was built for
   std::size_t mgN = 0;  ///< the block size it was built for
   int mgLevels = 1;     ///< levels the last solve's V-cycle used (census `num_mg_levels`)

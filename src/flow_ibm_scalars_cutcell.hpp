@@ -400,12 +400,22 @@ void Solver<Grid>::ensureScalarSolidRecord(ScalarField& sc, const std::vector<ch
 }
 
 template <class Grid>
+bool Solver<Grid>::scalarOperatorReadable(const ScalarCutState& st, const char* what) const {
+  if (st.built && st.opVersion != scgVersion_)
+    throw std::runtime_error(std::string(what) +
+                             ": the geometry or the partition changed since the last advance or "
+                             "steady solve of this scalar -- advance or solve it first");
+  return st.built;
+}
+
+template <class Grid>
 std::vector<double> Solver<Grid>::getScalarSolid(const std::string& name) {
   ScalarField& sc = cutcellScalar(name, "get_scalar_solid");
   ScalarCutState& st = *sc.cut;
   const std::size_t nInner = (std::size_t)nx_ * ny_ * nz_;
   std::vector<double> out(nInner, std::numeric_limits<double>::quiet_NaN());
-  if (!st.built || !st.conj || st.solid.extent(0) != n_ || st.sunk.extent(0) != n_)
+  if (!scalarOperatorReadable(st, "get_scalar_solid") || !st.conj || st.solid.extent(0) != n_ ||
+      st.sunk.extent(0) != n_)
     return out;
   const auto ps = gatherInner(st.solid);
   const auto su = gatherInner(st.sunk);
@@ -499,7 +509,7 @@ std::array<double, 3> Solver<Grid>::scalarMeanFlux(const std::string& name) {
   ScalarField& sc = cutcellScalar(name, "scalar_mean_flux");
   ScalarCutState& st = *sc.cut;
   std::array<double, 3> out{0.0, 0.0, 0.0};
-  if (!st.built)
+  if (!scalarOperatorReadable(st, "scalar_mean_flux"))
     return out;
   const scg::ScalarCutGeometry& gm = scg_;
   fillGhosts(sc.c);
@@ -1849,6 +1859,7 @@ void Solver<Grid>::scalarCutAssembleSolve(ScalarField& sc, bool steady) {
     sco::surrogateDiagonal(st.SAC, CCConst(sc.AC), gm.fac, st.cw);
   st.singular = scd::singularSolve(st, steady, anyDir, bc_, cx);
   st.built = true;
+  st.opVersion = scgVersion_;
   // ScalarMG (§5.2): the level table once per geometry version and block (VelocityMG's rule), the
   // surrogate on every level rebuilt with the operator (ruling D-WO3-3)
   if (!st.mg || st.mgVersion != gm.version || st.mgN != n_) {
@@ -1946,7 +1957,7 @@ std::vector<double> Solver<Grid>::scalarWallFlux(const std::string& name) {
   ScalarCutState& st = *sc.cut;
   const int nb = scalarNumBodies();
   std::vector<double> out((std::size_t)nb, 0.0);
-  if (!st.built)
+  if (!scalarOperatorReadable(st, "scalar_wall_flux"))
     return out;
   const auto& fo = scg_.fac;
   Kokkos::View<double*, CCMem> up("peclet::flow::sco_up", fo.n), qin("peclet::flow::sco_qin", fo.n);
@@ -1986,7 +1997,7 @@ typename Solver<Grid>::ScalarCutBudget Solver<Grid>::scalarBudget(const std::str
   ScalarField& sc = cutcellScalar(name, "scalar_budget");
   ScalarCutState& st = *sc.cut;
   ScalarCutBudget out;
-  if (!st.built)
+  if (!scalarOperatorReadable(st, "scalar_budget"))
     return out;
   const scg::ScalarCutGeometry& gm = scg_;
   const CCConst unk(gm.unknown), kap(gm.kappa);
@@ -2142,7 +2153,11 @@ typename Solver<Grid>::ScalarCutFacets Solver<Grid>::scalarFacets(const std::str
   auto hu = Kokkos::create_mirror_view_and_copy(Kokkos::HostSpace(), scg_.unknown);
   Kokkos::View<double*, CCMem> up("peclet::flow::sco_up", n), qin("peclet::flow::sco_qin", n);
   Kokkos::View<double*, CCMem> usv("peclet::flow::sco_us", n);
-  const bool have = st.built && st.cw.extent(0) == (std::size_t)n;
+  // the geometry columns stay available after a geometry or partition change; the solution columns
+  // (wall value, flux) do not: NaN until the next advance, never values of the old facets
+  const bool have = st.built && st.opVersion == scgVersion_ && st.cw.extent(0) == (std::size_t)n;
+  if (st.built && st.opVersion != scgVersion_)
+    out.flux.assign((std::size_t)n, std::numeric_limits<double>::quiet_NaN());
   const bool conj = have && st.conj && st.cc.extent(0) == (std::size_t)n;
   if (have) {
     fillGhosts(sc.c);

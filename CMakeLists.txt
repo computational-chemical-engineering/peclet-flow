@@ -382,6 +382,16 @@ if(PECLET_FLOW_BUILD_TESTS)
     set_tests_properties(sharp_viscous_solids_corner_np8 PROPERTIES
                          ENVIRONMENT "${_flow_py_env};OMP_NUM_THREADS=1;OMP_PROC_BIND=false"
                          LABELS verify PROCESSORS 8 SKIP_RETURN_CODE 77)
+    # Cut-cell scalar read-outs after a rebalance or a new geometry refuse instead of returning the
+    # old operator's values (np 2: 75 % off in the wall flux and a heap overrun before the fix).
+    foreach(_np 1 2 4)
+      add_test(NAME scalar_cutcell_stale_mpi_np${_np}
+               COMMAND ${MPIEXEC_EXECUTABLE} -np ${_np} ${MPIEXEC_PREFLAGS} ${Python_EXECUTABLE}
+                       ${CMAKE_CURRENT_SOURCE_DIR}/tests/python/test_scalar_cutcell_stale_mpi.py
+               WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
+      set_tests_properties(scalar_cutcell_stale_mpi_np${_np} PROPERTIES ENVIRONMENT "${_flow_py_env}"
+                           LABELS verify PROCESSORS ${_np} SKIP_RETURN_CODE 77)
+    endforeach()
   endif()
   # The per-cell body force and drag coefficient are placed where the velocity lives (face mean on
   # the MAC grid, cell value collocated) on every density model; second-order steady Stokes.

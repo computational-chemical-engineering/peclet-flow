@@ -3020,6 +3020,10 @@ class Solver {
   void advanceScalarCutCell(ScalarField& sc);
   // The refusals of §8.1, checked at every advance / steady solve (std::runtime_error).
   void scalarCutRefusals(const ScalarField& sc) const;
+  /// Whether the stored operator of a cut-cell scalar may be read: false before the first advance or
+  /// steady solve. Throws when the geometry or the partition changed since (set_solid, redistribute):
+  /// the per-facet and per-cell arrays then belong to the old one. `what` names the calling read-out.
+  bool scalarOperatorReadable(const ScalarCutState& st, const char* what) const;
   // Assemble (bands, overlay coefficients, surrogate diagonal, rhs) and solve; the field's
   // non-unknown cells are zeroed first and its ghosts filled after.
   void scalarCutAssembleSolve(ScalarField& sc, bool steady);
