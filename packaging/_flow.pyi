@@ -314,11 +314,6 @@ class SolverDiagnostics:
         A new Anderson accelerator of this solver's steady march (doc/steady_acceleration.md; the public driver is peclet.flow.march_to_steady). window in [1, 8] (default 5), mixing in (0, 1] (default 1.0). Raises on an unsupported configuration (a collocated scheme other than 'ghost', VoF, phase change, scalars, porous, variable properties, drag, a closure writing a cell force field, moving scenes, superficial velocity, pressure warm start, the balanced-force projection) and when the history, (2m+3) * n_fields * 8 * n_padded bytes, does not fit. Static cell force fields (force_x/y/z written once, before the march) are accelerated. Collective under MPI.
         """
 
-    def steady_residual(self, u: Annotated[NDArray[numpy.float64], dict(order='F')], v: Annotated[NDArray[numpy.float64], dict(order='F')], w: Annotated[NDArray[numpy.float64], dict(order='F')], p: Annotated[NDArray[numpy.float64], dict(order='F')]) -> tuple:
-        """
-        (r_u, r_v, r_w, r_c): the residual r(z) = K z - b of the STEADY discrete equations that march_to_steady drives to zero, at z = (u, v, w, p) in the INTERNAL units and layout of get_field/set_field ((nx, ny, nz) arrays of this rank's block). r_u, r_v, r_w: momentum on every face -- the implicit predictor's operator without its rho/dt term, plus its pressure gradient, minus the body and cell force currently set, rows scaled as the solver scales them; 0 on a pinned (solid) face. r_c: the projection's divergence on every cell. Affine in z; at a steady state of the march both vanish. Calls the step's own kernels; inert (every field it writes is restored). Scope: the staggered Solver, cut-cell pressure, Stokes (set_advection(False)), single phase, constant rho and mu, a periodic box, static geometry, incremental pressure; the rest raises by name. Collective under MPI.
-        """
-
     def last_pressure_iterations(self) -> int:
         """
         Return the pressure-solver iteration count from the last step().
@@ -908,6 +903,11 @@ class SolverDiagnostics:
     def bcast_from_root(self, value: object) -> object:
         """
         Broadcast a value from rank 0 (identity in the single-rank module; mirrors the MPI API).
+        """
+
+    def steady_residual(self, u: Annotated[NDArray[numpy.float64], dict(order='F')], v: Annotated[NDArray[numpy.float64], dict(order='F')], w: Annotated[NDArray[numpy.float64], dict(order='F')], p: Annotated[NDArray[numpy.float64], dict(order='F')]) -> tuple:
+        """
+        (r_u, r_v, r_w, r_c): the residual r(z) = K z - b of the STEADY discrete equations that march_to_steady drives to zero, at z = (u, v, w, p) in the INTERNAL units and layout of get_field/set_field ((nx, ny, nz) arrays of this rank's block). r_u, r_v, r_w: momentum on every face -- the implicit predictor's operator without its rho/dt term, plus its pressure gradient, minus the body and cell force currently set, rows scaled as the solver scales them; 0 on a pinned (solid) face. r_c: the projection's divergence on every cell. Affine in z; at a steady state of the march both vanish. Calls the step's own kernels; every field it writes is restored; the momentum stencil is rebuilt from the present settings, which changes the next step only if a mode switched off earlier had left its stencil in place. Scope: the staggered Solver, cut-cell pressure, Stokes (set_advection(False)), single phase, constant rho and mu, a periodic box, static geometry, incremental pressure; the rest raises by name. Collective under MPI.
         """
 
 class Solver:
@@ -2111,11 +2111,6 @@ class SolverColocatedDiagnostics:
         A new Anderson accelerator of this solver's steady march (doc/steady_acceleration.md; the public driver is peclet.flow.march_to_steady). window in [1, 8] (default 5), mixing in (0, 1] (default 1.0). Raises on an unsupported configuration (a collocated scheme other than 'ghost', VoF, phase change, scalars, porous, variable properties, drag, a closure writing a cell force field, moving scenes, superficial velocity, pressure warm start, the balanced-force projection) and when the history, (2m+3) * n_fields * 8 * n_padded bytes, does not fit. Static cell force fields (force_x/y/z written once, before the march) are accelerated. Collective under MPI.
         """
 
-    def steady_residual(self, u: Annotated[NDArray[numpy.float64], dict(order='F')], v: Annotated[NDArray[numpy.float64], dict(order='F')], w: Annotated[NDArray[numpy.float64], dict(order='F')], p: Annotated[NDArray[numpy.float64], dict(order='F')]) -> tuple:
-        """
-        (r_u, r_v, r_w, r_c): the residual r(z) = K z - b of the STEADY discrete equations that march_to_steady drives to zero, at z = (u, v, w, p) in the INTERNAL units and layout of get_field/set_field ((nx, ny, nz) arrays of this rank's block). r_u, r_v, r_w: momentum on every face -- the implicit predictor's operator without its rho/dt term, plus its pressure gradient, minus the body and cell force currently set, rows scaled as the solver scales them; 0 on a pinned (solid) face. r_c: the projection's divergence on every cell. Affine in z; at a steady state of the march both vanish. Calls the step's own kernels; inert (every field it writes is restored). Scope: the staggered Solver, cut-cell pressure, Stokes (set_advection(False)), single phase, constant rho and mu, a periodic box, static geometry, incremental pressure; the rest raises by name. Collective under MPI.
-        """
-
     def last_pressure_iterations(self) -> int:
         """
         Return the pressure-solver iteration count from the last step().
@@ -2705,6 +2700,11 @@ class SolverColocatedDiagnostics:
     def bcast_from_root(self, value: object) -> object:
         """
         Broadcast a value from rank 0 (identity in the single-rank module; mirrors the MPI API).
+        """
+
+    def steady_residual(self, u: Annotated[NDArray[numpy.float64], dict(order='F')], v: Annotated[NDArray[numpy.float64], dict(order='F')], w: Annotated[NDArray[numpy.float64], dict(order='F')], p: Annotated[NDArray[numpy.float64], dict(order='F')]) -> tuple:
+        """
+        (r_u, r_v, r_w, r_c): the residual r(z) = K z - b of the STEADY discrete equations that march_to_steady drives to zero, at z = (u, v, w, p) in the INTERNAL units and layout of get_field/set_field ((nx, ny, nz) arrays of this rank's block). r_u, r_v, r_w: momentum on every face -- the implicit predictor's operator without its rho/dt term, plus its pressure gradient, minus the body and cell force currently set, rows scaled as the solver scales them; 0 on a pinned (solid) face. r_c: the projection's divergence on every cell. Affine in z; at a steady state of the march both vanish. Calls the step's own kernels; every field it writes is restored; the momentum stencil is rebuilt from the present settings, which changes the next step only if a mode switched off earlier had left its stencil in place. Scope: the staggered Solver, cut-cell pressure, Stokes (set_advection(False)), single phase, constant rho and mu, a periodic box, static geometry, incremental pressure; the rest raises by name. Collective under MPI.
         """
 
 class SolverColocated:
@@ -3630,10 +3630,12 @@ class SteadyStokesResult:
         """
 
     @property
-    def iterations(self) -> int: ...
+    def iterations(self) -> int:
+        """FGMRES iterations done"""
 
     @property
-    def restarts(self) -> int: ...
+    def restarts(self) -> int:
+        """FGMRES cycles begun after the first"""
 
     @property
     def residual(self) -> float:
@@ -3655,14 +3657,17 @@ class SteadyStokesResult:
 
     @property
     def consistency(self) -> float:
-        """max_c delta_c of the right-hand side"""
+        """
+        largest relative net flux of the held data into a component; above rtol the solve is refused as 'inconsistent'
+        """
 
     @property
     def reason(self) -> str:
         """'converged', 'max_iterations' or 'inconsistent'"""
 
     @property
-    def seconds(self) -> float: ...
+    def seconds(self) -> float:
+        """wall time of the solve on this rank"""
 
     @property
     def floor_segments(self) -> int:
@@ -3681,7 +3686,7 @@ class SteadyStokesResult:
     @property
     def data(self) -> list[bool]:
         """
-        per segment (components, then the extra segment): in D, the components with data
+        per component, then one entry for the faces next to no unknown pressure: True where the right-hand side is not round-off
         """
 
     @property
@@ -3706,7 +3711,7 @@ class SteadyStokesResult:
 
 class SteadyStokes:
     """
-    Steady Stokes solve of a region with held data (study A7, Amendment T): every DoF outside the region's unknowns is held at its input value; FGMRES(m) with a lower block-triangular preconditioner. Scope as diagnostics.steady_residual. Working names (Q-T1).
+    Direct solve of the steady Stokes equations of a Solver (those step() is stationary for), on the periodic box or on a region of it: every velocity and pressure outside the region's unknowns is held at its input value. set_region(cells), then solve(u, v, w, p) any number of times. Scope: the staggered Solver, cut-cell pressure, set_advection(False), single phase, constant rho and mu, a periodic box, static geometry; the rest raises by name. Guide: doc/steady_stokes.md. New and unreleased: names may change before the first release.
     """
 
     @overload
@@ -3719,16 +3724,17 @@ class SteadyStokes:
 
     def set_region(self, cells: Annotated[NDArray[numpy.uint8], dict(order='F')]) -> None:
         """
-        cells: uint8 (nx, ny, nz) region mask of this rank's block. Builds the unknowns, components, gauges and the preconditioner. Collective under MPI.
+        cells: uint8 (nx, ny, nz) mask of this rank's block, nonzero = in the region. A velocity is unknown when both cells of its face are in the region and it is not solid. Builds the unknowns, their connected components and the preconditioner. Call it again after any change of rho, mu, dt, geometry, wall slip or partition. Collective under MPI.
         """
 
     def solve(self, u: Annotated[NDArray[numpy.float64], dict(order='F')], v: Annotated[NDArray[numpy.float64], dict(order='F')], w: Annotated[NDArray[numpy.float64], dict(order='F')], p: Annotated[NDArray[numpy.float64], dict(order='F')], rtol: float = 1e-10, max_iterations: int = 400, restart: int = 40) -> tuple:
         """
-        (u, v, w, p, result): the held data in (physical units, (nx, ny, nz)), the fields with the region's unknowns solved out (held entries returned as given). Overwrites the Solver's live fields. Raises if rho, mu, dt, the geometry, the wall closure or the partition changed since set_region. Collective under MPI.
+        Solve the region with everything else held at the input. In and out: (nx, ny, nz) arrays in physical units, as get_u() and get_p(); returns (u, v, w, p, result), held entries as given. The input on the unknowns is ignored (no initial guess). The held velocities must have zero net flux through each component to rtol, else result.reason is 'inconsistent' and the input comes back. Overwrites the Solver's live fields, which are NOT the solution afterwards (0 on held entries). Raises if rho, mu, dt, the geometry, the wall closure or the partition changed since set_region. Collective under MPI.
         """
 
     @property
-    def num_components(self) -> int: ...
+    def num_components(self) -> int:
+        """Connected components of the region's unknown pressures."""
 
     def gauge_cells(self) -> list[int]:
         """Global flat index (x + NX (y + NY z)) of each component's gauge cell."""
@@ -3741,7 +3747,7 @@ class SteadyStokes:
 
     def set_schur_approximation(self, approximation: str) -> None:
         """
-        'darcy' (default: D_s^-1 + one V-cycle of the pressure multigrid on the probed network weights) or 'simple' (the same with tau = 1, the probe skipped: the ablation arm). After set_region a change rebuilds the Schur weights. Collective under MPI.
+        'darcy' (default: the pressure multigrid on face weights probed from the velocity block, plus a diagonal term) or 'simple' (the weights without the probe, for comparison). After set_region a change rebuilds the weights. Collective under MPI.
         """
 
     def set_schur_cycles(self, k: int) -> None:
@@ -3763,7 +3769,7 @@ class SteadyStokes:
 
     def set_schur_deflation(self, theta: float) -> None:
         """
-        Pocket deflation of the Schur inverse (T.3b): pieces of the unknown pressures over the strong faces w^S >= theta min(D_s), a Galerkin coarse solve on the pockets balanced around the V-cycle, deflated FCG for k >= 2. 0 <= theta <= 1, default 0.1; 0 = off. After set_region a change rebuilds it. Collective under MPI.
+        Pocket deflation of the pressure block at threshold theta: cells joined by faces stronger than theta form pieces; a piece other than the one that holds its component's gauge cell is a pocket, solved exactly beside the V-cycle. 0 <= theta <= 1, default 0.1; 0 = off. Raises if one group exceeds 4096 pockets (lower theta). After set_region a change rebuilds it. Collective under MPI.
         """
 
     @property
