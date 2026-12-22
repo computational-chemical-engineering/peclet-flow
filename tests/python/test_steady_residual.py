@@ -150,9 +150,9 @@ def inert():
         b.step()
     b.diagnostics.steady_residual(*fields(b))
     same = all(np.array_equal(x, y) for x, y in zip(fields(a), fields(b)))
-    check(same, "inert: three steps with steady_residual calls between them are bitwise unchanged")
+    check(same and max(float(np.abs(x).max()) for x in fields(a)[:3]) > 1e-3, "inert: three steps with steady_residual calls between them are bitwise unchanged")
     fa, fb = a.hydro_force_torque_reaction(), b.hydro_force_torque_reaction()
-    check(np.array_equal(np.asarray(fa), np.asarray(fb)), "inert: the reaction force is bitwise unchanged")
+    check(np.array_equal(np.asarray(fa), np.asarray(fb)) and float(np.abs(np.asarray(fa)).max()) > 0.0, "inert: the reaction force is bitwise unchanged")
 
 
 def fixed_point():

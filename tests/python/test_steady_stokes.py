@@ -224,9 +224,10 @@ def reference(s, h, zphys, entries):
 
 
 def block_err(a, b, sel):
+    """max |a - b| / max |b| over the fields sel; inf when b is zero (0 = 0 proves nothing)."""
     num = max(float(np.abs(a[t] - b[t]).max()) for t in sel)
     den = max(float(np.abs(b[t]).max()) for t in sel)
-    return num / max(den, 1e-300)
+    return num / den if den > 0.0 else np.inf
 
 
 def g31_g34(s, sdf):
@@ -460,9 +461,7 @@ def g32(s, sdf):
     for k in (1, 2):
         sol, unk = outs[k]
         for t in range(4):
-            d = np.abs(np.asarray(outs[0][0][t]) - np.asarray(sol[t]))[unk[t]]
-            ref = float(np.abs(np.asarray(sol[t])[unk[t]]).max())
-            err = max(err, float(d.max()) / max(ref, 1e-300))
+            err = max(err, block_err([np.asarray(outs[0][0][t])[unk[t]]], [np.asarray(sol[t])[unk[t]]], (0,)))
     print(f"  G-T3.2 iterations combined {outs[0][0][4].iterations}, alone "
           f"{outs[1][0][4].iterations}/{outs[2][0][4].iterations}, max rel diff {err:.2e}")
     check(all(o[0][4].converged for o in outs) and err <= 1e-10,
@@ -551,8 +550,9 @@ def caught_throw(sdf):
     threw = raises(lambda: st.set_schur_deflation(0.2), "lower theta")
     again = st.solve(*z)
     same = all(np.array_equal(np.asarray(a), np.asarray(b)) for a, b in zip(ref[:4], again[:4]))
-    print(f"  L2 whole box: iterations {ref[4].iterations} / {again[4].iterations} after the throw, bitwise {same}")
-    check(threw and ref[4].converged and ref[4].iterations > 0 and same,
+    umax = max(float(np.abs(np.asarray(q)).max()) for q in ref[:3])
+    print(f"  L2 whole box: iterations {ref[4].iterations} / {again[4].iterations} after the throw, bitwise {same}, max|u| {umax:.2e}")
+    check(threw and ref[4].converged and umax > 1e-3 * 1e-3 * L * L / MU and same,
           "L2 set_schur_deflation that throws leaves the previous state usable, bitwise")
     fresh = pf.SteadyStokes(s)
     fresh.set_schur_deflation(0.2)

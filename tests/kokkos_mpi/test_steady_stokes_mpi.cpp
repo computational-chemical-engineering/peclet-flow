@@ -12,7 +12,11 @@
 //   * iterations within +-3 of the single-rank solve;
 //   * a second distributed solve bitwise equal to the first, same iteration count;
 //   * after redistribute onto a weighted partition: solve is refused by name on every rank, and
-//     set_region + solve on the new blocks equals the first solution to 1e-9 (T-3j L3).
+//     set_region + solve on the new blocks equals the first solution to 1e-9 (T-3j L3);
+//   * after steps with implicit advection, switched off again, set_region + solve is bitwise the
+//     solve of a solver that never advected (T-3l L5);
+//   * steadyResidual between steps leaves them bitwise unchanged (T-3l: it rebuilds the stencil, and
+//     the communication-avoiding sweeps read the stencil's ghost ring).
 // Optional arguments: k, the Schur inverse's FCG iterations (set_schur_cycles, T.3a.3 (d)); theta,
 // its pocket deflation (set_schur_deflation, T.3b); the region's radius in cells (centre (8, 8, 8)
 // when given, so radius 6 is inside one rank's block at np 2 and 4 and the others have no unknown).
@@ -28,6 +32,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <Kokkos_Core.hpp>
+#include <memory>
 #include <stdexcept>
 #include <vector>
 
@@ -175,7 +180,7 @@ static double blockError(const std::array<std::vector<double>, 4>& a,
       d = std::max(d, std::fabs(a[t][i] - ref[t][i]));
       m = std::max(m, std::fabs(ref[t][i]));
     }
-  return m > 0.0 ? d / m : d;
+  return m > 0.0 ? d / m : HUGE_VAL;  // a reference of zeros compares nothing
 }
 
 // The optional positional k (argv[1]); SteadyStokes' default when absent.
@@ -246,6 +251,67 @@ static int redistributed(IbmSolver& s, SteadyStokes<Staggered>& st, const Steady
   return refused && r.converged && eu <= 1e-9 && ep <= 1e-9 ? 0 : 1;
 }
 
+// The case on this rank's block.
+static std::unique_ptr<IbmSolver> distributedCase(const Block& b, const std::vector<double>& gsdf) {
+  auto s = std::make_unique<IbmSolver>(b.ln[0], b.ln[1], b.ln[2]);
+  s->initMpi(N, N, N, MPI_COMM_WORLD);
+  configure(*s);
+  s->setSolid(b.local(gsdf), true);
+  cellForce(*s, b.org, b.ln);
+  return s;
+}
+
+// 1 on every rank when `differs` on any.
+static int anyRank(bool differs) {
+  int d = differs;
+  MPI_Allreduce(MPI_IN_PLACE, &d, 1, MPI_INT, MPI_MAX, MPI_COMM_WORLD);
+  return d;
+}
+
+// set_region after steps with implicit advection, switched off again: the solution must be `first`
+// (this rank's fields of a solver that never advected), bitwise. Returns 1 on a failure.
+static int afterImplicitAdvection(const Block& b, const std::vector<double>& gsdf,
+                                  const std::vector<std::uint8_t>& greg,
+                                  SteadyStokes<Staggered>::Fields f, const SteadyStokesParams& prm,
+                                  int k, double theta,
+                                  const SteadyStokes<Staggered>::Fields& first) {
+  const auto s = distributedCase(b, gsdf);
+  s->setAdvection(true);
+  s->setImplicitAdvection(true);
+  for (int n = 0; n < 5; ++n)
+    s->step();
+  s->setAdvection(false);
+  SteadyStokes<Staggered> st(*s);
+  st.setSchurCycles(k);
+  st.setSchurDeflation(theta);
+  st.setRegion(b.local(greg));
+  st.solve(f, prm);
+  return anyRank(f != first);
+}
+
+// steadyResidual between steps against the same steps alone, bitwise. Returns 1 on a failure.
+static int residualBetweenSteps(const Block& b, const std::vector<double>& gsdf,
+                                const SteadyStokes<Staggered>::Fields& f) {
+  const auto a = distributedCase(b, gsdf), c = distributedCase(b, gsdf);
+  for (IbmSolver* s : {a.get(), c.get()})
+    s->setVelocityMultigrid(false, 1, 1);  // the red-black sweeps, not the automatic multigrid
+  double moved = 0.0;
+  for (int n = 0; n < 4; ++n) {
+    a->step();
+    c->step();
+    c->steadyResidual(f[0], f[1], f[2], f[3]);
+  }
+  bool differs = false;
+  for (int q = 0; q < 3; ++q) {
+    const std::vector<double> ua = a->getVelocity(q);
+    differs |= ua != c->getVelocity(q);
+    for (const double x : ua)
+      moved = std::max(moved, std::fabs(x));
+  }
+  MPI_Allreduce(MPI_IN_PLACE, &moved, 1, MPI_DOUBLE, MPI_MAX, MPI_COMM_WORLD);
+  return anyRank(differs || !(moved > 1e-5));  // 1e-4 force, 4 steps of 120: a flow, not round-off
+}
+
 int main(int argc, char** argv) {
   MPI_Init(&argc, &argv);
   const int k = schurCycles(argc, argv);
@@ -265,11 +331,8 @@ int main(int argc, char** argv) {
     auto dec =
         peclet::flow::CutcellMG::decomposition(static_cast<std::size_t>(size), N, N, N, 0, 1.05);
     const Block b = blockOf(dec, rank);
-    IbmSolver sd(b.ln[0], b.ln[1], b.ln[2]);
-    sd.initMpi(N, N, N, MPI_COMM_WORLD);
-    configure(sd);
-    sd.setSolid(b.local(gsdf), true);
-    cellForce(sd, b.org, b.ln);
+    const auto solver = distributedCase(b, gsdf);
+    IbmSolver& sd = *solver;
     SteadyStokes<Staggered> st(sd);
     st.setSchurCycles(k);
     st.setSchurDeflation(theta);
@@ -295,6 +358,15 @@ int main(int argc, char** argv) {
     long owned[2] = {st.region().size(), -st.region().size()};  // max and -min over the ranks
     MPI_Allreduce(MPI_IN_PLACE, owned, 2, MPI_LONG, MPI_MAX, MPI_COMM_WORLD);
     fail += redistributed(sd, st, prm, zg, greg, gz);
+    SteadyStokes<Staggered>::Fields held;
+    for (int t = 0; t < 4; ++t)
+      held[t] = b.local(gz[t]);
+    const int leftOver = afterImplicitAdvection(b, gsdf, greg, held, prm, k, theta, fd);
+    const int notInert = residualBetweenSteps(b, gsdf, held);
+    if (rank == 0)
+      std::printf("  after implicit advection on and off: %s; steps with steadyResidual between: %s\n",
+                  leftOver ? "DIFFERS" : "bitwise", notInert ? "DIFFER" : "bitwise");
+    fail += leftOver + notInert;
 
     // --- single-rank reference on rank 0 ---
     if (rank == 0) {

@@ -4,7 +4,10 @@
 Case of test_steady_stokes.py (32^3 periodic box, 8 cut-cell spheres).
 
   stale     every Solver call that changes the operator or the geometry after set_region is refused
-            by name in solve (the table CHANGES), and set_region cures it: bitwise a fresh solver
+            by name in solve (the table CHANGES)
+  cured     set_region after each of them, and after each mode switched on for some steps and off again
+            (DETOURS), = a solver built directly in the final state, bitwise, for a flow and not u = 0 (study A7 T-3l, L5)
+  residual  steady_residual after the same modes = the fresh solver's, bitwise
   setters   a Schur setter on a stale region rebuilds nothing on its views
   data      an unbalanced right-hand side is 'inconsistent' and the input comes back
   strength  two separate balls, one driven 1e-3 times as hard: each velocity = that ball solved alone
@@ -28,8 +31,24 @@ def F(a, dtype=np.float64):
     return np.asfortranarray(np.asarray(a, dtype=dtype))
 
 
-def region(sdf):
-    return F(T.ball(sdf, (16.0, 16.0, 16.0), 6.0), np.uint8)
+BODY = (1.0, 0.3, -0.2)
+FLOWS = 1e-3 * L * L / T.MU  # a velocity that is a flow, not round-off (the driven box reaches 0.5 to 4)
+
+
+def region():
+    """The whole periodic box. A uniform force in a closed region at rest is balanced by the pressure:
+    its exact velocity is 0 for ANY momentum stencil, so a comparison there tests nothing."""
+    return np.ones((N, N, N), np.uint8, order="F")
+
+
+def held():
+    z = [np.zeros((N, N, N), order="F") for _ in range(4)]
+    z[3] = T.smooth_fields()[3]
+    return z
+
+
+def umax(z):
+    return max(float(np.abs(np.asarray(q)).max()) for q in z[:3])
 
 
 def one_sphere(s, x=0.5):
@@ -63,18 +82,55 @@ def slip_by_contact_angle(s):
     s.set_contact_angle_dynamic(True, 90.0, 0.4 * H, 0.05, 1.0)
 
 
-def step_with_implicit_advection(s):
+def steps(s, n=20):
+    for _ in range(n):
+        s.step()
+
+
+def implicit_advection_on_off(s):
     s.set_advection(True)
     s.set_implicit_advection(True)
-    s.step()
+    steps(s)  # from rest the first step advects with u = 0: its stencil is the Stokes one
     s.set_advection(False)
 
 
-def step_with_variable_viscosity(s):
+def variable_viscosity_on_off(s):
     s.diagnostics.set_property_mode("variable")
-    s.set_field("mu", F(np.full((N, N, N), 2.0) * s.get_field("mu")))
-    s.step()
+    s.set_field("mu", F(2.0 * np.asarray(s.get_field("mu"))))
+    steps(s)
     s.diagnostics.set_property_mode("constant")
+
+
+def variable_density_on_off(s):
+    s.diagnostics.set_density_mode("variable")
+    s.set_field("rho", F(2.0 * np.asarray(s.get_field("rho"))))
+    steps(s)
+    s.diagnostics.set_density_mode("constant")
+
+
+def porous_on_off(s):
+    s.set_porous_continuity(True)
+    s.set_field("eps", F(np.full((N, N, N), 0.5)))
+    steps(s)
+    s.set_porous_continuity(False)
+
+
+def explicit_advection_on_off(s):
+    s.set_advection(True)
+    steps(s)
+    s.set_advection(False)
+
+
+def viscosity_doubled_and_back(s):
+    s.set_mu(2.0 * T.MU)
+    steps(s)
+    s.set_mu(T.MU)
+
+
+def velocity_multigrid_on_off(s):
+    s.set_velocity_multigrid(True)
+    steps(s)
+    s.set_velocity_multigrid(False)
 
 
 def rescaled_units(s):
@@ -84,92 +140,150 @@ def rescaled_units(s):
 
 
 def make_plain(sdf):
-    return T.solver(sdf)
+    s = T.solver(sdf)
+    s.set_body_force(BODY)
+    return s
 
 
-def make_scene(_):
-    s = T.solver(np.full((N, N, N), 1.0))
-    from_scene(s)
+def make_smaller(sdf):
+    return make_plain(sdf + 0.32 * H)
+
+
+def make_scene(_, x=0.5):
+    s = make_plain(np.full((N, N, N), 1.0))
+    one_sphere(s, x)
+    s.set_solid_from_scene(cutcell_pressure=True)
     return s
 
 
 def make_slip(sdf):
-    s = T.solver(sdf)
+    s = make_plain(sdf)
     s.set_wall_slip_length(0.2 * H)
     return s
 
 
-def make_unset_rho(sdf):
+def make_slip_by_contact_angle(sdf):
+    s = make_slip(sdf)
+    slip_by_contact_angle(s)
+    return s
+
+
+def make_unset_rho(sdf, rho=None, mu=T.MU):
     s = pf.Solver((N, N, N), extent=(L, L, L))
-    s.set_mu(T.MU)
+    s.set_body_force(BODY)
+    if rho is not None:
+        s.set_rho(rho)
+    s.set_mu(mu)
     s.set_dt(6.0 * H * H / T.MU)
     s.set_advection(False)
     s.set_solid(F(sdf), cutcell_pressure=True)
     return s
 
 
+# (name, the solver, the change after set_region, a solver built directly in the state after the change)
 CHANGES = (
-    ("set_solid", make_plain, lambda s: s.set_solid(F(T.spheres_sdf() + 0.32 * H), cutcell_pressure=True)),
-    ("set_pressure_geometry", make_plain, lambda s: s.set_pressure_geometry(F(T.spheres_sdf() + 0.32 * H))),
-    ("set_solid_from_scene", make_plain, from_scene),
-    ("rebuild_geometry", make_scene, moved_scene),
-    ("a wall velocity set and unset", make_scene, wall_moved_and_stopped),
-    ("set_wall_slip_length", make_plain, lambda s: s.set_wall_slip_length(0.2 * H)),
-    ("set_contact_angle_dynamic (slip on)", make_slip, slip_by_contact_angle),
-    ("a step with implicit advection", make_plain, step_with_implicit_advection),
-    ("a step with variable viscosity", make_plain, step_with_variable_viscosity),
-    ("the first set_rho (reference scales)", make_unset_rho, rescaled_units),
+    ("set_solid", make_plain, lambda s: s.set_solid(F(T.spheres_sdf() + 0.32 * H), cutcell_pressure=True), make_smaller),
+    ("set_pressure_geometry", make_plain, lambda s: s.set_pressure_geometry(F(T.spheres_sdf() + 0.32 * H)), make_smaller),
+    ("set_solid_from_scene", make_plain, from_scene, make_scene),
+    ("rebuild_geometry", make_scene, moved_scene, lambda sdf: make_scene(sdf, 0.52)),
+    ("a wall velocity set and unset", make_scene, wall_moved_and_stopped, make_scene),
+    ("set_wall_slip_length", make_plain, lambda s: s.set_wall_slip_length(0.2 * H), make_slip),
+    ("set_contact_angle_dynamic (slip on)", make_slip, slip_by_contact_angle, make_slip_by_contact_angle),
+    ("implicit advection on and off", make_plain, implicit_advection_on_off, make_plain),
+    ("variable viscosity x 2 on and off", make_plain, variable_viscosity_on_off, make_plain),
+    ("variable density x 2 on and off", make_plain, variable_density_on_off, make_plain),
+    ("porous continuity on and off", make_plain, porous_on_off, make_plain),
+    ("the first set_rho (reference scales)", make_unset_rho, rescaled_units, lambda sdf: make_unset_rho(sdf, 2.0, 2.0 * T.MU)),
+)
+
+# Detours that leave K as it was, or that solve refuses by another message: only the cure is tested.
+DETOURS = (
+    ("explicit advection on and off", make_plain, explicit_advection_on_off, make_plain),
+    ("set_mu x 2 and back", make_plain, viscosity_doubled_and_back, make_plain),
+    ("velocity multigrid on and off", make_plain, velocity_multigrid_on_off, make_plain),
 )
 
 
 def stale(sdf):
-    z = [np.zeros((N, N, N), order="F") for _ in range(4)]
-    z[3] = T.smooth_fields()[3]
-    for name, make, change in CHANGES:
+    z = held()
+    for name, make, change, _ in CHANGES:
         s = make(sdf)
         st = pf.SteadyStokes(s)
-        st.set_region(region(sdf))
-        ok = st.solve(*z)[4].converged
+        st.set_region(region())
+        out = st.solve(*z)
         change(s)
         refused = T.raises(lambda: st.solve(*z), "changed since the region was set; call set_region(cells) again")
-        T.check(ok and refused, f"stale: {name} after set_region is refused by name")
+        T.check(out[4].converged and umax(out) > FLOWS and refused, f"stale: {name} after set_region is refused by name")
     s = make_plain(sdf)
-    pf.SteadyStokes(s).set_region(region(sdf))
+    pf.SteadyStokes(s).set_region(region())
     o = [np.asarray(g()).ravel(order="F").tolist() for g in (s.get_ox, s.get_oy, s.get_oz)]
     T.check(T.raises(lambda: s.diagnostics.set_openness_override(*o), "BEFORE the geometry"),
             "stale: set_openness_override after the geometry refuses itself")
-    s = T.solver(sdf)
+    s = make_plain(sdf)
     st = pf.SteadyStokes(s)
-    st.set_region(region(sdf))
-    st.solve(*z)
+    st.set_region(region())
+    first = st.solve(*z)
     s.step()
-    T.check(st.solve(*z)[4].converged, "stale: a step in scope does not make the region stale")
+    again = st.solve(*z)
+    T.check(again[4].converged and umax(first) > FLOWS and same(first, again), "stale: a step in scope changes nothing, bitwise")
+
+
+def same(a, b):
+    return all(np.array_equal(np.asarray(x), np.asarray(y)) for x, y in zip(a[:4], b[:4]))
+
+
+def difference(a, b):
+    """max |du| / max |u| over the velocity components."""
+    return umax([np.asarray(x) - np.asarray(y) for x, y in zip(a[:3], b[:3])]) / umax(b)
 
 
 def cured(sdf):
-    """set_region after a geometry change = a fresh solver on the new geometry; the setters on a stale region."""
-    z = [np.zeros((N, N, N), order="F") for _ in range(4)]
-    z[3] = T.smooth_fields()[3]
-    new = sdf + 0.32 * H
-    s = T.solver(sdf)
+    """set_region after a change = a fresh solver in the same state; steady_residual too."""
+    z = held()
+    probe = [F(q * k) for q, k in zip(T.smooth_fields(), (1.0, 2.0, 3.0, 0.5))]  # any state: r(z) is affine in it
+    for name, make, change, fresh in CHANGES + DETOURS:
+        s, ref = make(sdf), fresh(sdf)
+        st = pf.SteadyStokes(s)
+        st.set_region(region())
+        change(s)
+        r = [s.diagnostics.steady_residual(*probe), ref.diagnostics.steady_residual(*probe)]
+        T.check(same(*r) and umax(r[1]) > 0.0, f"residual: steady_residual after {name} = a fresh solver, bitwise")
+    for name, make, change, fresh in CHANGES + DETOURS:
+        s = make(sdf)
+        out = []
+        st = pf.SteadyStokes(s)
+        st.set_region(region())
+        change(s)
+        for q in (st, pf.SteadyStokes(fresh(sdf))):
+            q.set_region(region())
+            out.append(q.solve(*z))
+        err, u = difference(*out), umax(out[1])
+        print(f"  cured: {name}: velocity error {err:.2e} of max|u| {u:.2e}, iterations {out[0][4].iterations} / {out[1][4].iterations}")
+        T.check(out[0][4].converged and out[1][4].converged and u > FLOWS and same(*out),
+                f"cured: set_region after {name} = a fresh solver, bitwise")
+
+
+def setters(sdf):
+    """The Schur setters on a stale region."""
+    z = held()
+    s = make_plain(sdf)
     st = pf.SteadyStokes(s)
-    st.set_region(region(sdf))
-    s.set_solid(F(new), cutcell_pressure=True)
+    st.set_region(region())
+    s.set_solid(F(sdf + 0.32 * H), cutcell_pressure=True)
     st.set_schur_deflation(0.05)
     st.set_schur_cycles(4)
     st.set_schur_approximation("simple")
     T.check(T.raises(lambda: st.solve(*z), "call set_region(cells) first"),
             "setters: on a stale region they drop it, solve asks for set_region")
-    fresh = pf.SteadyStokes(T.solver(new))
+    st.set_schur_deflation(0.1)
+    st.set_schur_cycles(8)
+    st.set_schur_approximation("darcy")
     out = []
-    for q in (st, fresh):
-        q.set_schur_deflation(0.1)
-        q.set_schur_cycles(8)
-        q.set_schur_approximation("darcy")
-        q.set_region(region(new))
+    for q in (st, pf.SteadyStokes(make_smaller(sdf))):
+        q.set_region(region())
         out.append(q.solve(*z))
-    T.check(out[0][4].converged and all(np.array_equal(np.asarray(a), np.asarray(b)) for a, b in zip(*(o[:4] for o in out))),
-            "stale: set_region after the change = a fresh solver, bitwise")
+    T.check(out[0][4].converged and umax(out[1]) > FLOWS and same(*out),
+            "setters: set back, then set_region = a fresh solver, bitwise")
 
 
 def inconsistent(sdf):
@@ -237,6 +351,7 @@ def main():
     sdf = T.spheres_sdf()
     stale(sdf)
     cured(sdf)
+    setters(sdf)
     inconsistent(sdf)
     strength(sdf)
     step_test(sdf)
