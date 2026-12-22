@@ -319,11 +319,34 @@ void Solver<Grid>::ensureScalarSolidRecord(ScalarField& sc, const std::vector<ch
     Kokkos::deep_copy(mt.conj, hc);
   }
   const std::size_t nInner = (std::size_t)nx_ * ny_ * nz_;
-  const bool hasOwner = hasScene_ && cutOwner_.extent(0) == nInner;
+  // The body of an uncut solid cell is the scene's owner at its centre, queried here with the map
+  // of setSolidFromScene (the same bits). Never cutOwner_: redistribute() leaves that map behind,
+  // with the old block's size or, worse, with the right size and another block's owners.
+  const bool hasOwner = hasScene_ && sceneQ_;
+  Kokkos::View<int*, CCMem> owner;
+  if (hasOwner) {
+    owner = Kokkos::View<int*, CCMem>("peclet::flow::sco_owner", nInner);
+    const auto q = sceneQ_->view();
+    const SceneMap sm = sceneMap();
+    const C3 og = og_;
+    const int nx = nx_, ny = ny_;
+    CCExec space;
+    Kokkos::parallel_for(
+        "peclet::flow::sco_scene_owner", MDRange3<CCExec>(space, {0, 0, 0}, {nx_, ny_, nz_}),
+        KOKKOS_LAMBDA(int x, int y, int z) {
+          const peclet::core::Vec3<double> p{sm.a[0] + sm.b[0] * (double)(x + og.x),
+                                             sm.a[1] + sm.b[1] * (double)(y + og.y),
+                                             sm.a[2] + sm.b[2] * (double)(z + og.z)};
+          int oi = -1;
+          (void)q.evalOwner(p, oi);
+          owner((std::size_t)x + (std::size_t)y * nx + (std::size_t)z * (std::size_t)nx * ny) = oi;
+        });
+    space.fence();
+  }
   double svol[2] = {0.0, 0.0};
   sco::buildSolidMaterial(st.mat, st.sunk, CCConst(gm.kappa), CCConst(gm.sax), CCConst(gm.say),
-                          CCConst(gm.saz), fo, Kokkos::View<const int*, CCMem>(cutOwner_), hasOwner,
-                          mt, e_, G, svol);
+                          CCConst(gm.saz), fo, Kokkos::View<const int*, CCMem>(owner), hasOwner, mt,
+                          e_, G, svol);
   fillGhosts(st.mat);
   fillGhosts(st.sunk);
   for (int face = 0; face < 6; ++face)

@@ -425,7 +425,8 @@ The 15 samples of an inner cell read sdf at ±1, and the probe clearance test re
   hydro-force precedent: query at the point, not from the cell-centred `cutOwner_`. With raw-SDF
   geometry, the id is 0.
 - **Solid DOF material:**
-  - interior solid cells: `cutOwner_` (inner grid; 0 without a scene);
+  - interior solid cells: the scene owner at the cell centre, queried when the record is built (0 without a
+    scene). Not `cutOwner_`: a rebalance leaves that map behind (fixed 2026-12-22, ctest `scalar_cutcell_body_mpi`);
   - cut cells: the body of the cell's conjugate facet, or the larger-area one if both facets are
     conjugate.
 - A cell where two conjugate materials share one solid DOF takes that material. This is a resolution
