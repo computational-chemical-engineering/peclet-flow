@@ -522,6 +522,14 @@ if(PECLET_FLOW_BUILD_TESTS)
            WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
   set_tests_properties(late_time_unit PROPERTIES ENVIRONMENT "${_flow_py_env}"
                        LABELS verify SKIP_RETURN_CODE 77)
+  # The AUTO scheme's fallback ghost -> gauge-exact (variable density, VoF) puts the cut-cell openness
+  # back into the pressure operator: equal to an explicit 'gauge-exact' solver.
+  add_test(NAME ghost_fallback_openness
+           COMMAND ${Python_EXECUTABLE}
+                   ${CMAKE_CURRENT_SOURCE_DIR}/tests/python/test_ghost_fallback_openness.py
+           WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
+  set_tests_properties(ghost_fallback_openness PROPERTIES ENVIRONMENT "${_flow_py_env}"
+                       LABELS verify SKIP_RETURN_CODE 77)
   # Leaving the ghost projection after the geometry puts the cut-cell openness back into the pressure
   # operator: equal to a solver that never had it.
   add_test(NAME ghost_projection_off

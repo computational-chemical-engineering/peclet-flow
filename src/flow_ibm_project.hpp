@@ -536,8 +536,7 @@ template <class Grid>
 void Solver<Grid>::collocatedV8AutoFallback(const char* why) {
   if constexpr (Grid::collocated) {
     if (colSchemeAuto_ && ghostProjection_) {
-      ghostProjection_ = false;
-      gpNRows_ = -1;
+      dropGhostProjection();
       faceInterp_ = 9;
       fprintf(stderr,
               "peclet::flow SolverColocated: AUTO scheme fell back to gauge-exact (%s is rung V8 "
