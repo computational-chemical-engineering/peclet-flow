@@ -140,19 +140,34 @@ def fields(s):
     return [np.asarray(s.get_field(n)) for n in ("u", "v", "w", "p")]
 
 
+def one_sphere_scene(s):
+    """The analytic sphere of radius 0.2 at the box centre as the solid: the reaction force needs scene instances."""
+    nr, ir = np.zeros(16), np.zeros(17)
+    nr[0], nr[14], nr[15] = 0.2, 1.0, 1.0
+    ir[0:3], ir[6], ir[7] = (0.5, 0.5, 0.5), 1.0, 1.0
+    s.set_scene(np.array([1, -1, -1], np.int32), nr, np.array([0, -1], np.int32), ir, periodic=True)
+    s.set_solid_from_scene(cutcell_pressure=True)
+
+
 def inert():
-    sdf, fc = sphere_case()
-    a, b = solver(sdf, force=fc), solver(sdf, force=fc)
+    _, fc = sphere_case()  # a cell force too: steady_residual stashes those fields
+    a, b = (solver(np.full((N, N, N), 1.0), force=fc, body=(1.0, 0.3, -0.2)) for _ in range(2))
     rng = np.random.default_rng(5)
+    for s in (a, b):
+        one_sphere_scene(s)
     for _ in range(3):
         b.diagnostics.steady_residual(*[np.asfortranarray(rng.standard_normal((N, N, N))) for _ in range(4)])
         a.step()
         b.step()
     b.diagnostics.steady_residual(*fields(b))
     same = all(np.array_equal(x, y) for x, y in zip(fields(a), fields(b)))
-    check(same and max(float(np.abs(x).max()) for x in fields(a)[:3]) > 1e-3, "inert: three steps with steady_residual calls between them are bitwise unchanged")
-    fa, fb = a.hydro_force_torque_reaction(), b.hydro_force_torque_reaction()
-    check(np.array_equal(np.asarray(fa), np.asarray(fb)) and float(np.abs(np.asarray(fa)).max()) > 0.0, "inert: the reaction force is bitwise unchanged")
+    check(same and max(float(np.abs(x).max()) for x in fields(a)[:3]) > 1e-3,
+          "inert: three steps with steady_residual calls between them are bitwise unchanged")
+    fa, fb = (np.asarray(s.hydro_force_torque_reaction()) for s in (a, b))
+    # Atomic sums: repeated calls on ONE solver differ by the thread order (3e-16; bitwise at one thread).
+    top = float(np.abs(fa).max()) if fa.size else 0.0
+    err = float(np.abs(fa - fb).max()) / top if top > 1e-3 else np.inf
+    check(err <= 1e-13, f"inert: the reaction force is unchanged to round-off (rel {err:.1e} of {top:.2e})")
 
 
 def fixed_point():
