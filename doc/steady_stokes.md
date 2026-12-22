@@ -28,7 +28,7 @@ on the face between cells `i-1` and `i`.
 
 ## A region with held data
 
-`set_region(cells)` takes a `uint8` mask. A velocity is unknown when both cells of its face are in the region and the face is not solid; a pressure
+`set_region(mask)` takes a `uint8` mask. A velocity is unknown when both cells of its face are in the region and the face is not solid; a pressure
 is unknown when its cell is in the region and has an open unknown face. Everything else keeps its input value. The input on the unknowns is
 ignored: it is not an initial guess.
 
@@ -36,7 +36,7 @@ ignored: it is not an initial guess.
   volume flux, the sum of ± openness × face area × velocity, must vanish to `rtol`; otherwise no solution exists, `res.reason` is
   `'inconsistent'` and the input comes back. `res.consistency` is the measure. The openness is `get_ox()`, `get_oy()`, `get_oz()`. The whole
   periodic box has no held open faces and always balances.
-- **The input pressure sets the level.** Each component keeps the input pressure at one *gauge cell* (`gauge_cells()`).
+- **The input pressure sets the level.** Each component keeps the input pressure at one *gauge cell* (`get_gauge_cells()`).
 - **Forces** are read at `solve` time and can change between solves.
 
 ## Reading the result
@@ -46,7 +46,7 @@ ignored: it is not an initial guess.
 | `converged`, `reason` | the stop test below; `'converged'`, `'max_iterations'` or `'inconsistent'` |
 | `rtol_met` | every component that has data reached `rtol` relative to its own data |
 | `residual` | the largest relative residual of a component |
-| `floor_segments`, `floor_residual` | the components accepted at the round-off floor instead of `rtol`, and their worst residual |
+| `num_floor_segments`, `floor_residual` | the components accepted at the round-off floor instead of `rtol`, and their worst residual |
 
 The stop test uses the true residual of each component, not an estimate. A component whose data are so small that `rtol` times them is below 1e-13 of the whole
 right-hand side is accepted at that floor: `converged` is then true and `rtol_met` false. Check `rtol_met` when a weakly driven component matters.
@@ -78,7 +78,8 @@ Flexible GMRES, right preconditioned, restarted. The preconditioner is lower blo
 the cut-cell stencil. *Pressure:* the Schur complement is modeled as a Darcy problem on the pore space. Its face weights come from one
 velocity solve at set-up, which measures how easily each face conducts; the pressure multigrid inverts it. Clusters of a few cut cells that hang
 on the pore space by sliver faces ("pockets") are nearly null modes the multigrid misses, so they are solved exactly, and 8 conjugate-gradient iterations combine both.
-`set_schur_cycles`, `set_schur_deflation` and `set_schur_approximation` change this for studies; the defaults need no tuning.
+`diagnostics.set_schur_cycles`, `set_schur_deflation` and `set_schur_approximation` change this for studies; the defaults need no tuning.
+`diagnostics` also has the set-up record and the raw norms of the last solve per component (`data_norms`, `residual_norms`, internal units).
 
 | region | unknowns | iterations (rtol 1e-10) | per iteration, RTX 5080 |
 |---|---|---|---|

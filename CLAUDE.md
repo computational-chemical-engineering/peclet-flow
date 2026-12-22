@@ -506,14 +506,16 @@ Design and numbers: [`doc/steady_acceleration.md`](doc/steady_acceleration.md); 
 
 ## Steady region solve (`SteadyStokes`; guide and method: `doc/steady_stokes.md`)
 
-`st = peclet.flow.SteadyStokes(s); st.set_region(cells); u, v, w, p, res = st.solve(u, v, w, p)`: the
+`st = peclet.flow.SteadyStokes(s); st.set_region(mask); u, v, w, p, res = st.solve(u, v, w, p)`: the
 steady Stokes equations of `steady_residual` on a region's unknowns, every other DoF held at its input
 (physical units). FGMRES(40) (`src/fgmres.hpp`, generic) with the lower block-triangular preconditioner of
 `src/steady_preconditioner.hpp` (velocity V-cycles at κ ≈ 2e6 on the ALIASED stencil, Darcy-weighted
 Schur V-cycle); per-component stop rule and pressure offset in `src/steady_stokes.hpp`. `converged` accepts a component
 with tiny data at 1e-13 of the whole right-hand side: read `rtol_met`, `rtol_residual` (components held to
-rtol), `floor_residual` and `floor_segments` before trusting a small component, or judge the components
-yourself from `data_norms` and `residual_norms` (per segment: `component_ids()`, then the faces of none).
+rtol), `floor_residual` and `num_floor_segments` before trusting a small component, or judge the components
+yourself from `st.diagnostics.data_norms` and `residual_norms` (last solve, per segment:
+`get_component_ids()`, then the faces of none). Tuning, the set-up record and every internal-unit value
+live on `st.diagnostics` (`SteadyStokesDiagnostics`, a view as `Solver.diagnostics`).
 Refuses, until `set_region` is called again, after set_rho/set_mu/set_dt and after any change of the geometry,
 wall slip, partition or momentum stencil: the Solver counts those in `operatorStamp_` (a host integer) — **a new
 setter that changes the operator must bump it** and gets a row in `test_steady_stokes_guard.py`. The steady
@@ -522,15 +524,15 @@ solver's files: `src/steady_*.hpp`, `src/flow_ibm_steady.hpp`, `src/fgmres.hpp`.
 
 **The Schur block** (method: `doc/steady_stokes.md`; rejected alternatives: register, "Steady Stokes is
 solved directly ..."). Model `'darcy'` (default;
-`set_schur_approximation`, `'simple'` = τ = 1, the ablation): D_s⁻¹ plus CutcellMG on the network weights ω
+`diagnostics.set_schur_approximation`, `'simple'` = τ = 1, the ablation): D_s⁻¹ plus CutcellMG on the network weights ω
 from a set-up probe solve of the velocity block (`probe_cycles`, `probe_residual`). Its inverse is k FCG
 iterations (`set_schur_cycles`, default **8**; k = 1 is one V-cycle) with **pocket deflation**
-(`src/steady_deflation.hpp`, `set_schur_deflation(θ)`, default **0.1**, 0 = off): pieces of the unknown
+(`src/steady_deflation.hpp`, `set_schur_deflation(threshold θ)`, default **0.1**, 0 = off): pieces of the unknown
 pressures over faces w^S ≥ θ·min(D_s), every non-gauge piece a pocket, a Galerkin coarse solve per pocket
 group (dense Cholesky factored on the host at set-up and solved on the device, one thread per group; a
 group > 4096 pockets throws) balanced around the V-cycle; pockets are
-identical for every rank count and the apply is bitwise on rerun (`deflation_pockets`, `_cells`,
-`_group_max`, `inner_breakdowns`). With one V-cycle and no deflation a 64³ cube-bed region stalled at 400
+identical for every rank count and the apply is bitwise on rerun (`num_deflation_pockets`,
+`num_deflation_cells`, `deflation_group_max`, `num_inner_breakdowns`). With one V-cycle and no deflation a 64³ cube-bed region stalled at 400
 iterations; at the defaults it takes 46. The CutcellMG coarsening stays the average rule. The IBM rule above holds here
 too: **never un-scale by `1/D_rescale`**.
 

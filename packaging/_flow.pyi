@@ -3626,7 +3626,7 @@ class SteadyStokesResult:
     @property
     def converged(self) -> bool:
         """
-        every segment met its threshold; a component of floor_segments may be above rtol (see rtol_met)
+        every segment met its threshold; a component of num_floor_segments may be above rtol (see rtol_met)
         """
 
     @property
@@ -3634,7 +3634,7 @@ class SteadyStokesResult:
         """FGMRES iterations done"""
 
     @property
-    def restarts(self) -> int:
+    def num_restarts(self) -> int:
         """FGMRES cycles begun after the first"""
 
     @property
@@ -3653,7 +3653,7 @@ class SteadyStokesResult:
 
     @property
     def floor_residual(self) -> float:
-        """residual over the floor_segments (0 if there are none)"""
+        """residual over the num_floor_segments components (0 if there are none)"""
 
     @property
     def consistency(self) -> float:
@@ -3670,89 +3670,45 @@ class SteadyStokesResult:
         """wall time of the solve on this rank"""
 
     @property
-    def floor_segments(self) -> int:
+    def num_floor_segments(self) -> int:
         """
         number of components with data held to the 1e-13 ||W b|| floor instead of rtol
         """
 
     @property
-    def no_data_segments(self) -> int:
+    def num_no_data_segments(self) -> int:
         """segments without data (the extra velocity segment included)"""
 
     @property
     def pressure_offset(self) -> float:
-        """p0 subtracted from the input pressure (internal units)"""
+        """
+        the mean gauge pressure subtracted from the input during the solve (physical units)
+        """
 
     @property
-    def data(self) -> list[bool]:
+    def has_data(self) -> list[bool]:
         """
         per component, then one entry for the faces next to no unknown pressure: True where the right-hand side is not round-off
         """
 
-    @property
-    def data_norms(self) -> list[float]:
-        """
-        ||W b|| per segment, internal units; segment = component_ids() of the unknown pressures, the last one the velocity faces that belong to no component
-        """
-
-    @property
-    def residual_norms(self) -> list[float]:
-        """
-        ||W r|| per segment, the last true residual, internal units, ordered as data_norms (empty when 'inconsistent')
-        """
-
-    @property
-    def estimate(self) -> list[float]:
-        """Arnoldi residual estimate per iteration"""
-
-    @property
-    def true_norm(self) -> list[float]:
-        """||W r|| at the end of every FGMRES cycle"""
-
-class SteadyStokes:
+class SteadyStokesDiagnostics:
     """
-    Direct solve of the steady Stokes equations of a Solver (those step() is stationary for), on the periodic box or on a region of it: every velocity and pressure outside the region's unknowns is held at its input value. set_region(cells), then solve(u, v, w, p) any number of times. Scope: the staggered Solver, cut-cell pressure, set_advection(False), single phase, constant rho and mu, a periodic box, static geometry; the rest raises by name. Guide: doc/steady_stokes.md. New and unreleased: names may change before the first release.
+    Developer tier of a SteadyStokes, reached as `st.diagnostics`: tuning of the preconditioner (it changes the iterations, not the equations), its set-up record, and the raw norms of the last solve in internal units.
     """
-
-    @overload
-    def __init__(self, solver: Solver) -> None:
-        """Raises by name outside the steady scope."""
-
-    @overload
-    def __init__(self, solver: SolverColocated) -> None:
-        """SolverColocated: refused by name."""
-
-    def set_region(self, cells: Annotated[NDArray[numpy.uint8], dict(order='F')]) -> None:
-        """
-        cells: uint8 (nx, ny, nz) mask of this rank's block, nonzero = in the region. A velocity is unknown when both cells of its face are in the region and it is not solid. Builds the unknowns, their connected components and the preconditioner. Call it again after any change of rho, mu, dt, geometry, wall slip or partition. Collective under MPI.
-        """
-
-    def solve(self, u: Annotated[NDArray[numpy.float64], dict(order='F')], v: Annotated[NDArray[numpy.float64], dict(order='F')], w: Annotated[NDArray[numpy.float64], dict(order='F')], p: Annotated[NDArray[numpy.float64], dict(order='F')], rtol: float = 1e-10, max_iterations: int = 400, restart: int = 40) -> tuple:
-        """
-        Solve the region with everything else held at the input. In and out: (nx, ny, nz) arrays in physical units, as get_u() and get_p(); returns (u, v, w, p, result), held entries as given. The input on the unknowns is ignored (no initial guess). The held velocities must have zero net flux through each component to rtol, else result.reason is 'inconsistent' and the input comes back. Overwrites the Solver's live fields: afterwards u, v, w are the solution on the unknowns and 0 on every held entry, and p there is the solution minus the mean input pressure over the gauge cells, 0 on held entries and gauge cells. So get_u() is the returned u only when every held velocity is 0 (the whole box from zero input); use the returned arrays, and write them back before stepping on. Raises if rho, mu, dt, the geometry, the wall closure or the partition changed since set_region. Collective under MPI.
-        """
-
-    @property
-    def num_components(self) -> int:
-        """Connected components of the region's unknown pressures."""
-
-    def gauge_cells(self) -> list[int]:
-        """Global flat index (x + NX (y + NY z)) of each component's gauge cell."""
-
-    def component_ids(self) -> NDArray[numpy.int32]:
-        """int32 (nx, ny, nz): component id of an unknown pressure, -1 elsewhere."""
-
-    def unknown_masks(self) -> tuple:
-        """(u, v, w, p) uint8 (nx, ny, nz): 1 = unknown; p: 2 = gauge."""
 
     def set_schur_approximation(self, approximation: str) -> None:
         """
         'darcy' (default: the pressure multigrid on face weights probed from the velocity block, plus a diagonal term) or 'simple' (the weights without the probe, for comparison). After set_region a change rebuilds the weights. Collective under MPI.
         """
 
-    def set_schur_cycles(self, k: int) -> None:
+    def set_schur_cycles(self, cycles: int) -> None:
         """
-        k FCG iterations of the Schur block's pressure multigrid (1 <= k <= 16, default 8; 1 = one V-cycle; k >= 2 a fixed count, no stop decision). Collective under MPI.
+        FCG iterations of the Schur block's pressure multigrid (1 to 16, default 8; 1 = one V-cycle; from 2 on a fixed count, no stop decision). Collective under MPI.
+        """
+
+    def set_schur_deflation(self, threshold: float) -> None:
+        """
+        Pocket deflation of the pressure block: cells joined by faces stronger than the threshold (relative to the smaller diagonal of its two cells) form pieces; a piece other than the one that holds its component's gauge cell is a pocket, solved exactly beside the V-cycle. 0 to 1, default 0.1; 0 = off. Raises if one group exceeds 4096 pockets (lower the threshold). After set_region a change rebuilds it. Collective under MPI.
         """
 
     @property
@@ -3767,17 +3723,12 @@ class SteadyStokes:
         max|r|/max|b| of the probe solve at exit per velocity component (-1 for 'simple').
         """
 
-    def set_schur_deflation(self, theta: float) -> None:
-        """
-        Pocket deflation of the pressure block at threshold theta: cells joined by faces stronger than theta form pieces; a piece other than the one that holds its component's gauge cell is a pocket, solved exactly beside the V-cycle. 0 <= theta <= 1, default 0.1; 0 = off. Raises if one group exceeds 4096 pockets (lower theta). After set_region a change rebuilds it. Collective under MPI.
-        """
+    @property
+    def num_deflation_pockets(self) -> int:
+        """Pockets of the deflation (0 when off)."""
 
     @property
-    def deflation_pockets(self) -> int:
-        """Pockets m_c of the deflation (0 when off)."""
-
-    @property
-    def deflation_cells(self) -> int:
+    def num_deflation_cells(self) -> int:
         """Unknown pressure cells in the pockets (global; 0 when off)."""
 
     @property
@@ -3785,8 +3736,74 @@ class SteadyStokes:
         """Pockets of the largest coarse group (0 when off)."""
 
     @property
-    def inner_breakdowns(self) -> int:
+    def num_inner_breakdowns(self) -> int:
         """Deflated FCG iterations stopped at p^T L_P p <= 0 since set_region."""
+
+    @property
+    def data_norms(self) -> list[float]:
+        """
+        ||W b|| of the last solve per segment, internal units; segment = get_component_ids() of the unknown pressures, the last one the velocity faces that belong to no component (empty before the first solve)
+        """
+
+    @property
+    def residual_norms(self) -> list[float]:
+        """
+        ||W r|| of the last solve per segment, the last true residual, internal units, ordered as data_norms (empty when 'inconsistent')
+        """
+
+    @property
+    def estimate(self) -> list[float]:
+        """
+        Arnoldi residual estimate per iteration of the last solve, internal units
+        """
+
+    @property
+    def true_norm(self) -> list[float]:
+        """
+        ||W r|| at the end of every FGMRES cycle of the last solve, internal units
+        """
+
+class SteadyStokes:
+    """
+    Direct solve of the steady Stokes equations of a Solver (those step() is stationary for), on the periodic box or on a region of it: every velocity and pressure outside the region's unknowns is held at its input value. set_region(mask), then solve(u, v, w, p) any number of times. Scope: the staggered Solver, cut-cell pressure, set_advection(False), single phase, constant rho and mu, a periodic box, static geometry; the rest raises by name. Guide: doc/steady_stokes.md. New and unreleased: names may change before the first release.
+    """
+
+    @overload
+    def __init__(self, solver: Solver) -> None:
+        """Raises by name outside the steady scope."""
+
+    @overload
+    def __init__(self, solver: SolverColocated) -> None:
+        """SolverColocated: refused by name."""
+
+    def set_region(self, mask: Annotated[NDArray[numpy.uint8], dict(order='F')]) -> None:
+        """
+        mask: uint8 (nx, ny, nz) mask of this rank's block, nonzero = in the region. A velocity is unknown when both cells of its face are in the region and it is not solid. Builds the unknowns, their connected components and the preconditioner. Call it again after any change of rho, mu, dt, geometry, wall slip or partition. Collective under MPI.
+        """
+
+    def solve(self, u: Annotated[NDArray[numpy.float64], dict(order='F')], v: Annotated[NDArray[numpy.float64], dict(order='F')], w: Annotated[NDArray[numpy.float64], dict(order='F')], p: Annotated[NDArray[numpy.float64], dict(order='F')], rtol: float = 1e-10, max_iter: int = 400, restart: int = 40) -> tuple:
+        """
+        Solve the region with everything else held at the input. In and out: (nx, ny, nz) arrays in physical units, as get_u() and get_p(); returns (u, v, w, p, result), held entries as given. The input on the unknowns is ignored (no initial guess). The held velocities must have zero net flux through each component to rtol, else result.reason is 'inconsistent' and the input comes back. Overwrites the Solver's live fields: afterwards u, v, w are the solution on the unknowns and 0 on every held entry, and p there is the solution minus the mean input pressure over the gauge cells, 0 on held entries and gauge cells. So get_u() is the returned u only when every held velocity is 0 (the whole box from zero input); use the returned arrays, and write them back before stepping on. Raises if rho, mu, dt, the geometry, the wall closure or the partition changed since set_region. Collective under MPI.
+        """
+
+    @property
+    def num_components(self) -> int:
+        """Connected components of the region's unknown pressures."""
+
+    def get_gauge_cells(self) -> list[int]:
+        """Global flat index (x + NX (y + NY z)) of each component's gauge cell."""
+
+    def get_component_ids(self) -> NDArray[numpy.int32]:
+        """int32 (nx, ny, nz): component id of an unknown pressure, -1 elsewhere."""
+
+    def get_unknown_masks(self) -> tuple:
+        """(u, v, w, p) uint8 (nx, ny, nz): 1 = unknown; p: 2 = gauge."""
+
+    @property
+    def diagnostics(self) -> SteadyStokesDiagnostics:
+        """
+        The developer tier of this object: tuning of the preconditioner, its set-up record, and the raw norms of the last solve. Not needed to solve a case.
+        """
 
 def mpi_block(gnx: int, gny: int, gnz: int, levels: int = 0, max_imbalance: float = 1.05) -> tuple[list[int], list[int]]:
     """
