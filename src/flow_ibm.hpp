@@ -5425,6 +5425,7 @@ class Solver {
   double vmgAutoMinCond_ = 13.0;  // operator condition number above which the V-cycle wins
                                   // (1 + 12 D; measured crossover D ~ 1)
   bool vmgDecided_ = false;  // the momentum-solver choice has been made (and the MG built)
+  int vmgBuiltLevels_ = 0;   // the vmgLevels_ of the hierarchy in vmg_; 0 = none for this block
   int vmgLevels_ = 4, vmgVcycles_ = 8;  // IBM velocity multigrid (staircase)
   bool useVelocityCheb_ = false;  // Chebyshev momentum solver (setVelocityChebyshev)
   bool vmgCheb_ = false;         // Chebyshev smoother INSIDE the velocity MG

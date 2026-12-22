@@ -330,9 +330,12 @@ void Solver<Grid>::initVelocityMg() {
   // boundary conditions. It lived under set_solid only because that was the one caller, which is
   // why enabling the velocity MG on a configuration WITHOUT an immersed solid used to build no
   // levels and segfault on the first solve (pre-existing; fixed 2026-09-15).
-  if (useVelocityMg_ &&
-      vmg_.levels() == 0) {  // velocity-MG hierarchy: IBM (staircase/upwind), domain-BC
-                             // (const-coeff) or mixed (staircase + folds) mode
+  if (!useVelocityMg_)
+    return;
+  // Velocity-MG hierarchy: IBM (staircase/upwind), domain-BC (const-coeff) or mixed (staircase +
+  // folds) mode. Kept across a geometry rebuild (a moving body rebuilds every step); built anew for
+  // another block or decomposition (vmgBuiltLevels_ = 0) or another depth.
+  if (vmgBuiltLevels_ != vmgLevels_) {
     // The per-axis metric BEFORE the hierarchy is built (doc/anisotropic_metric.md trap 5):
     // every level's b_a^L = mu' * w_a / cfac_a^2, and C3's aspect-ratio level rule reads it too.
     vmg_.setMetric(u_.w, u_.hp);
@@ -347,10 +350,12 @@ void Solver<Grid>::initVelocityMg() {
       vmg_.init(nx_, ny_, nz_, vmgLevels_);
     if (hasBc_)
       vmg_.setBC(bc_);
-    if (!hasBc_ || hasSolid_) {  // the staircase (IBM / mixed) paths classify by volume fraction
-      vmgTheta_ = CCField("vmgTheta", n_);
-      vmgClean_ = CCField("vmgClean", n_);
-    }
+    vmgBuiltLevels_ = vmgLevels_;
+  }
+  if ((!hasBc_ || hasSolid_) &&
+      vmgTheta_.extent(0) != n_) {  // the staircase (IBM / mixed) paths classify by volume fraction
+    vmgTheta_ = CCField("vmgTheta", n_);
+    vmgClean_ = CCField("vmgClean", n_);
   }
 }
 

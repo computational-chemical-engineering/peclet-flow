@@ -490,6 +490,22 @@ if(PECLET_FLOW_BUILD_TESTS)
            WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
   set_tests_properties(drag_velocity_solver PROPERTIES ENVIRONMENT "${_flow_py_env}"
                        LABELS verify SKIP_RETURN_CODE 77)
+  # The velocity multigrid is rebuilt after a late set_velocity_solver, a new geometry or a rebalance
+  # (np 2, also with the default solver); it used to crash.
+  add_test(NAME velocity_mg_rebuild
+           COMMAND ${Python_EXECUTABLE}
+                   ${CMAKE_CURRENT_SOURCE_DIR}/tests/python/test_velocity_mg_rebuild.py
+           WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
+  set_tests_properties(velocity_mg_rebuild PROPERTIES ENVIRONMENT "${_flow_py_env}"
+                       LABELS verify SKIP_RETURN_CODE 77)
+  if(PECLET_FLOW_MPI)
+    add_test(NAME velocity_mg_rebuild_np2
+             COMMAND ${MPIEXEC_EXECUTABLE} -np 2 ${MPIEXEC_PREFLAGS} ${Python_EXECUTABLE}
+                     ${CMAKE_CURRENT_SOURCE_DIR}/tests/python/test_velocity_mg_rebuild.py
+             WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
+    set_tests_properties(velocity_mg_rebuild_np2 PROPERTIES ENVIRONMENT "${_flow_py_env}"
+                         LABELS verify PROCESSORS 2 SKIP_RETURN_CODE 77)
+  endif()
   # Full viscous stress at large dt (doc/full_viscous_stress.md WO-3, G3 (ii) short form): the
   # rotating-core Stokes problem at mu ratio 100, D = 1e4: no growth as design Amendment A3 states it
   # (d_n = max|u^n - u^N| <= 2 d_0, d_{N-1} <= 1e-8 d_0). The full G3 set:

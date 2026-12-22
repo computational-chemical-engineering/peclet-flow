@@ -214,6 +214,7 @@ void Solver<Grid>::pushVofMetric() {
 template <class Grid>
 void Solver<Grid>::allocateBlock(int nx, int ny, int nz) {
   pguessCount_ = 0;  // E: a new block (§5.3)
+  vmgBuiltLevels_ = 0;
   phiPrev1_ = CCField();
   nx_ = nx;
   ny_ = ny;
@@ -497,6 +498,7 @@ void Solver<Grid>::setVelocityMultigrid(bool on, int levels, int vcycles) {
     throwVelocityMgVariableMu("set_velocity_multigrid / set_velocity_solver('multigrid')");
   useVelocityMg_ = on;
   vmgExplicit_ = true;  // an explicit choice disables the AUTO rule
+  vmgDecided_ = false;  // the next step() builds the hierarchy if there is none
   vmgLevels_ = levels < 1 ? 1 : levels;
   vmgVcycles_ = vcycles < 1 ? 1 : vcycles;
 }
