@@ -195,6 +195,8 @@ void Solver<Grid>::refreshUnitDerived() {
   bcFoldMu_ = -1.0;  // the wall fold bakes mu_ and bcVel_: rebuilt by stepStencils
   if (geometryBuilt_)
     buildWallVelocity();  // a moving body's wall velocity is stored in internal units
+  if (muFieldDefault_)
+    Kokkos::deep_copy(muField_, mu_);
   // rho/mu/dt all feed the momentum diagonal; a scale that moved after the operator was built
   // must rebuild it. (Only reachable on the physical path — the cell-unit path never calls
   // this, so no existing run gains a rebuild.)
@@ -2137,6 +2139,11 @@ bool Solver<Grid>::hasField(const std::string& name) const {
 
 template <class Grid>
 CCField Solver<Grid>::fieldView(const std::string& name) {
+  if (name == "mu" && muFieldDefault_) {
+    // Writes through the view are not seen here: after this the field is the caller's.
+    requireScalesPinned("field_view('mu')", true);
+    muFieldDefault_ = false;
+  }
   return fields_.at(name).data;
 }
 
@@ -2176,6 +2183,8 @@ void Solver<Grid>::setField(const std::string& name, const std::vector<double>& 
   scatterInner(fields_.at(name).data, v);
   if (name == "u" || name == "v" || name == "w" || name == "p" || name == "phi")
     pguessCount_ = 0;  // E: a state write (doc/vof_projection_cost_design.md §5.3)
+  if (name == "mu")
+    muFieldDefault_ = false;
   // The balanced-force split (doc/collocated_varrho_forces.md §4.6.2): a restart that restores
   // the pressure must restore "p_balanced" with it, or the next ON step re-splits. Flags only.
   if (name == "p")

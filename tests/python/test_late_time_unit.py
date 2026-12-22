@@ -4,7 +4,9 @@
 The solver works in units of the cell, the first density and the first time step. A field that is
 converted once and stored before the first set_dt used to keep the unit in force then:
   the wall velocity of a moving body (set_solid_from_scene before set_dt): sphere spinning at rest,
-      max|u| 88 instead of 0.69.
+      max|u| 88 instead of 0.69;
+  the default field of set_property_mode('variable') (the scalar viscosity, never written by the
+      user): mean u 4.9e-4 instead of 6.3e-2.
 
 Each case compares, bitwise in u, v, w, p on 16^3, a solver whose first set_dt comes late with one that
 calls set_dt first: same numbers, same kernels. Each case also requires a flow (max|u| > 0).
@@ -62,10 +64,39 @@ def spinning_sphere(dt_first, **args):
     return finish(s)
 
 
+def default_viscosity_field(dt_first, **args):
+    s = solver(dt_first, **args)
+    s.diagnostics.set_property_mode("variable")
+    s.set_dt(DT)
+    x, y, z = np.meshgrid(*((np.arange(N) + 0.5) / N,) * 3, indexing="ij")
+    sdf = np.sqrt((x - 0.5) ** 2 + (y - 0.5) ** 2 + (z - 0.5) ** 2) - 0.27
+    s.set_solid(np.asfortranarray(sdf), cutcell_pressure=True)
+    s.set_body_force((1.0, 0.0, 0.0))
+    return finish(s)
+
+
 CASES = [
     ("spinning sphere", spinning_sphere),
     ("spinning sphere, collocated", lambda first: spinning_sphere(first, collocated=True)),
+    ("default viscosity field", default_viscosity_field),
+    ("default viscosity field, collocated",
+     lambda first: default_viscosity_field(first, collocated=True)),
 ]
+
+
+def early_view_refused():
+    """field_view('mu') of the default field before the scales are fixed: refused (writes through it
+    cannot be seen, and their unit would not be known). A field the user wrote is left alone."""
+    s = solver(False)
+    s.diagnostics.set_property_mode("variable")
+    try:
+        s.diagnostics.field_view("mu")
+        return False
+    except RuntimeError as e:
+        refused = "set_dt" in str(e)
+    s.set_field("mu", np.asfortranarray(np.full((N, N, N), 0.25)))
+    s.set_dt(DT)
+    return refused and bool(np.all(np.asarray(s.get_field("mu")) == 0.25))
 
 
 def main():
@@ -77,6 +108,9 @@ def main():
         ok &= same and vr > 0
         print(f"{name:42s} max|u| {va:.6e} (reference {vr:.6e})  (bitwise)  "
               f"{'ok' if same and vr > 0 else 'FAIL'}", flush=True)
+    refused = early_view_refused()
+    ok &= refused
+    print(f"{'early view refused, user field kept':42s} {'ok' if refused else 'FAIL'}")
     print("PASS" if ok else "FAIL")
     return 0 if ok else 1
 

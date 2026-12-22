@@ -510,6 +510,7 @@ void Solver<Grid>::setPropertyMode(bool variable, bool harmonic) {
       muField_ = addField("mu");
       Kokkos::deep_copy(muField_,
                         mu_);  // default to the scalar mu until a closure/set_field sets it
+      muFieldDefault_ = true;
     }
     useVelocityMg_ =
         false;  // the velocity multigrid takes a scalar mu (variable-coeff vmg deferred)
