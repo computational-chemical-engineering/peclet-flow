@@ -1,35 +1,38 @@
 #!/usr/bin/env python
-"""SteadyStokes: the steady Stokes solve of a region with held data (study A7, Amendment T.3).
+"""SteadyStokes: the steady Stokes solve of a region with held data.
 
 Case: a periodic 32^3 box, 8 spheres (cut-cell), Stokes; region = the fluid cells in a ball of radius
 10 cells; held data = smooth u, v, w, p made zero-net-flux per component (each component's net
-continuity data removed through its outer held faces). Checks (WO T-3 gates):
+continuity data removed through its outer held faces). Checks (each label starts a PASS/FAIL line):
 
-  G-T3.1  the solution vs scipy spsolve on K restricted to the unknowns, K probed through
-          diagnostics.steady_residual (a lattice probe, 4 * 4^3 calls; the gauge columns are zero and
-          their continuity rows redundant, both dropped): max error <= 1e-9 relative per block
-          (velocity, pressure) at rtol 1e-12 in <= 60 iterations;
-  G-T3.2  two disjoint regions (separation >= 1 cell) solved in one mask = each alone: <= 1e-10;
-  G-T3.4  a rerun is bitwise;
-  G-T3.5  refusals by name: advection, SolverColocated, a domain BC, and set_dt / set_rho / set_mu
-          after set_region (SteadyStokes.solve and _SteadyRegion.apply / rhs);
-  G-T3.8  the velocity-block V-cycle with the aliased stencil (bindFineStencil) equals the copying
-          one (setFineStencil) bitwise;
-  G-T3a.1 the Schur weights (Amendment T.3a.3 (b), (c)) against K's probed blocks B, Bt, A_ff with
-          flow's probe t and row scale s: the graph Laplacian of omega_a w_a vs that of
-          w^P = w^S max(1, A_ff t / s) (w^S = -b bt / A_ff) on the faces joining two unknown
-          pressures, and D_s vs diag(-B diag(A)^-1 Bt), both <= 1e-12 relative (max entry);
-  G-T3a.2 the probe: max|r|/max|b| <= 1e-2 within 30 V-cycles per component, and flow's t vs
-          spsolve(A_a, s_a) on the unknown faces <= 1e-2 relative (max).
-  G-T3i.1 the report of a floor-accepted component: two disjoint regions, the held data of the second
-          scaled so that rtol s_c < 1e-13 S. converged but not rtol_met, floor_segments and the two
-          class residuals = the per-component residuals of K x - b taken from steady_residual, and
-          the same region alone meets rtol with no floor segment.
-  T1      the same solve's data_norms and residual_norms per segment = numpy's (1e-12, 1e-2 as above).
-  L1      zero data (zero held velocity, uniform held pressure) with noise on the unknowns of the input:
-          the exact solution, u = 0 and p = the held pressure, not the noise.
-  L2      a set-up that throws (whole box at theta 0.2: a pocket group above the cap): after the setter's
-          throw the previous state still solves, bitwise; after set_region's, solve asks for set_region.
+  direct           the solution vs scipy spsolve on K restricted to the unknowns, K probed through
+                   diagnostics.steady_residual (a lattice probe, 4 * 4^3 calls; the gauge columns are
+                   zero and their continuity rows redundant, both dropped): max error <= 1e-9 relative
+                   per block (velocity, pressure) at rtol 1e-12 in <= 60 iterations;
+  rerun            a second solve is bitwise the first;
+  aliased stencil  the velocity-block V-cycle with the aliased stencil (bindFineStencil) equals the
+                   copying one (setFineStencil) bitwise;
+  schur weights    against K's probed blocks B, Bt, A_ff with flow's probe t and row scale s: the graph
+                   Laplacian of omega_a w_a vs that of w^P = w^S max(1, A_ff t / s)
+                   (w^S = -b bt / A_ff) on the faces joining two unknown pressures, and D_s vs
+                   diag(-B diag(A)^-1 Bt), both <= 1e-12 relative (max entry);
+  probe            max|r|/max|b| <= 1e-2 within 30 V-cycles per component, and flow's t vs
+                   spsolve(A_a, s_a) on the unknown faces <= 1e-2 relative (max);
+  pockets          flow's pockets = the pieces of the strength test, the coarse matrix and the Schur
+                   inverse = the numpy maps, and the deflated solve = spsolve;
+  two regions      two disjoint regions (separation >= 1 cell) in one mask = each alone: <= 1e-10;
+  floor report     a floor-accepted component: two disjoint regions, the held data of the second scaled
+                   so that rtol s_c < 1e-13 S. converged but not rtol_met, floor_segments and the two
+                   class residuals = the per-component residuals of K x - b taken from
+                   steady_residual, and the same region alone meets rtol with no floor segment;
+  norms            the same solve's data_norms and residual_norms per segment = numpy's (1e-12, 1e-2);
+  zero data        zero held velocity, uniform held pressure, noise on the unknowns of the input: the
+                   exact solution, u = 0 and p = the held pressure, not the noise;
+  failed set-up    a set-up that throws (whole box at theta 0.2: a pocket group above the cap): after
+                   the setter's throw the previous state still solves, bitwise; after set_region's,
+                   solve asks for set_region;
+  refusals         by name: advection, SolverColocated, a domain BC, and set_dt / set_rho / set_mu
+                   after set_region (SteadyStokes.solve and _SteadyRegion.apply / rhs).
 Reported, not gated: iterations of the 'simple' Schur arm.
 
 Run: OMP_NUM_THREADS=4 PYTHONPATH=<build> python tests/python/test_steady_stokes.py
@@ -58,7 +61,7 @@ L = 1.0
 RHO, MU = 1.0, 0.05
 FAILS = []
 AX = (0, 1, 2)  # field axis of velocity component a in (x, y, z) arrays
-THETA_UNIT = 0.2  # the G-T3b unit checks' threshold: at 0.1 the ball has 0 pockets (interior w^S / D_s ~ 1/6)
+THETA_UNIT = 0.2  # the pocket checks' threshold: at 0.1 the ball has 0 pockets (interior w^S / D_s ~ 1/6)
 
 
 def check(ok, what):
@@ -238,19 +241,19 @@ def g31_g34(s, sdf):
     st.set_region(np.asfortranarray(cells))
     out = st.solve(*z, rtol=1e-12)
     res = out[4]
-    print(f"  G-T3.1 components {st.num_components}, iterations {res.iterations}, restarts "
+    print(f"  direct: components {st.num_components}, iterations {res.iterations}, restarts "
           f"{res.restarts}, residual {res.residual:.2e}, consistency {res.consistency:.2e}, floor "
           f"{res.floor_segments}, reason {res.reason}, {res.seconds:.2f} s", flush=True)
     entries = probe_k(s)
     ref = reference(s, h, z, entries)
     eu, ep = block_err(out[:4], ref, (0, 1, 2)), block_err(out[:4], ref, (3,))
-    print(f"  G-T3.1 max error vs spsolve: velocity {eu:.2e}, pressure {ep:.2e}", flush=True)
+    print(f"  direct: max error vs spsolve: velocity {eu:.2e}, pressure {ep:.2e}", flush=True)
     check(res.converged and res.iterations <= 60 and eu <= 1e-9 and ep <= 1e-9,
-          "G-T3.1 SteadyStokes = spsolve(K) to 1e-9 in <= 60 iterations")
+          "direct: SteadyStokes = spsolve(K) to 1e-9 in <= 60 iterations")
     again = st.solve(*z, rtol=1e-12)
     check(all(np.array_equal(np.asarray(a), np.asarray(b)) for a, b in zip(out[:4], again[:4]))
-          and again[4].iterations == res.iterations, "G-T3.4 rerun bitwise")
-    print(f"  probe cycles {st.probe_cycles}, residual "
+          and again[4].iterations == res.iterations, "rerun: a second solve is bitwise the first")
+    print(f"  probe: cycles {st.probe_cycles}, residual "
           f"{[f'{x:.1e}' for x in st.probe_residual]}", flush=True)
     st.set_schur_approximation("simple")
     rm = st.solve(*z, rtol=1e-12, max_iterations=400)[4]
@@ -299,7 +302,7 @@ def faces(kb, sw, masks, a):
 
 
 def gt3a(h, entries):
-    """G-T3a.1 and G-T3a.2 on the ball region (T.3a.2 definitions 1-4)."""
+    """The Schur weights and the probe on the ball region."""
     kb = k_blocks(entries)
     sw = h.schur_weights()
     masks = [np.asarray(m).ravel(order="F") for m in h.unknown_masks()]
@@ -315,7 +318,7 @@ def gt3a(h, entries):
         wp = ws * np.maximum(1.0, dA * t_f / s_f)
         lp_np.append(laplacian(lo[f2], hi[f2], wp[f2]))
         lp_fl.append(laplacian(lo[f2], hi[f2], om[f2]))
-        # G-T3a.2: A_a on the unknown faces (held faces Dirichlet 0), t = A_a^-1 s_a
+        # probe: A_a on the unknown faces (held faces Dirichlet 0), t = A_a^-1 s_a
         A = kb[(a, a)]
         tref = spla.spsolve(A[uk][:, uk].tocsc(), s_f)
         terr = max(terr, float(np.abs(t_f - tref).max()) / float(np.abs(t_f).max()))
@@ -325,11 +328,11 @@ def gt3a(h, entries):
     ds_fl = np.asarray(sw["ds"])
     ds_ref = ds_np[pk]
     ed = float(np.abs(ds_fl - ds_ref).max()) / float(np.abs(ds_ref).max())
-    print(f"  G-T3a.1 ball: L(omega w) vs L_P {el:.2e}, D_s vs diag(-S_simple) {ed:.2e}", flush=True)
-    check(el <= 1e-12 and ed <= 1e-12, "G-T3a.1 omega w = w^P and D_s = diag(-S_simple) (1e-12)")
-    print(f"  G-T3a.2 ball: probe (cycles, residual) {pres}, t vs spsolve {terr:.2e}", flush=True)
+    print(f"  schur weights: L(omega w) vs L_P {el:.2e}, D_s vs diag(-S_simple) {ed:.2e}", flush=True)
+    check(el <= 1e-12 and ed <= 1e-12, "schur weights: omega w = w^P and D_s = diag(-S_simple) (1e-12)")
+    print(f"  probe: (cycles, residual) {pres}, t vs spsolve {terr:.2e}", flush=True)
     check(all(c <= 30 and 0.0 <= r <= 1e-2 for c, r in pres) and terr <= 1e-2,
-          "G-T3a.2 probe residual <= 1e-2 in <= 30 cycles, t vs A^-1 s <= 1e-2")
+          "probe: residual <= 1e-2 in <= 30 cycles, t vs A^-1 s <= 1e-2")
 
 
 def canonical(ids, anchor):
@@ -371,7 +374,7 @@ def gauge_project(c, x):
 
 
 def numpy_lambda(h, c, agg, anchor, k):
-    """The numpy Lambda_k of T.3b.2 (BNN over the pieces, FCG(1) on L_P) with flow's V-cycle (theta 0)."""
+    """The numpy Lambda_k (BNN over the pieces, FCG(1) on L_P) with flow's V-cycle (theta 0)."""
     lp, o, gp = c["lp"], c["o"], (lambda x: gauge_project(c, x))
     can = canonical(agg, anchor)
     sel = np.flatnonzero(can >= 0)
@@ -399,7 +402,7 @@ def numpy_lambda(h, c, agg, anchor, k):
 
 
 def gt3b(h, entries):
-    """G-T3b.1/2 on the ball (T.3b.2 items 1-6) at THETA_UNIT: flow's pockets vs the connected pieces of the w^S
+    """The pockets on the ball at THETA_UNIT: flow's pockets vs the connected pieces of the w^S
     test (flow's D_s), A_c = P^T L_P P, and Lambda_1, Lambda_8 vs the numpy maps (flow's V-cycle)."""
     c = compact_lp(h, entries)
     link = c["ws"] >= THETA_UNIT * np.minimum(c["ds"][c["i"]], c["ds"][c["j"]])
@@ -420,11 +423,11 @@ def gt3b(h, entries):
         y = f(q)
         errs[k] = float(np.abs(dev[k] - y).max() / np.abs(y).max())
     eac = float(np.abs(np.asarray(d["ac"]) - ac).max() / np.abs(ac).max()) if ac.size else np.inf
-    print(f"  G-T3b ball theta {THETA_UNIT}: pockets {d['pockets']} (pieces {d['pieces']}, cells {d['cells']}, "
+    print(f"  pockets: ball theta {THETA_UNIT}: pockets {d['pockets']} (pieces {d['pieces']}, cells {d['cells']}, "
           f"groups {d['groups']}, max {d['group_max']}), partition equal {same}; A_c {eac:.1e}; Lambda_1 "
           f"{errs[1]:.1e}, Lambda_8 {errs[8]:.1e}", flush=True)
     check(d["pockets"] > 0 and same and eac <= 1e-12 and max(errs.values()) <= 1e-10,
-          "G-T3b pockets = pieces of the w^S test, A_c (1e-12), Lambda_1/Lambda_8 = numpy maps (1e-10)")
+          "pockets: = the pieces of the w^S test, A_c (1e-12), Lambda_1/Lambda_8 = numpy maps (1e-10)")
 
 
 def gt3b_solve(s, cells, z, ref):
@@ -438,10 +441,10 @@ def gt3b_solve(s, cells, z, ref):
     eu, ep = block_err(out[:4], ref, (0, 1, 2)), block_err(out[:4], ref, (3,))
     again = st.solve(*z, rtol=1e-12)
     bit = all(np.array_equal(np.asarray(a), np.asarray(b)) for a, b in zip(out[:4], again[:4]))
-    print(f"  G-T3b ball solve (0.1, 8): iterations {res.iterations}, pockets {st.deflation_pockets}, error "
+    print(f"  pockets: ball solve (0.1, 8): iterations {res.iterations}, pockets {st.deflation_pockets}, error "
           f"velocity {eu:.2e}, pressure {ep:.2e}, rerun bitwise {bit}, breakdowns {st.inner_breakdowns}", flush=True)
     check(res.converged and res.iterations <= 60 and eu <= 1e-9 and ep <= 1e-9 and bit
-          and again[4].iterations == res.iterations, "G-T3b deflated solve = spsolve(K) to 1e-9 in <= 60, bitwise")
+          and again[4].iterations == res.iterations, "pockets: deflated solve = spsolve(K) to 1e-9 in <= 60, bitwise")
 
 
 def g32(s, sdf):
@@ -462,10 +465,10 @@ def g32(s, sdf):
         sol, unk = outs[k]
         for t in range(4):
             err = max(err, block_err([np.asarray(outs[0][0][t])[unk[t]]], [np.asarray(sol[t])[unk[t]]], (0,)))
-    print(f"  G-T3.2 iterations combined {outs[0][0][4].iterations}, alone "
+    print(f"  two regions: iterations combined {outs[0][0][4].iterations}, alone "
           f"{outs[1][0][4].iterations}/{outs[2][0][4].iterations}, max rel diff {err:.2e}")
     check(all(o[0][4].converged for o in outs) and err <= 1e-10,
-          "G-T3.2 two disjoint regions in one mask = each alone (1e-10)")
+          "two regions: in one mask = each alone (1e-10)")
 
 
 def component_residuals(s, h, z, sol):
@@ -483,7 +486,7 @@ def component_residuals(s, h, z, sol):
 
 
 def floor_report(s, sdf):
-    """G-T3i.1: a component accepted at the 1e-13 S floor is told apart from those held to rtol."""
+    """A component accepted at the 1e-13 S floor is told apart from those held to rtol."""
     rtol, tiny = 1e-10, 1e-7
     # The first ball is small, so it converges first and the stop is left to the floor of the second.
     a, b = ball(sdf, (5.0, 16.0, 16.0), 3.0), ball(sdf, (21.0, 16.0, 16.0), 9.0)
@@ -493,7 +496,7 @@ def floor_report(s, sdf):
     for q in z:
         q[10:] *= tiny                                  # the held data of the second ball
     st = pf.SteadyStokes(s)
-    st.set_schur_cycles(2)  # at k = 8 this solve stalls at 3e-13 S (net-sum round-off per component; study A7 T-3i)
+    st.set_schur_cycles(2)  # at k = 8 this solve stalls at 3e-13 S (net-sum round-off per component)
     st.set_region(both)
     out = st.solve(*z, rtol=rtol)
     res = out[4]
@@ -504,7 +507,7 @@ def floor_report(s, sdf):
     want = (rel[data & ~floor].max(initial=0.0), rel[floor].max(initial=0.0))
     st.set_region(np.asfortranarray(b))
     alone = st.solve(*z, rtol=rtol)[4]
-    print(f"  G-T3i.1 components {len(sc)}, floor {res.floor_segments} (numpy {int(floor.sum())}), rtol residual "
+    print(f"  floor report: components {len(sc)}, floor {res.floor_segments} (numpy {int(floor.sum())}), rtol residual "
           f"{res.rtol_residual:.3e} ({want[0]:.3e}), floor residual {res.floor_residual:.3e} ({want[1]:.3e}), "
           f"rtol_met {res.rtol_met}, reason {res.reason}, iterations {res.iterations}; second ball alone: "
           f"floor {alone.floor_segments}, rtol_met {alone.rtol_met}, residual {alone.residual:.3e}", flush=True)
@@ -513,17 +516,17 @@ def floor_report(s, sdf):
           and res.residual == max(res.rtol_residual, res.floor_residual)
           and abs(res.rtol_residual - want[0]) <= 1e-2 * want[0]
           and abs(res.floor_residual - want[1]) <= 1e-2 * want[1],
-          "G-T3i.1 floor-accepted component reported: not rtol_met, class residuals = numpy's (1e-2)")
+          "floor report: a floor-accepted component is not rtol_met, class residuals = numpy's (1e-2)")
     bn, rn = np.array(res.data_norms), np.array(res.residual_norms)
     check(len(bn) == len(rn) == len(sc) + 1 and np.all(np.abs(bn[:-1] - sc) <= 1e-12 * total)
           and np.all(np.abs(rn[:-1] - nr) <= 1e-2 * nr) and abs(np.linalg.norm(rn) / res.true_norm[-1] - 1.0) <= 1e-12,
-          "T1 data_norms and residual_norms per segment = numpy's, their total = true_norm")
+          "norms: data_norms and residual_norms per segment = numpy's, their total = true_norm")
     check(alone.converged and alone.rtol_met and alone.floor_segments == 0 and alone.floor_residual == 0.0
-          and alone.rtol_residual == alone.residual, "G-T3i.1 the same component alone meets rtol, no floor segment")
+          and alone.rtol_residual == alone.residual, "floor report: the same component alone meets rtol, no floor segment")
 
 
 def zero_data(s, cells):
-    """L1: S = 0 returns the exact solution on the unknowns, whatever the input held there."""
+    """Zero data: S = 0 returns the exact solution on the unknowns, whatever the input held there."""
     st = pf.SteadyStokes(s)
     st.set_region(np.asfortranarray(cells))
     rng = np.random.default_rng(5)
@@ -533,13 +536,13 @@ def zero_data(s, cells):
     out = st.solve(*z)
     umax = max(float(np.abs(np.asarray(q)).max()) for q in out[:3])
     perr = float(np.abs(np.asarray(out[3]) - p_held).max())
-    print(f"  L1 zero data: {out[4].reason}, iterations {out[4].iterations}, max|u| {umax:.2e}, pressure error {perr:.2e}")
+    print(f"  zero data: {out[4].reason}, iterations {out[4].iterations}, max|u| {umax:.2e}, pressure error {perr:.2e}")
     check(out[4].converged and out[4].rtol_met and out[4].iterations == 0 and umax == 0.0 and perr <= 1e-14,
-          "L1 zero data returns u = 0, p = the held pressure on the unknowns")
+          "zero data: returns u = 0, p = the held pressure on the unknowns")
 
 
 def caught_throw(sdf):
-    """L2: a caught set-up error leaves the previous deflation in use, or no region at all."""
+    """A caught set-up error leaves the previous deflation in use, or no region at all."""
     s = solver(sdf)
     s.set_body_force((1e-3, 0.0, 0.0))
     cells = np.asfortranarray((sdf > 0.0).astype(np.uint8))
@@ -551,19 +554,19 @@ def caught_throw(sdf):
     again = st.solve(*z)
     same = all(np.array_equal(np.asarray(a), np.asarray(b)) for a, b in zip(ref[:4], again[:4]))
     umax = max(float(np.abs(np.asarray(q)).max()) for q in ref[:3])
-    print(f"  L2 whole box: iterations {ref[4].iterations} / {again[4].iterations} after the throw, bitwise {same}, max|u| {umax:.2e}")
+    print(f"  failed set-up: whole box: iterations {ref[4].iterations} / {again[4].iterations} after the throw, bitwise {same}, max|u| {umax:.2e}")
     check(threw and ref[4].converged and umax > 1e-3 * 1e-3 * L * L / MU and same,
-          "L2 set_schur_deflation that throws leaves the previous state usable, bitwise")
+          "failed set-up: set_schur_deflation that throws leaves the previous state usable, bitwise")
     fresh = pf.SteadyStokes(s)
     fresh.set_schur_deflation(0.2)
     threw = raises(lambda: fresh.set_region(cells), "lower theta")
     check(threw and raises(lambda: fresh.solve(*z), "call set_region(cells) first"),
-          "L2 set_region that throws leaves no region: solve asks for set_region")
+          "failed set-up: set_region that throws leaves no region: solve asks for set_region")
     fresh.set_schur_deflation(0.1)
     fresh.set_region(cells)
     out = fresh.solve(*z)
     check(all(np.array_equal(np.asarray(a), np.asarray(b)) for a, b in zip(ref[:4], out[:4])),
-          "L2 the object recovers with a lower theta, bitwise to a fresh one")
+          "failed set-up: the object recovers with a lower theta, bitwise to a fresh one")
 
 
 def raises(fn, word):
@@ -578,11 +581,11 @@ def g35(sdf):
     cells = np.asfortranarray(ball(sdf, (16.0, 16.0, 16.0), 6.0))
     s = solver(sdf)
     s.set_advection(True)
-    check(raises(lambda: pf.SteadyStokes(s), "set_advection(False)"), "G-T3.5 refuses advection")
+    check(raises(lambda: pf.SteadyStokes(s), "set_advection(False)"), "refusals: advection")
     sc = solver(sdf, cls=pf.SolverColocated)
-    check(raises(lambda: pf.SteadyStokes(sc), "staggered"), "G-T3.5 refuses SolverColocated")
+    check(raises(lambda: pf.SteadyStokes(sc), "staggered"), "refusals: SolverColocated")
     sb = solver(sdf, bc=True)
-    check(raises(lambda: pf.SteadyStokes(sb), "periodic box"), "G-T3.5 refuses a domain BC")
+    check(raises(lambda: pf.SteadyStokes(sb), "periodic box"), "refusals: a domain BC")
     z = smooth_fields()
     for name, change in (("set_dt", lambda q: q.set_dt(2.0 * L / N)), ("set_rho", lambda q: q.set_rho(2.0)),
                          ("set_mu", lambda q: q.set_mu(0.1))):
@@ -594,7 +597,7 @@ def g35(sdf):
         ok = raises(lambda: st.solve(*z), "set_region")
         ok = ok and raises(lambda: h.apply(np.zeros(h.size)), "_SteadyRegion")
         ok = ok and raises(lambda: h.rhs(*z), "_SteadyRegion")
-        check(ok, f"G-T3.5 {name} after set_region refused by name (solve, apply, rhs)")
+        check(ok, f"refusals: {name} after set_region refused by name (solve, apply, rhs)")
 
 
 def g38(s, h):
@@ -605,8 +608,8 @@ def g38(s, h):
         za = np.asarray(h.velocity_vcycle(a, v, alias=True))
         zc = np.asarray(h.velocity_vcycle(a, v, alias=False))
         ok = ok and np.array_equal(za, zc) and float(np.abs(za).max()) > 0.0
-    print(f"  G-T3.8 velocity levels {h.velocity_levels}")
-    check(ok, "G-T3.8 bindFineStencil V-cycle = setFineStencil bitwise (u, v, w)")
+    print(f"  aliased stencil: velocity levels {h.velocity_levels}")
+    check(ok, "aliased stencil: bindFineStencil V-cycle = setFineStencil bitwise (u, v, w)")
 
 
 def main():

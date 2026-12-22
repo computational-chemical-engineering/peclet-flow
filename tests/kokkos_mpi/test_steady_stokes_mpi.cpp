@@ -1,5 +1,4 @@
-// flow — the distributed steady region solve SteadyStokes (study A7, Amendment T.3; WO T-3 gate
-// G-T3.3, and G-T3.4 at fixed np).
+// flow — the distributed steady region solve SteadyStokes.
 //
 // Case, cell units: a periodic 32^3 box, 8 spheres of radius 3.5 cells (cut-cell pressure), Stokes
 // (rho 1, mu 0.05, nu dt / h^2 = 6), a solenoidal cell force f_x = F sin(2 pi y / N) (not a
@@ -12,16 +11,16 @@
 //   * iterations within +-3 of the single-rank solve;
 //   * a second distributed solve bitwise equal to the first, same iteration count;
 //   * after redistribute onto a weighted partition: solve is refused by name on every rank, and
-//     set_region + solve on the new blocks equals the first solution to 1e-9 (T-3j L3);
+//     set_region + solve on the new blocks equals the first solution to 1e-9;
 //   * after steps with implicit advection, switched off again, set_region + solve is bitwise the
-//     solve of a solver that never advected (T-3l L5);
-//   * steadyResidual between steps leaves them bitwise unchanged (T-3l: it rebuilds the stencil, and
+//     solve of a solver that never advected;
+//   * steadyResidual between steps leaves them bitwise unchanged (it rebuilds the stencil, and
 //     the communication-avoiding sweeps read the stencil's ghost ring).
-// Optional arguments: k, the Schur inverse's FCG iterations (set_schur_cycles, T.3a.3 (d)); theta,
-// its pocket deflation (set_schur_deflation, T.3b); the region's radius in cells (centre (8, 8, 8)
+// Optional arguments: k, the Schur inverse's FCG iterations (set_schur_cycles); theta,
+// its pocket deflation (set_schur_deflation); the region's radius in cells (centre (8, 8, 8)
 // when given, so radius 6 is inside one rank's block at np 2 and 4 and the others have no unknown).
 // Registered at the defaults, at "8 0.2" (2397 pockets, cut by the rank boundaries) and at
-// "8 0.1 6"; study A7 WOs T-3g.2 and T-3h.2 ran the same gates at other k and theta.
+// "8 0.1 6".
 #include <mpi.h>
 
 #include <algorithm>

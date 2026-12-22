@@ -20,7 +20,7 @@
   advection settings are in the signature, review R5); a refused feature enabled after construction
   (`set_pressure_warmstart(True)`) is refused at the next call; collocated `set_advection(True)`
   after construction (4 -> 7 state fields) is reported as a configuration change and resets.
-* cell force (WO-F1), both grids, N = 12 tight: the uniform drive written as static force_x|y|z
+* cell force, both grids, N = 12 tight: the uniform drive written as static force_x|y|z
   in every cell and the same drive by set_body_force reach the same state (max|du|/max|u| <= 1e-12;
   every face mean of the field is f, so the two RHS paths agree); a smooth non-uniform static load
   converges accelerated and plain with |<u>_acc / <u>_plain - 1| <= 1e-8, and 10 plain steps after
@@ -272,7 +272,7 @@ def rel_state(a, b):
 
 
 def gate_cell_force():
-    print("cell force (WO-F1): static force_x|y|z fields are a constant RHS like set_body_force",
+    print("cell force: static force_x|y|z fields are a constant RHS like set_body_force",
           flush=True)
     for name, Cls in SCHEMES:
         # (i) the same drive through the two RHS paths: one fixed point

@@ -214,7 +214,7 @@ void gateRefusals() {
   });
   refusal<Stag>("6 mu field", "variable density or viscosity", [](Stag& s) { s.addField("mu"); });
   refusal<Stag>("7 drag", "drag_beta", [](Stag& s) { s.enableDrag(); });
-  // 8 (WO-F1): static cell force fields are allowed (below); a closure rewriting one is refused.
+  // 8: static cell force fields are allowed (below); a closure rewriting one is refused.
   refusal<Stag>("8 closure on a cell force field", "writes the cell force field 'force_z'",
                 [](Stag& s) {
                   s.addField("phase");
@@ -244,7 +244,7 @@ void gateRefusals() {
     }
     check(ok, "a static scene is allowed");
   }
-  // Static cell force fields are allowed (WO-F1), with a nonzero fingerprint; without them it is 0.
+  // Static cell force fields are allowed, with a nonzero fingerprint; without them it is 0.
   {
     Stag s(N, N, N);
     basics(s);

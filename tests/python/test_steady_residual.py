@@ -47,7 +47,7 @@ def solver(sdf, force=None, body=(0.0, 0.0, 0.0), cls=None):
     h = L / N
     s.set_rho(RHO)
     s.set_mu(MU)
-    s.set_dt(6.0 * h * h * RHO / MU)  # nu dt / h^2 = 6, as the A7 label loads
+    s.set_dt(6.0 * h * h * RHO / MU)  # nu dt / h^2 = 6
     s.set_advection(False)
     s.diagnostics.set_velocity_solver_params(200)
     s.set_pressure_pcg(True, max_iter=400, rtol=1e-12)

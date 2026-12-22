@@ -1,12 +1,12 @@
 #!/usr/bin/env python
-"""SteadyStokes: refusals after set_region, data edge cases, and the step at its solution (study A7 T-3j).
+"""SteadyStokes: refusals after set_region, data edge cases, and the step at its solution.
 
 Case of test_steady_stokes.py (32^3 periodic box, 8 cut-cell spheres).
 
   stale     every Solver call that changes the operator or the geometry after set_region is refused
             by name in solve (the table CHANGES)
   cured     set_region after each of them, and after each mode switched on for some steps and off again
-            (DETOURS), = a solver built directly in the final state, bitwise, for a flow and not u = 0 (study A7 T-3l, L5)
+            (DETOURS), = a solver built directly in the final state, bitwise, for a flow and not u = 0
   residual  steady_residual after the same modes = the fresh solver's, bitwise
   setters   a Schur setter on a stale region rebuilds nothing on its views
   data      an unbalanced right-hand side is 'inconsistent' and the input comes back
