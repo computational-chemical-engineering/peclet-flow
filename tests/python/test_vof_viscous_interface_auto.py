@@ -10,10 +10,12 @@ interface is in force iff diagnostics.vof_viscous_interface_census()['band_cells
      'sharp' -> sharp; 'averaged' -> not; a uniform mixture colour (mu globally uniform, every
      cell interfacial) leaves 'auto' inert and bitwise 'averaged' (review F6);
   3. 'auto' -> averaged, with ONE stderr notice over two steps, for: the Laplacian viscous stress,
-     an immersed solid, porous momentum, phase change, the harmonic face viscosity, and
+     porous momentum, phase change, the harmonic face viscosity, and
      SolverColocated; silently for a uniform mu (LinearMix with mu_1 = mu_0);
   4. an explicit 'sharp' raises at step() in each of those staggered configurations and without VoF;
-     SolverColocated raises at the setter.
+     SolverColocated raises at the setter;
+  5. a static cut-cell solid: 'auto' and an explicit 'sharp' are both sharp, silent and bitwise equal
+     (doc/vof_viscous_stress_solids.md: 2-cell clearance, excluded cells counted in the census).
 
 Run:  OMP_NUM_THREADS=4 OMP_PROC_BIND=false PYTHONPATH=<build> \
           python tests/python/test_vof_viscous_interface_auto.py
@@ -113,7 +115,6 @@ def main():
 
     out = (
         ("laplacian stress", lambda t: t.set_viscous_stress("laplacian")),
-        ("immersed solid", solid),
         ("porous momentum", lambda t: t.set_porous_continuity(True)),
         ("phase change", lambda t: t.enable_phase_change(1.0, 10.0, 1.0)),
         ("harmonic face mu", lambda t: t.diagnostics.set_property_mode("variable", True)),
@@ -135,6 +136,25 @@ def main():
             check(False, f"{label}, 'sharp': did not raise")
         except RuntimeError as e:
             check("set_vof_viscous_interface('sharp')" in str(e), f"{label}, 'sharp' raises: {e}")
+
+    # 5. a static cut-cell solid is in scope: 'auto' == 'sharp' bitwise, != 'averaged', silent
+    def moving_with_solid(t, m):
+        solid(t)
+        g = (np.arange(N) + 0.5) / N
+        for c, A in enumerate(np.meshgrid(g, g, g, indexing="ij")):
+            t.set_velocity((c + 1) % 3, np.asfortranarray(0.01 * np.sin(2.0 * np.pi * A)))
+        t.set_vof_viscous_interface(m)
+
+    res = {}
+    for m in ("auto", "sharp", "averaged"):
+        t = build(pf, setup=lambda u, m=m: moving_with_solid(u, m))
+        band, err = run(t, 2)
+        res[m] = b"".join(np.ascontiguousarray(a).tobytes()
+                          for a in (t.get_u(), t.get_v(), t.get_w(), t.get_p()))
+        check((band > 0) == (m != "averaged") and NOTICE not in err,
+              f"cut-cell solid, {m!r}: band_cells {band}, no notice")
+    check(res["auto"] == res["sharp"], "cut-cell solid, 'auto': bitwise 'sharp'")
+    check(res["auto"] != res["averaged"], "cut-cell solid, 'auto': differs from 'averaged'")
 
     # a uniform "mixture" colour (every cell interfacial, mu globally uniform at the step head):
     # the transpose is skipped, so the sharp interface must be inert -- 'auto' bitwise 'averaged'
