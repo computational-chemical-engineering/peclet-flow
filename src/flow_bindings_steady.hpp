@@ -392,6 +392,12 @@ inline void bind_steady_result(nb::module_& m) {
             return d;
           },
           "per segment (components, then the extra segment): in D, the components with data")
+      .def_ro("data_norms", &Res::dataNorm,
+              "||W b|| per segment, internal units; segment = component_ids() of the unknown "
+              "pressures, the last one the velocity faces that belong to no component")
+      .def_ro("residual_norms", &Res::residualNorm,
+              "||W r|| per segment, the last true residual, internal units, ordered as data_norms "
+              "(empty when 'inconsistent')")
       .def_ro("estimate", &Res::estimate, "Arnoldi residual estimate per iteration")
       .def_ro("true_norm", &Res::trueNorm, "||W r|| at the end of every FGMRES cycle");
 }

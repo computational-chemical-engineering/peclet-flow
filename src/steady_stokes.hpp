@@ -66,6 +66,9 @@ struct SteadyStokesResult {
   int noDataSegments = 0;     // segments off D (the extra segment included)
   double pressureOffset = 0.0;  // p0, internal units
   std::vector<std::uint8_t> data;  // per segment: 1 = in D (a component with data)
+  // Per segment (component id = SteadyRegion::componentIds; the extra segment last), internal units:
+  std::vector<double> dataNorm;      // ||W b||_t
+  std::vector<double> residualNorm;  // ||W r||_t, the last true residual; empty when "inconsistent"
   std::vector<double> estimate;  // the Arnoldi residual estimate per iteration (absolute)
   std::vector<double> trueNorm;  // ||W r||_2 at the end of every cycle
 };
@@ -305,6 +308,7 @@ typename SteadyStokes<Grid>::Stop SteadyStokes<Grid>::stopRule(const steady::Con
   st.scale = c.scale;
   st.rtol = rtol;
   res.data = c.data;
+  res.dataNorm = c.scale;
   res.floorSegments = 0;
   res.noDataSegments = 0;
   for (std::size_t t = 0; t < ns; ++t) {
@@ -322,7 +326,8 @@ typename SteadyStokes<Grid>::Stop SteadyStokes<Grid>::stopRule(const steady::Con
 
 template <class Grid>
 bool SteadyStokes<Grid>::accept(const Stop& st, CCConst r, SteadyStokesResult& res) const {
-  const std::vector<double> nr = region_->segmentNorms(r, 1.0);  // r is W-scaled already
+  res.residualNorm = region_->segmentNorms(r, 1.0);  // r is W-scaled already
+  const std::vector<double>& nr = res.residualNorm;
   bool ok = true;
   res.rtolMet = true;
   res.rtolResidual = res.floorResidual = 0.0;
@@ -413,6 +418,7 @@ SteadyStokesResult SteadyStokes<Grid>::solve(Fields& f, const SteadyStokesParams
       res.converged = true;
       res.rtolMet = true;
       res.reason = "converged";
+      res.residualNorm.assign(c.scale.size(), 0.0);
     } else {
       op_->refresh();
       scaleMomentum(b, 1.0 / region_->access().mu);  // W b

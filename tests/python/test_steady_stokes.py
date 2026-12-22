@@ -25,6 +25,7 @@ continuity data removed through its outer held faces). Checks (WO T-3 gates):
           scaled so that rtol s_c < 1e-13 S. converged but not rtol_met, floor_segments and the two
           class residuals = the per-component residuals of K x - b taken from steady_residual, and
           the same region alone meets rtol with no floor segment.
+  T1      the same solve's data_norms and residual_norms per segment = numpy's (1e-12, 1e-2 as above).
   L1      zero data (zero held velocity, uniform held pressure) with noise on the unknowns of the input:
           the exact solution, u = 0 and p = the held pressure, not the noise.
   L2      a set-up that throws (whole box at theta 0.2: a pocket group above the cap): after the setter's
@@ -514,6 +515,10 @@ def floor_report(s, sdf):
           and abs(res.rtol_residual - want[0]) <= 1e-2 * want[0]
           and abs(res.floor_residual - want[1]) <= 1e-2 * want[1],
           "G-T3i.1 floor-accepted component reported: not rtol_met, class residuals = numpy's (1e-2)")
+    bn, rn = np.array(res.data_norms), np.array(res.residual_norms)
+    check(len(bn) == len(rn) == len(sc) + 1 and np.all(np.abs(bn[:-1] - sc) <= 1e-12 * total)
+          and np.all(np.abs(rn[:-1] - nr) <= 1e-2 * nr) and abs(np.linalg.norm(rn) / res.true_norm[-1] - 1.0) <= 1e-12,
+          "T1 data_norms and residual_norms per segment = numpy's, their total = true_norm")
     check(alone.converged and alone.rtol_met and alone.floor_segments == 0 and alone.floor_residual == 0.0
           and alone.rtol_residual == alone.residual, "G-T3i.1 the same component alone meets rtol, no floor segment")
 

@@ -3685,6 +3685,18 @@ class SteadyStokesResult:
         """
 
     @property
+    def data_norms(self) -> list[float]:
+        """
+        ||W b|| per segment, internal units; segment = component_ids() of the unknown pressures, the last one the velocity faces that belong to no component
+        """
+
+    @property
+    def residual_norms(self) -> list[float]:
+        """
+        ||W r|| per segment, the last true residual, internal units, ordered as data_norms (empty when 'inconsistent')
+        """
+
+    @property
     def estimate(self) -> list[float]:
         """Arnoldi residual estimate per iteration"""
 
