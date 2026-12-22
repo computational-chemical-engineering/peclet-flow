@@ -1068,6 +1068,7 @@ void Solver<Grid>::rebuildStencils() {
   // Per-axis viscous coefficient b_a = mu' * w_a (doc/anisotropic_metric.md §2); w == 1.0 on
   // the isotropic path, so this is literally `beta = mu_` there.
   const double idiag = rho_ / dt_, bx = mu_ * u_.w[0], by = mu_ * u_.w[1], bz = mu_ * u_.w[2];
+  momStencilNonConst_ = sharpActive_ || varProps_ || effVarRho() || hasDrag_;
   if (varProps_)
     fillMuGhosts();  // face means read mu at i +- stride (boundary inner cells -> ghosts)
   if (varRho_)
@@ -1404,6 +1405,7 @@ bool Solver<Grid>::ensureAdvStash(int c, bool adv) {
 
 template <class Grid>
 void Solver<Grid>::buildAdvStencil(int c) {
+  momStencilNonConst_ = true;
 #ifdef PECLET_FLOW_MPI
   momStencilDirty_[c] = true;  // ring rows rewritten: the CA momentum sweep re-exchanges them
 #endif
@@ -1452,6 +1454,7 @@ void Solver<Grid>::buildAdvStencil(int c) {
 
 template <class Grid>
 void Solver<Grid>::buildAdvStencilVar(int c) {
+  momStencilNonConst_ = true;
 #ifdef PECLET_FLOW_MPI
   momStencilDirty_[c] = true;  // ring rows rewritten: the CA momentum sweep re-exchanges them
 #endif

@@ -172,8 +172,10 @@ void Solver<Grid>::stepStencils() {
     sharpViscousGeometry();
   // Variable properties / implicit drag: rebuild the diffusion stencil from the current mu/rho
   // and drag_beta fields (the implicit-FOU path rebuilds it per Picard in buildAdvStencil*, so
-  // only the non-advective path needs this).
-  if (((varProps_ || varRho_ || hasDrag_ || (porous_ && porousCons_)) || dtDirty_) &&
+  // only the non-advective path needs this). The first step after such a mode, or implicit
+  // advection, went off rebuilds too: the stored stencil is still that mode's.
+  if (((varProps_ || varRho_ || hasDrag_ || (porous_ && porousCons_)) || dtDirty_ ||
+       momStencilNonConst_) &&
       !implicitAdv())
     rebuildStencils();
   dtDirty_ = false;  // implicit-FOU rebuilds per Picard below (reads dt_ live) — clear either way
