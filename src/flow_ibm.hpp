@@ -5351,8 +5351,8 @@ class Solver {
   CCField phiPrev1_;
   bool dtDirty_ = false;  // set_dt/set_rho/set_mu after set_solid: momentum stencil needs a rebuild
   // The stored momentum stencil is not the constant-coefficient operator: set where such a stencil
-  // is written (rebuildStencils with a mode on, buildAdvStencil*), read by stepStencils, which
-  // rebuilds it once the mode is off. No mode setter has to remember it.
+  // is written (rebuildStencils with a mode on, buildAdvStencil*, the backflow term added to it),
+  // read by stepStencils, which then rebuilds it. No mode setter has to remember it.
   bool momStencilNonConst_ = false;
   // The same for the pressure operator: its face coefficients, or the Chebyshev bounds kept for
   // it, are a mode's (variable density, porous). Set by projectBuildCoefficients, cleared by

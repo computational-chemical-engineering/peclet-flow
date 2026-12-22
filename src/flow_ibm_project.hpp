@@ -334,10 +334,16 @@ void Solver<Grid>::stepPredictorOperator() {
       (varProps_ || effVarRho()) ? buildAdvStencilVar(c) : buildAdvStencil(c);
   // Outflow backflow stabilization: dissipate reverse flow at the outlet in the momentum
   // operator used by the domain-BC stencil smoother (prevents backflow divergence). Inert
-  // without reversal.
-  if (bcStencilPath() && backflowBeta_ > 0.0 && hasOutflow_)
+  // without reversal. It is ADDED to the stored diagonal, so the stencil must hold no earlier
+  // term: implicit advection rebuilt it just above; otherwise the next Picard iteration rebuilds
+  // it here and the next step in stepStencils (momStencilNonConst_).
+  if (bcStencilPath() && backflowBeta_ > 0.0 && hasOutflow_) {
+    if (lastOuterIters_ > 1 && !implicitAdv())
+      rebuildStencils();
     for (int c = 0; c < 3; ++c)
       applyBackflowStab(c);
+    momStencilNonConst_ = true;
+  }
 }
 
 template <class Grid>

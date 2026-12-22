@@ -474,6 +474,14 @@ if(PECLET_FLOW_BUILD_TESTS)
            WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
   set_tests_properties(late_viscosity_wall_fold PROPERTIES ENVIRONMENT "${_flow_py_env}"
                        LABELS verify SKIP_RETURN_CODE 77)
+  # The outflow backflow term enters the momentum diagonal once per Picard iteration, also where the
+  # stencil is stored (Stokes past a solid): bitwise the run that rebuilds it; steady outlet value.
+  add_test(NAME backflow_term_once
+           COMMAND ${Python_EXECUTABLE}
+                   ${CMAKE_CURRENT_SOURCE_DIR}/tests/python/test_backflow_term_once.py
+           WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
+  set_tests_properties(backflow_term_once PROPERTIES ENVIRONMENT "${_flow_py_env}"
+                       LABELS verify SKIP_RETURN_CODE 77)
   # Full viscous stress at large dt (doc/full_viscous_stress.md WO-3, G3 (ii) short form): the
   # rotating-core Stokes problem at mu ratio 100, D = 1e4: no growth as design Amendment A3 states it
   # (d_n = max|u^n - u^N| <= 2 d_0, d_{N-1} <= 1e-8 d_0). The full G3 set:
