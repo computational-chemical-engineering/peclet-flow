@@ -76,6 +76,13 @@ foreach(t cutcellmg_mpi telescope_mpi telescope_varrho_mpi velocitymg_mpi veloci
   endforeach()
 endforeach()
 
+# The same gates of SteadyStokes with pockets across the rank boundaries (theta 0.2) and with ranks
+# that hold no unknown (a ball of radius 6 inside one block).
+foreach(np 1 2 4)
+  add_test(NAME steady_stokes_pockets_mpi_np${np} COMMAND ${MPIEXEC_EXECUTABLE} -np ${np} ${MPIEXEC_PREFLAGS} $<TARGET_FILE:test_steady_stokes_mpi> 8 0.2)
+  add_test(NAME steady_stokes_local_mpi_np${np} COMMAND ${MPIEXEC_EXECUTABLE} -np ${np} ${MPIEXEC_PREFLAGS} $<TARGET_FILE:test_steady_stokes_mpi> 8 0.1 6)
+endforeach()
+
 # doc/full_viscous_stress.md WO-0 (gate G0): the width-1 ghost ring incl. EDGES and corners of the mu
 # property fill and the time-base velocity fill, exact against the periodic-wrapped global field.
 # np 4 must be a 2x2 split (two cut axes). Second case (review S1): outflow +z, distributed (np 1

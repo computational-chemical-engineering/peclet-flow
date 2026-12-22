@@ -512,8 +512,12 @@ steady Stokes equations of `steady_residual` on a region's unknowns, every other
 `src/steady_preconditioner.hpp` (velocity V-cycles at κ ≈ 2e6 on the ALIASED stencil, Darcy-weighted
 Schur V-cycle); per-component stop rule and pressure offset in `src/steady_stokes.hpp`. `converged` accepts a component
 with tiny data at 1e-13 of the whole right-hand side: read `rtol_met`, `rtol_residual` (components held to
-rtol), `floor_residual` and `floor_segments` before trusting a small component. Refuses after
-set_rho/set_mu/set_dt until `set_region` is called again. Ctests `steady_stokes`, `steady_stokes_mpi_np*`.
+rtol), `floor_residual` and `floor_segments` before trusting a small component, or judge the components
+yourself from `data_norms` and `residual_norms` (per segment: `component_ids()`, then the faces of none).
+Refuses, until `set_region` is called again, after set_rho/set_mu/set_dt and after any change of the geometry,
+wall slip, partition or momentum stencil: the Solver counts those in `operatorStamp_` (a host integer) — **a new
+setter that changes the operator must bump it** and gets a row in `test_steady_stokes_guard.py`. Ctests
+`steady_stokes`, `steady_stokes_guard`, `steady_stokes*_mpi_np*`.
 
 **The Schur block** (design: study A7's design note, Amendments T.3a and T.3b). Model `'darcy'` (default;
 `set_schur_approximation`, `'simple'` = τ = 1, the ablation): D_s⁻¹ plus CutcellMG on the network weights ω

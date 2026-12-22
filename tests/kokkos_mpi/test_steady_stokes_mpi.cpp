@@ -10,10 +10,14 @@
 //   * max|z_np - z_1| / max|z_1| <= 1e-9 per block (velocity, pressure);
 //   * the components identical: count and gauge cells (global flat indices);
 //   * iterations within +-3 of the single-rank solve;
-//   * a second distributed solve bitwise equal to the first, same iteration count.
-// Optional arguments: k, the Schur inverse's FCG iterations (set_schur_cycles, T.3a.3 (d)), and
-// theta, its pocket deflation (set_schur_deflation, T.3b); absent, SteadyStokes' defaults (the
-// registered ctests; study A7 WOs T-3g.2 and T-3h.2 ran the same gates at other k and theta).
+//   * a second distributed solve bitwise equal to the first, same iteration count;
+//   * after redistribute onto a weighted partition: solve is refused by name on every rank, and
+//     set_region + solve on the new blocks equals the first solution to 1e-9 (T-3j L3).
+// Optional arguments: k, the Schur inverse's FCG iterations (set_schur_cycles, T.3a.3 (d)); theta,
+// its pocket deflation (set_schur_deflation, T.3b); the region's radius in cells (centre (8, 8, 8)
+// when given, so radius 6 is inside one rank's block at np 2 and 4 and the others have no unknown).
+// Registered at the defaults, at "8 0.2" (2397 pockets, cut by the rank boundaries) and at
+// "8 0.1 6"; study A7 WOs T-3g.2 and T-3h.2 ran the same gates at other k and theta.
 #include <mpi.h>
 
 #include <algorithm>
@@ -24,6 +28,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <Kokkos_Core.hpp>
+#include <stdexcept>
 #include <vector>
 
 #include "flow_ibm.hpp"
@@ -63,13 +68,18 @@ static std::vector<double> spheresSdf() {
   return sdf;
 }
 
-static std::vector<std::uint8_t> regionCells(const std::vector<double>& sdf) {
+struct Ball {
+  double centre = 16.0, radius = 10.0;
+};
+
+static std::vector<std::uint8_t> regionCells(const std::vector<double>& sdf, const Ball& b) {
   std::vector<std::uint8_t> r(sdf.size(), 0);
   for (int z = 0; z < N; ++z)
     for (int y = 0; y < N; ++y)
       for (int x = 0; x < N; ++x) {
-        const double dx = x + 0.5 - 16.0, dy = y + 0.5 - 16.0, dz = z + 0.5 - 16.0;
-        r[flat(x, y, z)] = (dx * dx + dy * dy + dz * dz <= 100.0 && sdf[flat(x, y, z)] > 0.0);
+        const double dx = x + 0.5 - b.centre, dy = y + 0.5 - b.centre, dz = z + 0.5 - b.centre;
+        r[flat(x, y, z)] =
+            (dx * dx + dy * dy + dz * dz <= b.radius * b.radius && sdf[flat(x, y, z)] > 0.0);
       }
   return r;
 }
@@ -178,6 +188,64 @@ static double schurDeflation(int argc, char** argv) {
   return argc > 2 ? std::atof(argv[2]) : peclet::flow::steady::SchurOptions{}.deflation;
 }
 
+// The optional positional region radius (argv[3], centre (8, 8, 8)); the centred ball when absent.
+static Ball regionBall(int argc, char** argv) {
+  return argc > 3 ? Ball{8.0, std::atof(argv[3])} : Ball{};
+}
+
+static Block blockOf(const peclet::core::decomp::BlockDecomposer<3>& dec, int rank) {
+  const auto b = dec.block(rank);
+  return {{(int)b.origin[0], (int)b.origin[1], (int)b.origin[2]},
+          {(int)b.size[0], (int)b.size[1], (int)b.size[2]}};
+}
+
+// 1 when solve is refused because the partition changed.
+static int refusesStale(SteadyStokes<Staggered>& st, SteadyStokes<Staggered>::Fields f,
+                        const SteadyStokesParams& prm) {
+  try {
+    st.solve(f, prm);
+  } catch (const std::runtime_error& e) {
+    return std::strstr(e.what(), "changed since the region was set") != nullptr;
+  }
+  return 0;
+}
+
+// redistribute under a live region: refused on every rank, then set_region and solve on the new
+// blocks. `first`: the gathered solution before the move (rank 0). Returns 1 on a failure.
+static int redistributed(IbmSolver& s, SteadyStokes<Staggered>& st, const SteadyStokesParams& prm,
+                         const std::array<std::vector<double>, 4>& first,
+                         const std::vector<std::uint8_t>& greg,
+                         const SteadyStokes<Staggered>::Fields& gz) {
+  int size = 1, rank = 0;
+  MPI_Comm_size(MPI_COMM_WORLD, &size);
+  MPI_Comm_rank(MPI_COMM_WORLD, &rank);
+  std::vector<peclet::core::Real> w((std::size_t)N * N * N, 1.0);
+  for (int z = 0; z < N; ++z)
+    for (int y = 0; y < N; ++y)
+      for (int x = 0; x < N / 2; ++x)
+        w[flat(x, y, z)] = 3.0;
+  const peclet::core::decomp::BlockDecomposer<3> dec((std::size_t)size,
+                                                     peclet::core::IVec<3>{N, N, N}, w);
+  s.redistribute(dec);
+  const Block b = blockOf(dec, rank);
+  SteadyStokes<Staggered>::Fields f;
+  for (int t = 0; t < 4; ++t)
+    f[t] = b.local(gz[t]);
+  int refused = refusesStale(st, f, prm);
+  MPI_Allreduce(MPI_IN_PLACE, &refused, 1, MPI_INT, MPI_MIN, MPI_COMM_WORLD);
+  st.setRegion(b.local(greg));
+  const SteadyStokesResult r = st.solve(f, prm);
+  std::array<std::vector<double>, 4> g;
+  for (int t = 0; t < 4; ++t)
+    g[t] = gather(b, f[t], size);
+  if (rank != 0)
+    return 0;
+  const double eu = blockError(g, first, 0, 3), ep = blockError(g, first, 3, 4);
+  std::printf("  redistributed: stale region %s, new region %s, velocity %.3e, pressure %.3e\n",
+              refused ? "refused" : "NOT REFUSED", r.reason.c_str(), eu, ep);
+  return refused && r.converged && eu <= 1e-9 && ep <= 1e-9 ? 0 : 1;
+}
+
 int main(int argc, char** argv) {
   MPI_Init(&argc, &argv);
   const int k = schurCycles(argc, argv);
@@ -188,7 +256,7 @@ int main(int argc, char** argv) {
     MPI_Comm_rank(MPI_COMM_WORLD, &rank);
     MPI_Comm_size(MPI_COMM_WORLD, &size);
     const std::vector<double> gsdf = spheresSdf();
-    const std::vector<std::uint8_t> greg = regionCells(gsdf);
+    const std::vector<std::uint8_t> greg = regionCells(gsdf, regionBall(argc, argv));
     const SteadyStokes<Staggered>::Fields gz = heldData();
     SteadyStokesParams prm;
     prm.rtol = 1e-12;
@@ -196,9 +264,7 @@ int main(int argc, char** argv) {
     // --- distributed ---
     auto dec =
         peclet::flow::CutcellMG::decomposition(static_cast<std::size_t>(size), N, N, N, 0, 1.05);
-    const auto blk = dec.block(rank);
-    const Block b{{(int)blk.origin[0], (int)blk.origin[1], (int)blk.origin[2]},
-                  {(int)blk.size[0], (int)blk.size[1], (int)blk.size[2]}};
+    const Block b = blockOf(dec, rank);
     IbmSolver sd(b.ln[0], b.ln[1], b.ln[2]);
     sd.initMpi(N, N, N, MPI_COMM_WORLD);
     configure(sd);
@@ -226,6 +292,9 @@ int main(int argc, char** argv) {
     const int ncd = st.region().numComponents();
     const std::vector<double> gd = st.region().gaugeCells();
     const int pockets = st.preconditioner().deflationInfo().pockets;
+    long owned[2] = {st.region().size(), -st.region().size()};  // max and -min over the ranks
+    MPI_Allreduce(MPI_IN_PLACE, owned, 2, MPI_LONG, MPI_MAX, MPI_COMM_WORLD);
+    fail += redistributed(sd, st, prm, zg, greg, gz);
 
     // --- single-rank reference on rank 0 ---
     if (rank == 0) {
@@ -248,6 +317,7 @@ int main(int argc, char** argv) {
           size, k, theta, pockets, sr.preconditioner().deflationInfo().pockets, ncd,
           sr.region().numComponents(), sameComp ? "identical" : "DIFFER", rd.iterations,
           rr.iterations, rd.reason.c_str(), rr.reason.c_str(), rd.residual);
+      std::printf("  unknowns per rank: %ld to %ld\n", -owned[1], owned[0]);
       double umax = 0.0;
       for (int t = 0; t < 3; ++t)
         for (const double x : fr[t])
