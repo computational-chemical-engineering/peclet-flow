@@ -228,6 +228,8 @@ inline void bindDiagnosticsSolverOptions(C& cls) {
       "semi-iteration over a Gershgorin interval. ALL FOUR SOLVE THE SAME EQUATION TO THE SAME "
       "TOLERANCE, so this changes cost and not the answer -- except that 'gauss_seidel' runs "
       "out of sweeps above kappa ~ 50 and then returns a solution that never met it. "
+      "With domain BCs and an immersed solid, implicit drag (enable_drag) or variable density runs "
+      "'gauss_seidel' also when 'multigrid' is selected. "
       "MEASURED (384^3 cut-cell bed, Snellius): multigrid beats gauss_seidel 1.66x-2.23x "
       "across the CPU ladder and 2.19x on one H100; chebyshev beats gauss_seidel by the "
       "sqrt(kappa) factor theory predicts but loses to multigrid except at the smallest "

@@ -328,8 +328,10 @@ void Solver<Grid>::stepPredictorOperator() {
   // then re-apply the cut-cell bake. Per Picard iteration (advecting velocity changes). Applies
   // to the IBM (periodic/porous) path when the user opts in, AND ALWAYS to the domain-BC
   // stencil path (inflow/outflow) -- implicitAdv() -> fully-implicit upwind advection (stable
-  // at large dt). The velocity-MG BC path keeps its own FOU coarse operator.
-  if (implicitAdv() && (!hasBc_ || !useVelocityMg_ || mixedVelocityMg()))
+  // at large dt). That path includes a solid with the velocity MG selected: the mixed MG, and the
+  // red-black sweeps it gives way to under drag or variable density. The staggered all-fluid
+  // velocity-MG BC path does not read this stencil.
+  if (implicitAdv() && (!hasBc_ || bcStencilPath()))
     for (int c = 0; c < 3; ++c)
       (varProps_ || effVarRho()) ? buildAdvStencilVar(c) : buildAdvStencil(c);
   // Outflow backflow stabilization: dissipate reverse flow at the outlet in the momentum
