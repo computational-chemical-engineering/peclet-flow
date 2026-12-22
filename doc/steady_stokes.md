@@ -66,7 +66,11 @@ right-hand side is accepted at that floor: `converged` is then true and `rtol_me
 - **Stepping on from a solution.** Write it back first: `s.set_field("u", u * s.unit_scales["velocity_to_internal"][0])`, the same for `v`, `w`, and `p` with
   `"pressure_to_internal"`. Where the pore space has several unconnected components, the MG-PCG pressure solve of `step()` (the single-rank default) can then report
   "did not converge" and disturb the solution, because its right-hand side is round-off. This is an open defect of `step()`, not of the solution.
-- **Memory:** each solve keeps about `2 × restart` vectors of the unknowns in double precision. Lower `restart` (default 40) if it does not fit.
+- **Memory:** the Krylov basis takes `2 × restart + 1` vectors of the unknowns in double precision and is kept until the next `set_region`: 81 at the default
+  `restart` of 40, about 650 bytes per unknown. Lower `restart` if it does not fit.
+- **Stretched cells** work, but strong stretching costs iterations. At `rtol` 1e-12 on a 1 × 1 × 1 box with 8 spheres, 32³ cells take 29 iterations and 32 × 16 × 48 cells (spacings
+  1 : 2 : 0.67) take 146; 32³ cells on a 1 × 1.5 × 0.75 box take 33. In each case 100 steps from the solution move it by less than 1e-13 of the largest velocity. No
+  ctest covers them.
 
 ## Method
 
