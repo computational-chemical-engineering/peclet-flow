@@ -385,7 +385,7 @@ typename Solver<Grid>::MarchState Solver<Grid>::marchState() {
                   implicitFou_ ? 1.0 : 0.0};
   if (hasCellForce_) {
     // The force fields are part of the map but not of the signature's scalars: fingerprint their
-    // inner cells (WO-F1). Each cell contributes a splitmix64 mix of its bit pattern and its
+    // inner cells. Each cell contributes a splitmix64 mix of its bit pattern and its
     // (component, index) slot; the wrapping sum is order-independent, so the value does not depend
     // on the reduction schedule or, under MPI, on the rank order. Outside step(): one blocking
     // reduction per component and accelerator call.

@@ -1,7 +1,6 @@
 /// @file
 /// @brief flow — restarted flexible GMRES (FGMRES(m), Saad 1993) on Kokkos vectors: right
-/// preconditioned, classical Gram–Schmidt applied twice (CGS2), Givens rotations on the host
-/// (study A7, route C, Amendment T.3).
+/// preconditioned, classical Gram–Schmidt applied twice (CGS2), Givens rotations on the host.
 ///
 /// Generic: free of flow types. The operator, the preconditioner, the global sum and the
 /// true-residual acceptance test are the caller's (Ops). Every reduction is a fixed launch of one

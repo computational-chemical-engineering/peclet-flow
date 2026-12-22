@@ -3,10 +3,7 @@
 /// equations (diagnostics.steady_residual), its device form on the live fields, and the read-only
 /// view bundle that peclet.flow.SteadyStokes builds its region solve on.
 ///
-/// OWNERSHIP: A7-owned (study A7, route C, Amendment T). This file is carved out of the vof
-/// keep-out glob `src/flow_ibm*.hpp` by vof's agreement of 2026-12-13; changes go through the A7
-/// work orders. The steady equations themselves are the step's (its own kernels, nothing
-/// re-implemented), so a change to the step's operator is not an A7 change.
+/// The steady equations are the step's own (its kernels, nothing re-implemented).
 ///
 /// Out-of-line member definitions of peclet::flow::Solver (QUALITY_PLAN G.1 domain split).
 /// Declarations, docstrings and the class state live in flow_ibm.hpp, which includes this file at

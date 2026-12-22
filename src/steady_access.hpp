@@ -1,8 +1,8 @@
 /// @file
-/// @brief flow — the definitions of Solver<Grid>::SteadyResidualOut and Solver<Grid>::SteadyAccess
-/// (study A7, route C, Amendment T.1), declared in flow_ibm.hpp.
+/// @brief flow — the definitions of Solver<Grid>::SteadyResidualOut and Solver<Grid>::SteadyAccess,
+/// declared in flow_ibm.hpp.
 ///
-/// OWNERSHIP: A7-owned, with flow_ibm_steady.hpp. Split out of it because flow's one explicit
+/// Split out of flow_ibm_steady.hpp because flow's one explicit
 /// instantiation (QUALITY_PLAN G.8) includes the domain headers in the instantiating TU only: a
 /// consumer that holds these structs by value (steady_region.hpp, steady_operator.hpp, the bindings)
 /// needs their definitions, while the member functions stay compiled once. Include after

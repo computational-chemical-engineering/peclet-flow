@@ -22,7 +22,7 @@
 #define PECLET_FLOW_INSTANTIATING 1
 #include "anderson_accelerator.hpp"  // the steady-march accelerator, compiled beside its solver
 #include "flow_ibm.hpp"
-#include "steady_stokes.hpp"  // the steady region solve (study A7 T-3), beside its solver
+#include "steady_stokes.hpp"  // the steady region solve, beside its solver
 
 namespace peclet::flow {
 

@@ -1,9 +1,8 @@
 /// @file
 /// @brief flow — the unknowns of a steady region solve: the unknown/held split of a region mask,
-/// the compact vectors over the unknowns, their segments and the consistency of a right-hand side
-/// (study A7, route C, Amendment T.1–T.2).
+/// the compact vectors over the unknowns, their segments and the consistency of a right-hand side.
 ///
-/// The unknown/held rule (Amendment T.2 (c), exact). R = the region cell mask.
+/// The unknown/held rule (exact). R = the region cell mask.
 /// - An unknown velocity face of component a: both its cells in R and not pinned
 ///   (`C[a].mask <= 0.5`). Face a of cell i is the face between cells i - e_a and i (flow's MAC
 ///   convention); its momentum row is active.
@@ -20,13 +19,13 @@
 /// block (offsets()). The same index set numbers the active rows, so a compact residual and a
 /// compact unknown share one layout (square). At a gauge the INPUT slot is a zero column (its
 /// pressure is held: scatter writes 0 there, zeroUnknowns keeps the input value) and the OUTPUT
-/// slot carries the gauge's continuity row, which stays active (T.2 (c): consistent, square up to
+/// slot carries the gauge's continuity row, which stays active (consistent, square up to
 /// the n_comp redundant rows; no row dropped). Segments partition the compact entries for per-component norms: a pressure entry
 /// belongs to its component; a face entry to the component of its unknown pressure cells (the lower
 /// id when they differ, possible only across a closed face), or to the extra segment numComponents()
 /// when neither cell is an unknown pressure.
 ///
-/// Consistency (Amendment S.8 (3)(ii), Q-T2a (design/CLAIM_QT2a.md)): W = 1/mu (internal) on the
+/// Consistency (the consistency and stop rule, doc/steady_stokes.md): W = 1/mu (internal) on the
 /// momentum rows and 1 on the continuity rows; per segment t, s_t = ||W b||_2 over all its compact
 /// entries; S = ||W b||_2 over the whole compact vector; n_c = the number of continuity rows of
 /// component c (its gauge's included). The components with data are D = {c : s_c > dataFloor S};
@@ -34,7 +33,7 @@
 /// segment: 0). A right-hand side with max delta_c > rtol is inconsistent. delta_c is the
 /// reachability ratio of the per-component acceptance ||W r||_c <= rtol s_c: 1_c is a left null
 /// vector of K, so ||W r||_c >= |1_c^T b| / sqrt(n_c) for every x. The consistency measure and
-/// T-3's acceptance test share s_t, S and D.
+/// SteadyStokes' acceptance test share s_t, S and D.
 /// The compact entries are sorted by segment once (unique keys segment * n + entry), and the sums
 /// are one team per segment reducing its contiguous range: a fixed launch with no floating
 /// atomics, so a rerun at fixed rank count and backend is bitwise, and the scratch is independent
@@ -258,7 +257,7 @@ struct Consistency {
 template <class Grid>
 class SteadyRegion {
  public:
-  // D's floor: a segment carries data iff s_t > dataFloor * S (Q-T2a, design/CLAIM_QT2a.md).
+  // D's floor: a segment carries data iff s_t > dataFloor * S.
   static constexpr double dataFloor = 1e-13;
 
   using Access = typename Solver<Grid>::SteadyAccess;
@@ -283,7 +282,7 @@ class SteadyRegion {
   const BlockIndex& block() const { return blk_; }
   const Access& access() const { return acc_; }
   // What changed on the Solver since this region was built, or null. K, the views and everything
-  // built on them are those of the build (T-3 brief item 4, T-3j L3).
+  // built on them are those of the build.
   const char* staleReason(const Solver<Grid>& solver) const {
     const Access now = solver.steadyAccess();
     if (now.operatorStamp != acc_.operatorStamp)

@@ -1,6 +1,6 @@
 /// @file
-/// @brief flow — the steady operator K on the compact vectors of a region (study A7, route C,
-/// Amendment T.1): `K x = r(x̄) - r(0)` on the active rows, and the right-hand side
+/// @brief flow — the steady operator K on the compact vectors of a region:
+/// `K x = r(x̄) - r(0)` on the active rows, and the right-hand side
 /// `b = -r(z_H)` of held data, both through the Solver's own steady residual
 /// (`steadyResidualLive`, the step's kernels on the live fields).
 ///

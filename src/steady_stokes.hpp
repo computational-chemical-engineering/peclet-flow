@@ -1,6 +1,6 @@
 /// @file
-/// @brief flow — SteadyStokes: the steady Stokes solve of a region with held data (study A7, route
-/// C, Amendment T.3, T.8; the AndersonAccelerator pattern, beside the Solver).
+/// @brief flow — SteadyStokes: the steady Stokes solve of a region with held data
+/// (an object beside the Solver, as AndersonAccelerator).
 ///
 /// set_region(cells) builds the region's unknowns (SteadyRegion), its operator K (SteadyOperator)
 /// and the block preconditioner (SteadyPreconditioner) once; solve(u, v, w, p) takes the held data
@@ -8,7 +8,7 @@
 /// FGMRES(m) right preconditioned on W K x = W b (W = 1/mu on the momentum rows, 1 on the
 /// continuity rows), zero initial guess.
 ///
-/// The stop (Q-T2a + checker (3b), design/CLAIM_QT2a.md): with s_t = ||W b||_t per segment t,
+/// The consistency and stop rule (doc/steady_stokes.md): with s_t = ||W b||_t per segment t,
 /// S = ||W b|| and D = {components with s_t > 1e-13 S}, a true residual is accepted iff every
 /// segment has ||W r||_t <= max(rtol s_t, 1e-13 S) for t in D and <= max(1e-13 S, rtol min_D s_d)
 /// off D (the extra segment included); the Arnoldi target is max(rtol min_D s_d, 1e-13 S). A
@@ -18,7 +18,7 @@
 /// rtol s_t < 1e-13 S (a floor segment) may end far above rtol. The result says so (rtolMet, rtolResidual,
 /// floorResidual, floorSegments); under MPI every rank has the same values.
 ///
-/// Pressure offset (T-3 brief item 3): b carries rscale p at the held/unknown interfaces, so a
+/// Pressure offset: b carries rscale p at the held/unknown interfaces, so a
 /// constant added to the input pressure would move s_t, S and D. The solve subtracts p0 = the mean
 /// held input pressure over the gauge cells of all components from every input pressure before b
 /// is formed and adds it back to the solved pressures; held values are returned as given.
@@ -48,7 +48,7 @@ namespace peclet::flow {
 struct SteadyStokesParams {
   double rtol = 1e-10;
   int maxIterations = 400;
-  int restart = 40;  // FGMRES(m); T.4's memory fallback is 20
+  int restart = 40;  // FGMRES(m); 20 halves the memory of the Krylov basis
 };
 
 struct SteadyStokesResult {
@@ -88,14 +88,14 @@ class SteadyStokes {
   steady::SteadyPreconditioner<Grid>& preconditioner();
   // Held data in, solution out (physical units). Collective.
   SteadyStokesResult solve(Fields& f, const SteadyStokesParams& p);
-  // The Schur arm (T.3a.6); after set_region a change rebuilds the Schur weights (collective). A
+  // The Schur arm; after set_region a change rebuilds the Schur weights (collective). A
   // throw in that rebuild drops the region (its weights are half replaced).
   void setSchurApproximation(steady::SchurApproximation a);
   steady::SchurApproximation schurApproximation() const { return schur_.arm; }
-  // k FCG iterations of the Schur inverse (T.3a.3 (d); 1 <= k <= 16, default 8).
+  // k FCG iterations of the Schur inverse (1 <= k <= 16, default 8).
   void setSchurCycles(int k);
   int schurCycles() const { return schur_.cycles; }
-  // Pocket deflation of the Schur inverse at threshold theta (T.3b; default 0.1, 0 = off);
+  // Pocket deflation of the Schur inverse at threshold theta (default 0.1, 0 = off);
   // after set_region a change rebuilds it (collective); a throw keeps the previous theta in use.
   void setSchurDeflation(double theta);
   double schurDeflation() const { return schur_.deflation; }

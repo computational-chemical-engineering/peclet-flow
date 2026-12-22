@@ -556,7 +556,7 @@ class VelocityMG {
     Kokkos::deep_copy(f.AT, AT);
   }
 
-  // level-0 fine operator ALIASED, not copied (study A7, Amendment T.3): level 0 reads the
+  // level-0 fine operator ALIASED, not copied: level 0 reads the
   // caller's 7 arrays from now on and its own copies are released. The V-cycle only reads level
   // 0's stencil, so the result is bitwise setFineStencil's on the same values. The caller keeps the
   // arrays alive and unchanged while this hierarchy is used, and pairs it with setStaircase only:

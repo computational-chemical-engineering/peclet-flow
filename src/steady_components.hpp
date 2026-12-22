@@ -1,6 +1,6 @@
 /// @file
 /// @brief flow — the connected components of a steady region's unknown pressures and their gauge
-/// cells, on the device (study A7, route C, Amendment T.2 (c) and T.7).
+/// cells, on the device.
 ///
 /// A component is a connected set of unknown pressure cells, linked by unknown velocity faces with
 /// openness > 0. Its gauge is the cell with the largest sampled SDF; ties go to the lowest GLOBAL

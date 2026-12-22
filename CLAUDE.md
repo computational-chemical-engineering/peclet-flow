@@ -504,7 +504,7 @@ Design and numbers: [`doc/steady_acceleration.md`](doc/steady_acceleration.md); 
 - `diagnostics.steady_residual(u, v, w, p)` returns the residual r = K z − b of the steady equations
   the march solves (internal units; staggered Stokes, periodic, single phase; ctest `steady_residual`).
 
-## Steady region solve (`SteadyStokes`, study A7 branch `steady-residual`, working names)
+## Steady region solve (`SteadyStokes`; guide and method: `doc/steady_stokes.md`)
 
 `st = peclet.flow.SteadyStokes(s); st.set_region(cells); u, v, w, p, res = st.solve(u, v, w, p)`: the
 steady Stokes equations of `steady_residual` on a region's unknowns, every other DoF held at its input
@@ -516,10 +516,12 @@ rtol), `floor_residual` and `floor_segments` before trusting a small component, 
 yourself from `data_norms` and `residual_norms` (per segment: `component_ids()`, then the faces of none).
 Refuses, until `set_region` is called again, after set_rho/set_mu/set_dt and after any change of the geometry,
 wall slip, partition or momentum stencil: the Solver counts those in `operatorStamp_` (a host integer) — **a new
-setter that changes the operator must bump it** and gets a row in `test_steady_stokes_guard.py`. Ctests
+setter that changes the operator must bump it** and gets a row in `test_steady_stokes_guard.py`. The steady
+solver's files: `src/steady_*.hpp`, `src/flow_ibm_steady.hpp`, `src/fgmres.hpp`. Ctests
 `steady_stokes`, `steady_stokes_guard`, `steady_stokes*_mpi_np*`.
 
-**The Schur block** (design: study A7's design note, Amendments T.3a and T.3b). Model `'darcy'` (default;
+**The Schur block** (method: `doc/steady_stokes.md`; rejected alternatives: register, "Steady Stokes is
+solved directly ..."). Model `'darcy'` (default;
 `set_schur_approximation`, `'simple'` = τ = 1, the ablation): D_s⁻¹ plus CutcellMG on the network weights ω
 from a set-up probe solve of the velocity block (`probe_cycles`, `probe_residual`). Its inverse is k FCG
 iterations (`set_schur_cycles`, default **8**; k = 1 is one V-cycle) with **pocket deflation**
@@ -528,8 +530,8 @@ pressures over faces w^S ≥ θ·min(D_s), every non-gauge piece a pocket, a Gal
 group (dense Cholesky factored on the host at set-up and solved on the device, one thread per group; a
 group > 4096 pockets throws) balanced around the V-cycle; pockets are
 identical for every rank count and the apply is bitwise on rerun (`deflation_pockets`, `_cells`,
-`_group_max`, `inner_breakdowns`). Without deflation a 64³ cube-bed region stalled at 400 iterations; at
-the defaults it takes 46. The CutcellMG coarsening stays the average rule. The IBM rule above holds here
+`_group_max`, `inner_breakdowns`). With one V-cycle and no deflation a 64³ cube-bed region stalled at 400
+iterations; at the defaults it takes 46. The CutcellMG coarsening stays the average rule. The IBM rule above holds here
 too: **never un-scale by `1/D_rescale`**.
 
 ## Open items

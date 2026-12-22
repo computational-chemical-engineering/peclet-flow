@@ -1,10 +1,9 @@
 /// @file
-/// @brief flow — pocket deflation of the steady region solve's Schur inverse (study A7, route C,
-/// Amendment T.3b): the coarse space of pockets, the balancing (BNN) map around the CutcellMG
+/// @brief flow — pocket deflation of the steady region solve's Schur inverse: the coarse space of pockets, the balancing (BNN) map around the CutcellMG
 /// V-cycle and the deflated FCG, on compact pressure vectors (the p segment of the region's
 /// compact layout, gauges included).
 ///
-/// Definitions (T.3b.2; internal units; face a of cell c is the face c - e_a | c):
+/// Definitions (internal units; face a of cell c is the face c - e_a | c):
 /// - W_f = w_a omega_f (L_P's weight), w^S_f = w_a uk_f open_f s_f / A_ff, D_s,c = sum w^S over
 ///   the faces of c (the preconditioner's D_s).
 /// - A face is STRONG when w^S_f >= theta min(D_s,lo, D_s,hi). Pieces = the connected components
@@ -53,7 +52,7 @@
 
 namespace peclet::flow::steady {
 
-// The largest pocket group factored densely (T.3b.3 (a) 5).
+// The largest pocket group factored densely.
 constexpr int kMaxGroup = 4096;
 
 using EntryIndex = Kokkos::View<const long*, CCMem>;
@@ -81,7 +80,7 @@ struct DeflationInput {
 #endif
 };
 
-// The set-up record (T.3b.3 (a) set-up info) and the inner-solve breakdowns.
+// The set-up record and the inner-solve breakdowns.
 struct DeflationInfo {
   double theta = 0.0;
   int pieces = 0;   // anchors included
@@ -564,7 +563,7 @@ inline PocketDeflation::PocketDeflation(const DeflationInput& in, const Fill& fi
   buildPieces(in);
 }
 
-// Strength, pieces, anchors and pockets (T.3b.3 (a) 2-4), then the order and A_c.
+// Strength, pieces, anchors and pockets, then the order and A_c.
 inline void PocketDeflation::buildPieces(const DeflationInput& in) {
   const long n = (long)blk_.e.x * blk_.e.y * blk_.e.z;
   CCField dpad("steady_defl_ds", n);
@@ -641,7 +640,7 @@ inline void PocketDeflation::buildOrder() {
   info_.cells = (long)cells;
 }
 
-// A_c's faces from every rank, sorted, and the groups' factors (T.3b.3 (a) 5).
+// A_c's faces from every rank, sorted, and the groups' factors.
 inline void PocketDeflation::buildCoarse(const DeflationInput& in, const Components& pc) {
   const int m = info_.pockets;
   detail::FaceInput fi{blk_, in.uk, in.open, in.wf, pc.idHalo, pocketOf_, in.w, m};
@@ -813,7 +812,7 @@ inline int PocketDeflation::solve(CCConst q, CCField x, int k, const Vcycle& v) 
   return fcg(q, x, k, v);
 }
 
-// T.3b.2 item 6: exactly k FCG(1) iterations from x = 0; p^T L_P p <= 0 returns the current x.
+// Exactly k FCG(1) iterations from x = 0; p^T L_P p <= 0 returns the current x.
 inline int PocketDeflation::fcg(CCConst q, CCField x, int k, const Vcycle& v) {
   const CCField r = k_[0], z = k_[1], p = k_[2], ap = k_[3];
   Kokkos::deep_copy(x, 0.0);

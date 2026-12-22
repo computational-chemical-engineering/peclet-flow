@@ -1,13 +1,13 @@
 /// @file
-/// @brief flow — the lower block-triangular preconditioner of a steady region solve (study A7,
-/// route C, Amendments T.3 and T.3a): M = [Â 0; B -Ŝ], applied to a compact vector v of K's rows,
+/// @brief flow — the lower block-triangular preconditioner of a steady region solve:
+/// M = [Â 0; B -Ŝ], applied to a compact vector v of K's rows,
 ///   1. z_u = Â^-1 v_u: one V-cycle per velocity component of its own VelocityMG on the
 ///      Solver's cut-cell stencil, diagonal shifted to kappa_pc ~ 2e6, the region pinned;
 ///   2. q = v_p - B z_u (divergOpen on the unknown pressure rows);
 ///   3. z_p = q / D_s + Lambda_k(q): D_s = diag(-B diag(A)^-1 Bt), Lambda_k the CutcellMG on the
-///      network weights ("darcy": probed, T.3a; "simple": tau = 1, the probe skipped): k = 1 one
-///      symmetric V-cycle, k >= 2 exactly k FCG iterations from 0 (set_schur_cycles, T.3a.3 (d));
-///      with pocket deflation (set_schur_deflation(theta > 0), Amendment T.3b) Lambda_k is the
+///      network weights ("darcy": probed; "simple": tau = 1, the probe skipped): k = 1 one
+///      symmetric V-cycle, k >= 2 exactly k FCG iterations from 0 (set_schur_cycles);
+///      with pocket deflation (set_schur_deflation(theta > 0)) Lambda_k is the
 ///      deflated FCG of steady_deflation.hpp around the same V-cycle (theta = 0: as above);
 ///   4. the gauge projection z_p[i] -= z_p[gauge(component(i))].
 ///
@@ -18,7 +18,7 @@
 /// as flow_ibm_core.hpp's momentum solve builds it. Depth L_v = clamp(1 + ceil(log2(2 max_R
 /// sdf / 8h)), 3, 5): the coarsest pore spans <= 8 cells, smoothed by the 8 bottom sweeps.
 ///
-/// Schur block (T.3a.2-3; A_ff = AC_f - (rho/dt) s_f is K's diagonal, s_f = rscale_f). Probe:
+/// Schur block (A_ff = AC_f - (rho/dt) s_f is K's diagonal, s_f = rscale_f). Probe:
 /// t_a = A_pc,a^-1 s_a by the velocity block's own VelocityMG (<= 30 V-cycles to 1e-3, once per
 /// region and component). CutcellMG face weights (times the metric w_a):
 ///   omega_f = uk_f open_f max(t_f, s_f / A_ff)   ("darcy"),   uk_f open_f s_f / A_ff   ("simple");
@@ -46,16 +46,16 @@
 
 namespace peclet::flow::steady {
 
-// The Schur complement approximation (set_schur_approximation, T.3a.6): "darcy" = D_s^-1 + the
+// The Schur complement approximation (set_schur_approximation): "darcy" = D_s^-1 + the
 // V-cycle on the probed weights; "simple" = the same with tau = 1 (the probe skipped, the ablation).
 enum class SchurApproximation { darcy, simple };
 
-// The Schur inverse's FCG iterations k (set_schur_cycles): 1 = one V-cycle, at most 16 (T.3a.6).
+// The Schur inverse's FCG iterations k (set_schur_cycles): 1 = one V-cycle, at most 16.
 constexpr int kSchurCyclesMax = 16;
 
-// The arm, k and the pocket-deflation threshold theta (0 = off, T.3b) of the Schur block. The
-// defaults are SteadyStokes' (study A7 T.3b.7: theta = 0.1, k* = 8, the only admissible k of the
-// ladder); kSchurPlain is k = 1 without deflation (the test views' starting point).
+// The arm, k and the pocket-deflation threshold theta (0 = off) of the Schur block. The
+// defaults are SteadyStokes' (theta 0.1, k 8: of k = 1, 2, 4, 8 the only one within the iteration
+// bounds on all four test regions); kSchurPlain is k = 1 without deflation (the test views' starting point).
 struct SchurOptions {
   SchurApproximation arm = SchurApproximation::darcy;
   int cycles = 8;
@@ -63,11 +63,11 @@ struct SchurOptions {
 };
 inline constexpr SchurOptions kSchurPlain{SchurApproximation::darcy, 1, 0.0};
 
-// The probe solve (T.3a.3 (a)): VelocityMG V-cycles and the max|r|/max|b| stop.
+// The probe solve: VelocityMG V-cycles and the max|r|/max|b| stop.
 constexpr int kProbeCycles = 30;
 constexpr double kProbeTolerance = 1e-3;
 
-// kappa_pc = delta_pc / (mu sum_a w_a) of the velocity block's diagonal shift (T.3).
+// kappa_pc = delta_pc / (mu sum_a w_a) of the velocity block's diagonal shift.
 constexpr double kVelocityShift = 2e-6;
 
 using IndexConst = Kokkos::View<const long*, CCMem>;
@@ -131,7 +131,7 @@ struct SchurFaceInput {
   double rhoDt = 0.0;        // rho/dt, internal
 };
 
-// The Schur face weights of axis a on the inner cells (T.3a.3 (b)), 0 elsewhere:
+// The Schur face weights of axis a on the inner cells, 0 elsewhere:
 // uk open max(t, s/A_ff) with the probe, uk open s/A_ff without it.
 inline void schurFaceWeights(const BlockIndex& b, const SchurFaceInput& in, CCField wf) {
   const CCConst open = in.open, uk = in.uk, rs = in.rscale, t = in.t;
@@ -177,7 +177,7 @@ inline double maxSdf(const BlockIndex& b, CCConst sdf, CCConst pm) {
 
 }  // namespace detail
 
-// The Schur block's set-up record and test view (T.3a.6, _SteadyRegion.schur_weights).
+// The Schur block's set-up record and test view (_SteadyRegion.schur_weights).
 struct ProbeInfo {
   std::array<int, 3> cycles{0, 0, 0};          // V-cycles of each component's probe solve
   std::array<double, 3> residual{0.0, 0.0, 0.0};  // its max|r|/max|b| at exit (-1: skipped)
@@ -192,7 +192,7 @@ template <class Grid>
 class SteadyPreconditioner {
  public:
   // aliasStencils = false copies the fine stencil (setFineStencil) instead of aliasing it: the
-  // G-T3.8 reference; results are bitwise equal.
+  // copying reference; results are bitwise equal.
   SteadyPreconditioner(Solver<Grid>& solver, const SteadyRegion<Grid>& region,
                        bool aliasStencils = true, SchurOptions schur = {});
 
@@ -202,7 +202,7 @@ class SteadyPreconditioner {
   // k FCG iterations of the Schur inverse (1 <= k <= 16; k >= 2 allocates its scratch once).
   void setCycles(int k);
   int cycles() const { return cycles_; }
-  // Pocket deflation at threshold theta (T.3b; 0 = off; a change rebuilds it, collective). When
+  // Pocket deflation at threshold theta (0 = off; a change rebuilds it, collective). When
   // the build throws (a pocket group above the cap) the previous theta and deflation stay in use.
   void setDeflation(double theta);
   double deflation() const { return theta_; }
@@ -258,7 +258,7 @@ class SteadyPreconditioner {
   int cycles_ = 1;
   std::array<CCField, 5> fcg_;   // k >= 2: solveFCG's r, p, z, zp, Ap (g = 1)
   long innerIts_ = 0;
-  double theta_ = 0.0;  // pocket deflation (T.3b); 0 = off
+  double theta_ = 0.0;  // pocket deflation; 0 = off
   std::unique_ptr<PocketDeflation> defl_;
   CCField qc_, xc_;              // theta > 0: compact p input and output of Lambda_k
   IndexView p1_;                 // compact p entry -> g = 1 index
@@ -358,7 +358,7 @@ void SteadyPreconditioner<Grid>::setCycles(int k) {
   allocateScratch();
 }
 
-// T-3g's g = 1 FCG scratch, allocated once for k >= 2 without deflation.
+// FCG scratch (g = 1), allocated once for k >= 2 without deflation.
 template <class Grid>
 void SteadyPreconditioner<Grid>::allocateScratch() {
   if (cycles_ < 2 || theta_ > 0.0 || fcg_[0].extent(0) != 0)
@@ -381,7 +381,7 @@ void SteadyPreconditioner<Grid>::setDeflation(double theta) {
   allocateScratch();
 }
 
-// The pockets of T.3b.3 (a): w^S per axis (buildDiagonal's kernel), ghost filled, with D_s and
+// The pockets: w^S per axis (buildDiagonal's kernel), ghost filled, with D_s and
 // the kept omega fields. theta_ and defl_ change only once the new deflation stands.
 template <class Grid>
 void SteadyPreconditioner<Grid>::buildDeflation(double theta) {
@@ -455,7 +455,7 @@ void SteadyPreconditioner<Grid>::setupSchurMg() {
       });
 }
 
-// D_s = diag(-S_simple) on the compact p entries (T.3a.3 (c)): the tau = 1 face weights, ghost
+// D_s = diag(-S_simple) on the compact p entries: the tau = 1 face weights, ghost
 // filled, summed over each entry's two faces per axis with the metric w_a.
 template <class Grid>
 void SteadyPreconditioner<Grid>::buildDiagonal() {
@@ -476,7 +476,7 @@ void SteadyPreconditioner<Grid>::buildDiagonal() {
   }
 }
 
-// t_a = A_pc,a^-1 s_a in x_ (T.3a.3 (a)): the velocity block's own instance, from x = 0.
+// t_a = A_pc,a^-1 s_a in x_: the velocity block's own instance, from x = 0.
 template <class Grid>
 void SteadyPreconditioner<Grid>::probe(int a) {
   const auto& acc = r_.access();
@@ -612,7 +612,7 @@ void SteadyPreconditioner<Grid>::schurBlock(CCConst v, CCField z) {
       KOKKOS_LAMBDA(long k) { z(o3 + k) += px(p1(k)); });
 }
 
-// px = Lambda_k(pr) from px = 0 (T.3a.3 (d)): one V-cycle, or exactly k FCG iterations with the
+// px = Lambda_k(pr) from px = 0: one V-cycle, or exactly k FCG iterations with the
 // V-cycle defaults (rtol 1e-30: no stop decision, so the map is fixed). pr is scratch.
 template <class Grid>
 void SteadyPreconditioner<Grid>::schurInverse(CCField px, CCField pr) {
@@ -633,7 +633,7 @@ void SteadyPreconditioner<Grid>::schurInverse(CCField px, CCField pr) {
         "non-finite recurrence scalar");
 }
 
-// px = Lambda_k(pr) with pocket deflation (T.3b.2 items 5-6) on the compact p entries of the
+// px = Lambda_k(pr) with pocket deflation on the compact p entries of the
 // g = 1 fields; pr is scratch.
 template <class Grid>
 void SteadyPreconditioner<Grid>::deflatedInverse(CCField px, CCField pr) {

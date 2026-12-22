@@ -531,7 +531,7 @@ if(PECLET_FLOW_BUILD_TESTS)
            WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
   set_tests_properties(steady_residual PROPERTIES ENVIRONMENT "${_flow_py_env}"
                        LABELS verify SKIP_RETURN_CODE 77 TIMEOUT 3600)
-  # SteadyStokes (study A7 T-3): the region solve = spsolve on the probed K, two regions in one
+  # SteadyStokes: the region solve = spsolve on the probed K, two regions in one
   # mask, rerun bitwise, refusals, the aliased velocity stencil bitwise to the copied one.
   add_test(NAME steady_stokes
            COMMAND ${Python_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/python/test_steady_stokes.py

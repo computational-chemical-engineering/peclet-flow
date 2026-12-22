@@ -153,7 +153,7 @@ void AndersonAccelerator<Grid>::step(bool accelerate) {
         "rebalance since construction); construct a new accelerator");
   // §4.3 step 0, the signature half: a parameter change is a new map (dt, rho, mu, F, and since
   // review R5 the advection settings, so staggered set_advection between calls resets too), and
-  // since WO-F1 the static cell force fields: a write between calls is a new map, like a new F.
+  // the static cell force fields: a write between calls is a new map, like a new F.
   if (core_.status() == Core::Status::Active &&
       (ms.signature != sig_ || ms.forceFingerprint != forceFp_)) {
     core_.invalidate();

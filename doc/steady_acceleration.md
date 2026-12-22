@@ -368,7 +368,7 @@ only and loses P.
 **D10. Scope.**
 - Supported: staggered `Solver`, and `SolverColocated` with the fluid-only `"ghost"` scheme. Stokes
   or finite Re, periodic or domain BCs. Static per-cell force fields `force_x|y|z` (amended
-  2026-12, WO-F1 of study A7): written before the march and rewritten by nothing during it, they
+  2026-12): written before the march and rewritten by nothing during it, they
   are a constant RHS beside the uniform body force (`buildRhsForced` reads `f_c + ½(f(i) + f(i−s))`),
   so the map keeps the fixed-point structure; `step()` fills their ghosts every step.
 - Refused, with a named error: gauge-exact, plain and embed collocated schemes; VoF; phase change;
@@ -1009,7 +1009,7 @@ Each refusal throws with its own message:
 6. Variable ρ or μ (any property closure or `rho`/`mu` field).
 7. A `drag_beta` field.
 8. A closure (`set_property_model` / `set_property_table`) whose target is `force_x|y|z` (the
-   static fields themselves are allowed since WO-F1, D10).
+   static fields themselves are allowed since 2026-12, D10).
 9. Moving scene instances.
 10. `set_superficial_velocity`.
 11. Pressure warm start on (register: "set_pressure_warmstart(True) diverges on the steady Stokes
