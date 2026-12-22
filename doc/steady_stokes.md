@@ -54,12 +54,15 @@ right-hand side is accepted at that floor: `converged` is then true and `rtol_me
 ## Limits
 
 - **Scope:** staggered `Solver`, `set_solid(..., cutcell_pressure=True)` or `set_pressure_geometry`, no advection, one phase, constant density and viscosity,
-  a periodic box, static geometry. Anything else raises and names the reason.
+  a periodic box, static geometry (after `set_instance_transform` call `rebuild_geometry()` first), and static cell forces: a force that a property
+  model or table writes (`set_property_model`, `set_property_table`) is evaluated by `step()` only and is refused. Anything else raises and names the reason.
 - **After any change** of density, viscosity, dt, geometry, wall slip or partition, `solve` raises until `set_region` is called again.
 - **Components held at very different pressures.** One common pressure is subtracted from the input, and the tolerance of a component refers to what is
   left. With two separate regions, one driven 1e-6 times as hard and held at another pressure, the weak one had a relative velocity error of
   1.3e-6 at a reported residual of 8e-12. Hold weakly driven components at equal pressures, or solve them separately.
-- **The Solver's fields are overwritten.** After `solve` they are 0 on the held entries: use the returned arrays, not `get_u()`.
+- **The Solver's fields are overwritten; use the returned arrays.** After `solve`, `get_u()`, `get_v()`, `get_w()` hold the solution on the unknowns and 0 on every
+  held entry, so they equal the returned arrays only when every held velocity is zero, as for the whole box from zero input. `get_p()` holds the solution minus
+  the mean input pressure over the gauge cells, and 0 on held entries and gauge cells.
 - **Stepping on from a solution.** Write it back first: `s.set_field("u", u * s.unit_scales["velocity_to_internal"][0])`, the same for `v`, `w`, and `p` with
   `"pressure_to_internal"`. Where the pore space has several unconnected components, the MG-PCG pressure solve of `step()` (the single-rank default) can then report
   "did not converge" and disturb the solution, because its right-hand side is round-off. This is an open defect of `step()`, not of the solution.

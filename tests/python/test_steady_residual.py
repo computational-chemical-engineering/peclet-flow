@@ -10,7 +10,7 @@ cell force) and the continuity residual on every cell (the projection's divergen
      a pressure mode p = cos(k x): r_u(i) = p(i) - p(i-1) (the MAC face gradient), r_c = 0;
      a velocity mode: r_c(i) = u(i+1) - u(i); the forcing: r(0) = -(f + face mean of the cell force);
   2. affine: |r(z1+z2) - r(z1) - r(z2) + r(0)| / |r(z1)| <= 1e-14 on random fields (cut-cell sphere);
-  3. inert: steps with steady_residual calls in between (also before the first step) are bitwise
+  3. inert when no mode or wall velocity was left over: steps with steady_residual calls in between (also before the first step) are bitwise
      equal to steps without;
   4. fixed point: at the steady state of march_to_steady, max|r_u|/max|b_u| <= 1e-7 and
      max|r_c|/max|u| <= 1e-9 (internal units, h = 1), while a perturbed state is far from zero;

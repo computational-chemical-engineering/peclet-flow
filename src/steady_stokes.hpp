@@ -23,8 +23,10 @@
 /// held input pressure over the gauge cells of all components from every input pressure before b
 /// is formed and adds it back to the solved pressures; held values are returned as given.
 ///
-/// solve() overwrites the Solver's live fields (u, v, w, p, u^n and the predictor's work arrays):
-/// set the state again before stepping. It refuses by name when rho, mu, dt, the geometry, the wall
+/// solve() overwrites the Solver's live fields (u, v, w, p, u^n and the predictor's work arrays).
+/// Afterwards u, v, w hold the solution on the unknowns and 0 on every held entry; p holds the
+/// solution minus p0 on the unknowns and 0 on held entries and gauges; u^n is not updated. Set the
+/// state again before stepping. It refuses by name when rho, mu, dt, the geometry, the wall
 /// closure or the partition changed since set_region. Collective under MPI.
 #ifndef PECLET_FLOW_STEADY_STOKES_HPP
 #define PECLET_FLOW_STEADY_STOKES_HPP

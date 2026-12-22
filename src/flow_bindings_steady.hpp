@@ -358,9 +358,11 @@ inline void bindDiagnosticsSteady(C& cls) {
       "pressure gradient, minus the body and cell force currently set, rows scaled as the solver "
       "scales them; 0 on a pinned (solid) face. r_c: the projection's divergence on every cell. "
       "Affine in z; at a steady state of the march both vanish. Calls the step's own kernels; "
-      "every field it writes is restored; the momentum stencil is rebuilt from the present "
-      "settings, which changes the next step only if a mode switched off earlier had left its "
-      "stencil in place. Scope: the staggered Solver, cut-cell "
+      "every field it writes is restored. The momentum stencil and the wall velocity are rebuilt "
+      "from the present settings; so a call changes the next steps when a mode switched off "
+      "earlier (implicit advection, variable viscosity or density, porous continuity) or a "
+      "stopped wall had left its own in place, and leaves them bitwise unchanged otherwise. Scope: "
+      "the staggered Solver, cut-cell "
       "pressure, Stokes (set_advection(False)), single phase, constant rho and mu, a periodic "
       "box, static geometry, incremental pressure; the rest raises by name. Collective under "
       "MPI.");
@@ -465,8 +467,13 @@ inline void bind_steady_stokes_solve(nb::class_<BoundSteadyStokes<Grid>>& cls) {
           "given. The input on the unknowns is ignored (no initial guess). The held velocities "
           "must "
           "have zero net flux through each component to rtol, else result.reason is 'inconsistent' "
-          "and the input comes back. Overwrites the Solver's live fields, which are NOT the "
-          "solution afterwards (0 on held entries). Raises if rho, mu, dt, the geometry, the wall "
+          "and the input comes back. Overwrites the Solver's live fields: afterwards u, v, w "
+          "are the solution on the unknowns and 0 on every held entry, and p there is the solution "
+          "minus the mean input pressure over the gauge cells, 0 on held entries and gauge cells. "
+          "So get_u() is the returned u "
+          "only when every held velocity is 0 (the whole box from zero input); use the returned "
+          "arrays, and write them back before stepping on. Raises if rho, mu, dt, the geometry, "
+          "the wall "
           "closure or the partition changed since set_region. Collective under MPI.");
 }
 
