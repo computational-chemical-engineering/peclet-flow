@@ -468,7 +468,7 @@ ablations on `s.diagnostics`. Ref §9; rung record `doc/history/vof_workorders*.
 ## Cut-cell scalar transport (`add_scalar(..., cutcell=True)`)
 
 Opt-in per scalar, landed on main 2026-10-04. Contract
-[`doc/scalar_ibm_design.md`](doc/scalar_ibm_design.md) (Amendments A1–A3, open questions §13); numbers and rulings (D-WO*) in `doc/scalar_ibm_log.md`; state
+[`doc/scalar_ibm_design.md`](doc/scalar_ibm_design.md) (Amendments A1–A4, open questions §13); numbers and rulings (D-WO*) in `doc/scalar_ibm_log.md`; state
 `doc/scalar_ibm_STATE.md`; the full user-facing summary (method, setters, refusals, traps) is ref
 §10. Legacy scalars are untouched (dispatch on the first line of the `advanceScalars` loop; the 12
 state hashes are the gate). Second order for every BC, Robin number and conjugate contrast (G1–G8).
@@ -480,7 +480,8 @@ state hashes are the gate). Second order for every BC, Robin number and conjugat
 - **Traps:** Koren bounded only at Courant ≤ ½; steady backflow through `'outflow'` enters at c_i —
   give the fluid an `'inflow'` face; unknowns follow the snapped apertures, not κ; the iteration count
   measures the MG table — **gate and benchmark on boxes with factors of two**; MPI parity gated at
-  rtol 1e-13, Koren at 1e-7; steady advection is FOU, Pe_h ≤ 10; contacts/sub-cell gaps unresolved.
+  rtol 1e-13, Koren at 1e-7; steady advection is FOU, Pe_h ≤ 10; contacts/sub-cell gaps unresolved;
+  a sample within 1e-9 h of the wall is solid (A4, scalar geometry only); no solids one cell thick with flow.
 - **Do not reverse** (register `../docs/decisions/flow.md`, cut-cell scalar entries of 2026-10-04): a
   short or κ-dependent probe; unit storage; the series-resistance / GFM wall flux; coarse wall terms at
   the level's own probe distance or Galerkin RAP; a symmetric surrogate for steady advection; a

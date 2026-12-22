@@ -367,7 +367,8 @@ not cure the Dirichlet case. (c) *Shifting the whole wall by a fixed distance.* 
 thick whose walls lie up to 1e-9 h inside its own cell, the flow leaks through the plate (that is a defect of the flow
 geometry, and it does the same at larger offsets) while the scalar's plate cell is no unknown. The guard of `faceFluxes` drops the flux,
 c = 1 is not preserved next to the plate, the total mass is. Before this amendment the band of this mismatch was about 1e-14 h.
-Solids one cell thick are not supported for scalars with flow. Two cells and more have no such path.
+Solids one cell thick are not supported for scalars with flow. Two cells and more have no such path. The census key
+`guarded_flux` measures the dropped flux and warns once above 1e-6 of the largest face flux.
 Gate: ctests `scalar_cutcell_face_walls`, `scalar_cutcell_face_walls_np{2,4}`.
 
 ### 2.3 Snapping and the operator's area vector (D5)
@@ -1444,7 +1445,7 @@ Both `Solver` and `SolverColocated`. Names were checked against `../../docs/NAMI
 
 | member | returns |
 |---|---|
-| `scalar_census(name)` | dict: `num_unknowns`, `num_solid_unknowns`, `num_cut_cells`, `num_facets`, `num_two_sided`, `num_thin_solid`, `num_sealed`, `sealed_volume`, `probe_rungs` (fluid/solid R0, R1a, R1b, R2), `num_small_cells`, `num_implicit_faces`, `bulk_courant`, `krylov_iterations`, `krylov_residual`, `krylov_converged`, `num_mg_levels`, `steady_incompatibility` |
+| `scalar_census(name)` | dict: `num_unknowns`, `num_solid_unknowns`, `num_cut_cells`, `num_facets`, `num_two_sided`, `num_thin_solid`, `num_sealed`, `sealed_volume`, `probe_rungs` (fluid/solid R0, R1a, R1b, R2), `inactive_facet_area` (wall area the operator drops, physical; A4), `num_small_cells`, `num_implicit_faces`, `num_guarded_flux_faces`, `guarded_flux` (the flux dropped on those faces over the largest face flux; A4), `bulk_courant`, `krylov_iterations`, `krylov_residual`, `krylov_converged`, `num_mg_levels`, `steady_incompatibility` |
 | `scalar_budget(name)` | dict over the last advance: `mass`, `mass_solid`, `d_mass`, `wall_in`, `boundary_in`, `source_in`, `defect` (= Δt Σ r V) and `identity_error` (the round-off residual of the identity in §1.6.1). It is computed on request from the stored state, so it costs nothing per step. |
 | `scalar_facets(name)` | dict of arrays per facet: `centroid` (physical coordinates), `normal`, `area`, `instance`, `wall_value`, `flux` (q_in per area, physical), `probe_rung`. `wall_value` is c_Γ from the elimination: Robin (D u_p + k s g)/(D + k s); Dirichlet g; Neumann u_p + q s/D; conjugate ψ_Γf. These are local Nu/Sh maps (1st-order L∞ in the gradient, §13 Q10). |
 | `scalar_geometry(name)` | dict: `kappa`, `aperture_x/y/z` (snapped), `unknown`, plus `kappa_solid` and `solid_unknown` if conjugate. F-order arrays. |
@@ -1464,7 +1465,10 @@ Both `Solver` and `SolverColocated`. Names were checked against `../../docs/NAMI
 - **Resolution warnings** (printed once per scalar, stderr, at the first build):
   - `num_thin_solid > 0` (a solid thinner than about a cell; one fluid DOF spans both sides);
   - R2 rungs > 1 % of facets;
-  - `num_sealed > 0` with sealed_volume > 1e-6 of the fluid volume.
+  - `num_sealed > 0` with sealed_volume > 1e-6 of the fluid volume;
+  - `inactive_facet_area` > 0: immersed wall that carries no flux (Amendment A4).
+- **Dropped advective flux** (once per scalar, any advance): `guarded_flux` > 1e-6. The flow enters cells the scalar
+  treats as solid; the usual cause is a solid one cell thick (Amendment A4).
 - **Optional post-processor (not in this package):** a 2nd-order local wall gradient from a quadratic
   normal stencil (Schwartz 2006, the J–C normal-line quadratic). The 2-D prototype found it erratic
   as an *operator*. As a diagnostic it is harmless.

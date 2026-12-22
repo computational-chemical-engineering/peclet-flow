@@ -9,8 +9,9 @@ cell to the other side, to a cell without fluid (every wall type: dropped). Sile
   shapes    a box, and a cylinder with flat ends along each axis, faces on cell faces, all sizes changed by the
             offsets; equal to the body changed by +1e-6 or -1e-6 cell (walls never lost there), relative 1e-5
   grids     np 1: the 29 grids n = 8 ... 120 of a slab from 1/4 to 3/4, distance from s.cell_centers(), 2 origins
-  carrier   np 1: c = 1 stays 1 to 1e-12 in a flow past a box and a two-cell plate at the offsets. INFO, not gated: a
-            plate of ONE cell, through which the flow itself leaks (see doc/scalar_ibm_design.md, A4)
+  carrier   np 1: c = 1 stays 1 to 1e-12 in a flow past a box and a two-cell plate at the offsets, and the
+            flux dropped at the walls stays below 1e-6 of the largest. A plate of ONE cell, through which the flow
+            itself leaks (doc/scalar_ibm_design.md, A4), is not kept uniform: gated is that the census says so
 Run: python test_scalar_cutcell_face_walls.py; mpirun --bind-to none -np 4 python test_scalar_cutcell_face_walls.py
 """
 import sys
@@ -154,9 +155,12 @@ def check_carrier(pf, fail):
             u = np.asarray(s.diagnostics.scalar_geometry("c")["unknown"]) > 0.5
             e = float(np.max(np.abs(np.asarray(s.get_field("c"))[u] - 1.0)))
             worst = max(worst, e)
-            if gated and not e <= 1e-12:
-                fail(f"carrier {name} offset {d:+.0e}: |c - 1| = {e:.1e}")
-        out.append(f"{name} {worst:.1e}{'' if gated else ' (INFO, not gated)'}")
+            dropped = s.diagnostics.scalar_census("c")["guarded_flux"]
+            if gated and not (e <= 1e-12 and dropped <= 1e-6):
+                fail(f"carrier {name} offset {d:+.0e}: |c - 1| = {e:.1e}, dropped flux {dropped:.1e}")
+            if not gated and (e > 1e-12) != (dropped > 1e-6):
+                fail(f"carrier {name} offset {d:+.0e}: |c - 1| = {e:.1e}, but the census says {dropped:.1e}")
+        out.append(f"{name} {worst:.1e}{'' if gated else ' (not supported; reported by the census)'}")
     return "; ".join(out)
 
 

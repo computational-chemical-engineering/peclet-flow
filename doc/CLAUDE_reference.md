@@ -476,7 +476,7 @@ The rung-by-rung record — every work order, gate number and refuted hypothesis
 *The full user-facing summary: method, files, supported setters, refusals, traps, do-not-reverse, open.*
 
 An opt-in per scalar (landed on main 2026-10-04). The contract is
-[`doc/scalar_ibm_design.md`](scalar_ibm_design.md), with Amendments A1–A3 and the open
+[`doc/scalar_ibm_design.md`](scalar_ibm_design.md), with Amendments A1–A4 and the open
 questions in §13; every measured number and every ruling (D-WO*) is in
 [`doc/scalar_ibm_log.md`](scalar_ibm_log.md). Legacy scalars are untouched: the dispatch is the
 first line of the `advanceScalars` loop, and the 12 state hashes are the gate.
@@ -546,6 +546,19 @@ first line of the `advanceScalars` loop, and the 12 state hashes are the gate.
     - Both sealed volumes are in the census (`sealed_volume`, `sealed_solid_volume`). A fluid one
       above 1e-6 of the fluid volume prints a warning.
     - Non-unknowns read exactly 0 (NaN in `get_scalar_solid`) and are re-zeroed every advance.
+  - **Walls on cell faces (Amendment A4).** Up to flow 1.4.0 an immersed wall within about 1e-14 of a cell of a plane
+    of cell faces carried no flux, without a message: conjugate walls always, the other types on one side.
+    Any grid whose spacing divides the body's size is exposed. *Check an old run:* sum the area of the facets with
+    `scalar_facets()['flux'] == 0` exactly; it must be 0 (not for an insulating wall, where a lost facet does no harm).
+    *Avoid it there:* move the body, or the
+    origin, by 1e-6 of a cell. Now a sample within 1e-9 h of the wall is solid, and `inactive_facet_area` in the
+    census must be 0 (it warns once).
+  - **Solids one cell thick are not supported for scalars with flow.** The flow leaks through a one-cell plate whose
+    walls do not reach past its faces; within 1e-9 h of them the scalar also drops that flux and c = 1 is not preserved next to the plate
+    (the total mass is). Use two cells or more; census `guarded_flux` warns once above 1e-6.
+  - **A rebalance with a scene and conjugate bodies** (up to 1.4.0): every uncut solid cell took the material of body 0, silently.
+    There, call
+    `rebuild_geometry()` after every rebalance (it keeps u, v, w and p).
   - **The iteration count measures the MG level table.** An axis coarsens only while it stays even,
     so an odd or 2-poor box gives a shallow table: G5b at n = 77 takes 78 iterations, at n = 80 six.
     Gate and benchmark on boxes with factors of two (D-WO4-1;

@@ -241,6 +241,7 @@ inline void bindDiagnosticsScalar(C& cls) {
         if (st.conj)
           rungs["solid"] = nb::make_tuple(st.solidRungs[0], st.solidRungs[1], st.solidRungs[2],
                                           st.solidRungs[3]);
+        d["inactive_facet_area"] = st.inactiveFacetArea;
         d["krylov_iterations"] = st.iterations;
         d["krylov_residual"] = st.residual;
         d["krylov_converged"] = st.converged;
@@ -250,6 +251,7 @@ inline void bindDiagnosticsScalar(C& cls) {
         d["num_implicit_faces"] = st.numImplicitFaces;
         d["num_flux_faces"] = st.numFluxFaces;
         d["num_guarded_flux_faces"] = st.numGuardedFaces;
+        d["guarded_flux"] = st.guardedFlux;
         d["num_backflow_faces"] = st.numBackflowFaces;
         d["bulk_courant"] = st.bulkCourant;
         d["max_cell_peclet"] = st.maxCellPeclet;
@@ -267,13 +269,18 @@ inline void bindDiagnosticsScalar(C& cls) {
       "/ "
       "'sealed_solid_volume' (physical: the conjugate solid kappa_s V, and its part in cells "
       "that are not solid unknowns -- kappa_s > 0 with no open solid face and no conjugate "
-      "facet, ruling D-WO7-1). The advection part "
+      "facet, ruling D-WO7-1), 'inactive_facet_area' (physical: the immersed wall the operator "
+      "drops because its cell is not an unknown of the phases it couples; not 0 warns once). The "
+      "advection part "
       "(design §6.3, the last advance or steady solve): 'num_small_cells' (cut cells whose "
       "explicit outflow would exceed the bulk's), 'num_implicit_faces' / 'num_flux_faces' "
       "(faces carrying flux that took implicit upwind / all faces carrying flux; steady: all "
       "implicit), 'bulk_courant' (C_bulk: max over full cells of dt Out/V; 0 steady), "
       "'num_guarded_flux_faces' (faces with projection flux toward a cell that is not a fluid "
-      "unknown, whose flux the operator drops), 'num_backflow_faces' (rows of an 'outflow' "
+      "unknown, whose flux the operator drops), 'guarded_flux' (the sum of |flux| over those "
+      "faces relative to the largest face flux; above 1e-6 it warns once, the usual cause being a "
+      "solid one cell thick, through which the flow leaks), 'num_backflow_faces' (rows of an "
+      "'outflow' "
       "domain face whose flux enters the domain: their inflow takes the zero-gradient value; "
       "a steady solve warns once), 'max_cell_peclet' (the largest "
       "aperture-weighted face Peclet number |u_a| a h_a / D over the interior faces; the "

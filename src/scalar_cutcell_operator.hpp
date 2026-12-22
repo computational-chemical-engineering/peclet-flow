@@ -97,6 +97,11 @@ struct ScalarCutState {
   /// The geometry version whose §9 resolution warnings were issued (WO-8: once per scalar and
   /// geometry; a rebuilt geometry warns again, review finding 7). -1: none yet.
   long warnedGeometryVersion = -1;
+  /// Census `inactive_facet_area` (physical, all ranks): the area of the facets the operator drops
+  /// because their cell is not an unknown of every phase they couple; what it was counted for.
+  double inactiveFacetArea = 0.0;
+  long inactiveVersion = -1;
+  std::vector<char> inactiveKey;
   bool warnedKoren = false;  ///< the koren-above-bulk-Courant-1/2 warning was issued (once)
   // persistent device tables, refilled every advance (review finding 7: no per-advance allocation):
   // the wall table (sco::WallTable) and the conjugate material table (sco::MaterialTable)
@@ -122,11 +127,14 @@ struct ScalarCutState {
   double maxCellPeclet = 0.0;  ///< census `max_cell_peclet` (A2): max |phi_a| / (Lam' w_a)
   bool openFace[6] = {false, false, false, false, false, false};  ///< open face rows built (WO-5b)
   bool openInflow[6] = {false, false, false, false, false, false};  ///< ... and it is an inflow
-  bool advecting = false;       ///< some face carried flux: else every advection kernel was skipped
-  long numSmall = 0;            ///< census `num_small_cells`
-  long numImplicitFaces = 0;    ///< census `num_implicit_faces` (faces carrying flux, implicit)
-  long numFluxFaces = 0;        ///< faces carrying flux (the implicit fraction's denominator)
-  long numGuardedFaces = 0;     ///< faces whose projection flux the guard zeroed (a no-op reading)
+  bool advecting = false;     ///< some face carried flux: else every advection kernel was skipped
+  long numSmall = 0;          ///< census `num_small_cells`
+  long numImplicitFaces = 0;  ///< census `num_implicit_faces` (faces carrying flux, implicit)
+  long numFluxFaces = 0;      ///< faces carrying flux (the implicit fraction's denominator)
+  long numGuardedFaces = 0;   ///< faces whose projection flux the guard zeroed (a no-op reading)
+  /// Census `guarded_flux`: the sum of |phi| the guard zeroed over the largest face flux |phi|
+  double guardedFlux = 0.0;
+  bool warnedGuarded = false;   ///< the dropped-flux warning was issued (once per scalar)
   long numBackflowFaces = 0;    ///< census `num_backflow_faces`: outflow-face rows with F_out < 0
   bool warnedBackflow = false;  ///< the steady backflow warning was issued (once per scalar)
   bool warnedBottom = false;    ///< the ScalarMG shallow-bottom warning was issued (once)
@@ -655,27 +663,31 @@ inline void faceFluxes(CCField phi, CCConst vel, CCConst open, CCConst unk, int 
       });
 }
 
-/// (faces carrying flux, faces whose nonzero open * vel the guard zeroed) over the low faces of the
-/// inner cells (each interior face exactly once over all ranks; a non-periodic high domain face is
-/// not counted).
+/// (faces carrying flux, faces whose nonzero open * vel the guard zeroed, the sum of |open * vel|
+/// over the latter) over the low faces of the inner cells (each interior face exactly once over all
+/// ranks; a non-periodic high domain face is not counted).
 inline void faceFluxCountsLocal(CCConst phi, CCConst vel, CCConst open, int a, C3 e, int g,
-                                long& nFlux, long& nGuarded) {
+                                long& nFlux, long& nGuarded, double& guarded) {
   (void)a;
   CCExec space;
   long n1 = 0, n2 = 0;
+  double f2 = 0.0;
   Kokkos::parallel_reduce(
       "peclet::flow::sco_flux_counts",
       MDRange3<CCExec>(space, {g, g, g}, {e.x - g, e.y - g, e.z - g}),
-      KOKKOS_LAMBDA(int x, int y, int z, long& p1, long& p2) {
+      KOKKOS_LAMBDA(int x, int y, int z, long& p1, long& p2, double& pf) {
         const long i = (long)x + (long)y * e.x + (long)z * (long)e.x * e.y;
-        if (phi(i) != 0.0)
+        if (phi(i) != 0.0) {
           ++p1;
-        else if (open(i) * vel(i) != 0.0)
+        } else if (open(i) * vel(i) != 0.0) {
           ++p2;
+          pf += Kokkos::fabs(open(i) * vel(i));
+        }
       },
-      n1, n2);
+      n1, n2, f2);
   nFlux = n1;
   nGuarded = n2;
+  guarded = f2;
 }
 
 /// max |phi| over the low faces of the inner cells (0: no advection this step).
@@ -1300,6 +1312,26 @@ inline void meanFluxLocal(CCConst th, CCConst kappa, CCConst unk, CCConst sax, C
   adv[0] = a0;
   adv[1] = a1;
   adv[2] = a2;
+}
+
+/// Sum of alpha over the facets the operator drops on this rank: the cell is not a fluid unknown,
+/// or the facet is conjugate (`conjF`, `sunk`, read when `conj`) and the cell is not a solid
+/// unknown.
+inline double inactiveFacetAlphaLocal(const scg::ScalarFacetOverlay& fo, CCConst unk, bool conj,
+                                      Kokkos::View<const std::uint8_t*, CCMem> conjF,
+                                      CCConst sunk) {
+  auto fcell = fo.cell;
+  auto falpha = fo.alpha;
+  double sum = 0.0;
+  Kokkos::parallel_reduce(
+      "peclet::flow::sco_inactive_facets", Kokkos::RangePolicy<CCExec>(0, fo.n),
+      KOKKOS_LAMBDA(const long f, double& acc) {
+        const long i = fcell(f);
+        if (!(unk(i) > 0.5) || (conj && conjF(f) != 0 && !(sunk(i) > 0.5)))
+          acc += falpha(f);
+      },
+      sum);
+  return sum;
 }
 
 // ---- conjugate transport (WO-7; §1.1, §1.3, §1.4, §2.7, §3.4, §4) -------------------------------

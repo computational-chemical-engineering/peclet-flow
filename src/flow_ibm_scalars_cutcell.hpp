@@ -816,6 +816,7 @@ inline CutContext cutContext(C3 e, int g, std::size_t n, const scg::ScalarCutGeo
 /// largest face speed of the projection.
 struct FaceFluxCounts {
   long flux = 0, guarded = 0;
+  double guardedFlux = 0.0;  ///< sum of |open * vel| over the guarded faces
   double vmax = 0.0;
 };
 
@@ -841,10 +842,12 @@ inline FaceFluxCounts faceFluxPass(Solver<Grid>& s, ScalarField& sc, bool steady
       if (openHere[2 * a + side])
         sco::openFaceFluxes(st.phi[a], CCConst(openFlux[2 * a + side]), unk, a, side, e, g);
     long n1 = 0, n2 = 0;
-    sco::faceFluxCountsLocal(CCConst(st.phi[a]), CCConst(ff.vel), CCConst(ff.open), a, e, g, n1,
-                             n2);
+    double f2 = 0.0;
+    sco::faceFluxCountsLocal(CCConst(st.phi[a]), CCConst(ff.vel), CCConst(ff.open), a, e, g, n1, n2,
+                             f2);
     fc.flux += n1;
     fc.guarded += n2;
+    fc.guardedFlux += f2;
   }
   return fc;
 }
@@ -913,6 +916,7 @@ inline void resetAdvectionCensus(ScalarCutState& st) {
   st.bulkCourant = 0.0;
   st.numFluxFaces = 0;
   st.numGuardedFaces = 0;
+  st.guardedFlux = 0.0;
   st.numBackflowFaces = 0;
 }
 
@@ -1007,6 +1011,36 @@ inline void countAdvection(ScalarField& sc, bool steady, const bool openHere[6],
   st.numFluxFaces = cnt[2];
   st.numGuardedFaces = cnt[3];
   st.numBackflowFaces = cnt[4];
+}
+
+/// The size of the flux the guard dropped, relative to the largest face flux `phiMax` (all ranks),
+/// and one warning above 1e-6: the flow then enters cells that are no fluid unknown, so a uniform
+/// field does not stay uniform there (Amendment A4: a solid one cell thick).
+template <class Grid>
+inline void measureGuardedFlux(const Solver<Grid>& s, ScalarField& sc, double dropped,
+                               double phiMax, const CutContext& cx) {
+  ScalarCutState& st = *sc.cut;
+#ifdef PECLET_FLOW_MPI
+  if (cx.distributed) {
+    double o = 0.0;
+    MPI_Allreduce(&dropped, &o, 1, MPI_DOUBLE, MPI_SUM, cx.comm);
+    dropped = o;
+  }
+#endif
+  (void)cx;
+  st.guardedFlux = dropped / phiMax;
+  if (st.guardedFlux > 1e-6 && !st.warnedGuarded) {
+    st.warnedGuarded = true;
+    if (s.scalarRootRank())
+      std::fprintf(
+          stderr,
+          "peclet.flow: cut-cell scalar '%s': the flow carries %.2e of the largest face "
+          "flux into %ld face(s) of cells the scalar treats as solid; the scalar drops it, "
+          "so concentrations next to them are wrong (total mass is kept). Usual cause: a "
+          "solid one cell thick, through which the flow leaks; resolve it with two cells "
+          "or more (diagnostics.scalar_census 'guarded_flux', printed once)\n",
+          sc.name.c_str(), st.guardedFlux, st.numGuardedFaces);
+  }
 }
 
 /// Review finding 2a (ruling D-WOR-2a): A2 requires an implicit backflow row to be reported. Such
@@ -1795,6 +1829,7 @@ void Solver<Grid>::scalarCutAdvection(ScalarField& sc, bool steady) {
   else
     scd::classifySmallCells(*this, sc, gm, dt_, cx);
   scd::countAdvection(sc, steady, openHere, fc, cx);
+  scd::measureGuardedFlux(*this, sc, fc.guardedFlux, mx[0], cx);
   scd::warnBackflow(*this, sc, steady);
 }
 
@@ -1848,6 +1883,7 @@ void Solver<Grid>::scalarCutAssembleSolve(ScalarField& sc, bool steady) {
     mt = scalarMaterialTable(sc, conjB);
     ensureScalarSolidRecord(sc, conjB);
   }
+  countInactiveFacets(sc);
   scalarCutWarnings(sc);
   scd::rightHandSide(sc, gm, cx);
   // Dirichlet domain faces (§1.4): fold 2 Lam w_a a_bf into the diagonal and the rhs
@@ -1928,6 +1964,27 @@ bool Solver<Grid>::scalarRootRank() const {
 }
 
 template <class Grid>
+void Solver<Grid>::countInactiveFacets(ScalarField& sc) {
+  ScalarCutState& st = *sc.cut;
+  const std::vector<char> key = st.conj ? st.solidKey : std::vector<char>();
+  if (st.inactiveVersion == scg_.version && st.inactiveKey == key)
+    return;
+  double a = sco::inactiveFacetAlphaLocal(scg_.fac, CCConst(scg_.unknown), st.conj,
+                                          Kokkos::View<const std::uint8_t*, CCMem>(st.conjF),
+                                          CCConst(st.sunk));
+#ifdef PECLET_FLOW_MPI
+  if (distributed_) {
+    double o = 0.0;
+    MPI_Allreduce(&a, &o, 1, MPI_DOUBLE, MPI_SUM, comm_);
+    a = o;
+  }
+#endif
+  st.inactiveFacetArea = a * u_.vol * u_.areaToPhys();
+  st.inactiveVersion = scg_.version;
+  st.inactiveKey = key;
+}
+
+template <class Grid>
 void Solver<Grid>::scalarCutWarnings(ScalarField& sc) {
   ScalarCutState& st = *sc.cut;
   if (st.warnedGeometryVersion == scg_.version)
@@ -1972,6 +2029,12 @@ void Solver<Grid>::scalarCutWarnings(ScalarField& sc) {
                  "faces, not unknowns) hold %.2e of the fluid volume, more than 1e-6 "
                  "(diagnostics.scalar_census 'num_sealed' / 'sealed_volume', printed once)\n",
                  nm, c.numSealed, c.fluidVolume > 0.0 ? c.sealedVolume / c.fluidVolume : 0.0);
+  if (st.inactiveFacetArea > 0.0)
+    std::fprintf(stderr,
+                 "peclet.flow: cut-cell scalar '%s': immersed wall of area %.3e carries no flux: "
+                 "its cells are not unknowns of both sides (diagnostics.scalar_census "
+                 "'inactive_facet_area', printed once)\n",
+                 nm, st.inactiveFacetArea);
 }
 
 template <class Grid>
