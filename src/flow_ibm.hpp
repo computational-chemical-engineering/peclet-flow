@@ -1230,6 +1230,12 @@ class Solver {
 
 
   void setSolidBuildOpenness();
+  void bridgeOpenness();  // the cut-cell openness onto the rails (g=1) of the pressure operator
+
+  /// Leave the ghost projection. After the geometry this also takes its BINARY openness out of the
+  /// pressure operator: the cut-cell openness goes back onto the rails, and the next projection
+  /// rebuilds the operator from them.
+  void dropGhostProjection();
 
   /// Reject geometry that seals fluid cells against a prescribed INFLOW face off from the rest of
   /// the domain -- an inconsistent pressure row that no solve can satisfy. SCALING_ISSUES #3.
@@ -5355,7 +5361,8 @@ class Solver {
   // read by stepStencils, which then rebuilds it. No mode setter has to remember it.
   bool momStencilNonConst_ = false;
   // The same for the pressure operator: its face coefficients, or the Chebyshev bounds kept for
-  // it, are a mode's (variable density, porous). Set by projectBuildCoefficients, cleared by
+  // it, are a mode's (variable density, porous; the ghost projection after it was dropped). Set by
+  // projectBuildCoefficients and dropGhostProjection, cleared by
   // buildGeometricPressureOperator, which the first projection with both modes off runs
   // (pressureOperatorStale).
   bool presOpNonConst_ = false;

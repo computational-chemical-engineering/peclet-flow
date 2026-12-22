@@ -695,6 +695,8 @@ void Solver<Grid>::setGhostProjection(bool on, int matrixOrder, int rhsOrder) {
   if (on && distributed_ && (hasExactCross_ || hasOpenOverride_))
     throw std::runtime_error(
         "set_ghost_projection: exact-crossings/openness-override are single-rank only");
+  if (!on)
+    dropGhostProjection();
   ghostProjection_ = on;
   colSchemeAuto_ = false;  // explicit selection disables the AUTO default
   gpMatrixOrder_ = matrixOrder;
@@ -806,10 +808,8 @@ int Solver<Grid>::faceInterp() const {
 
 template <class Grid>
 void Solver<Grid>::setCollocatedScheme(const std::string& name) {
-  if (name != "ghost" && ghostProjection_) {
-    ghostProjection_ = false;  // scheme transition: drop the ghost before selecting a face mode
-    gpNRows_ = -1;
-  }
+  if (name != "ghost")
+    dropGhostProjection();  // scheme transition: drop the ghost before selecting a face mode
   if (name == "gauge-exact") {
     setFaceInterp(9);
   } else if (name == "plain") {

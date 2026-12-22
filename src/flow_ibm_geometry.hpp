@@ -472,6 +472,11 @@ void Solver<Grid>::setSolidBuildOpenness() {
      // setBC.
   if (hasBc_)
     checkSealedInflowCells();
+  bridgeOpenness();
+}
+
+template <class Grid>
+void Solver<Grid>::bridgeOpenness() {
   copyInner(ox1_, e1_, 1, CCConst(ox_), e_, G);  // bridge openness g=2 -> g=1 for the MG
   copyInner(oy1_, e1_, 1, CCConst(oy_), e_, G);
   copyInner(oz1_, e1_, 1, CCConst(oz_), e_, G);
@@ -870,6 +875,18 @@ void Solver<Grid>::setSolidGhostProjectionOverlay(CCField din) {
                              // the collocated gpCenterGrad predictor/correction
     gpUploadSdf(sdfGpHost, nInner, sdfGp);
     gpBuildOverlay(sdfGp);
+  }
+}
+
+template <class Grid>
+void Solver<Grid>::dropGhostProjection() {
+  if (!ghostProjection_)
+    return;
+  ghostProjection_ = false;
+  gpNRows_ = -1;
+  if (geometryBuilt_ && cutcellPressure_) {
+    bridgeOpenness();
+    presOpNonConst_ = true;
   }
 }
 
