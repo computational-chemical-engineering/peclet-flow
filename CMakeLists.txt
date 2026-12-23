@@ -400,6 +400,16 @@ if(PECLET_FLOW_BUILD_TESTS)
       set_tests_properties(scalar_cutcell_body_mpi_np${_np} PROPERTIES ENVIRONMENT "${_flow_py_env}"
                            LABELS verify PROCESSORS ${_np} SKIP_RETURN_CODE 77)
     endforeach()
+    # The force on touching bodies: contacts on a rank boundary, a block edge and the periodic faces
+    # do not feel a pressure constant, and the same stored fields give the single-rank force.
+    foreach(_np 1 2 4)
+      add_test(NAME hydro_force_touching_np${_np}
+               COMMAND ${MPIEXEC_EXECUTABLE} -np ${_np} ${MPIEXEC_PREFLAGS} ${Python_EXECUTABLE}
+                       ${CMAKE_CURRENT_SOURCE_DIR}/tests/python/test_hydro_force_touching.py mpi
+               WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
+      set_tests_properties(hydro_force_touching_np${_np} PROPERTIES ENVIRONMENT "${_flow_py_env}"
+                           LABELS verify PROCESSORS ${_np} SKIP_RETURN_CODE 77)
+    endforeach()
     foreach(_np 2 4)  # np 2: a wall on the rank boundary; np 4: both walls
       add_test(NAME scalar_cutcell_face_walls_np${_np}
                COMMAND ${MPIEXEC_EXECUTABLE} -np ${_np} ${MPIEXEC_PREFLAGS} ${Python_EXECUTABLE}
@@ -667,6 +677,15 @@ if(PECLET_FLOW_BUILD_TESTS)
                    ${CMAKE_CURRENT_SOURCE_DIR}/tests/python/test_hydro_force_units.py
            WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
   set_tests_properties(hydro_force_units PROPERTIES ENVIRONMENT "${_flow_py_env}"
+                       LABELS verify SKIP_RETURN_CODE 77)
+  # A constant added to the pressure changes no force or torque on any body: touching and overlapping
+  # spheres, a sphere on a wall, one cell apart, cubic and unequal cells. And the buoyancy of a sphere
+  # one cell above the floor of a closed tank (0.86 of it while the regions of two close bodies were open).
+  add_test(NAME hydro_force_touching
+           COMMAND ${Python_EXECUTABLE}
+                   ${CMAKE_CURRENT_SOURCE_DIR}/tests/python/test_hydro_force_touching.py
+           WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
+  set_tests_properties(hydro_force_touching PROPERTIES ENVIRONMENT "${_flow_py_env}"
                        LABELS verify SKIP_RETURN_CODE 77)
   # Cut-cell scalar transport (doc/scalar_ibm_design.md §11, WO-3): the accuracy gates G1, G2, G3a,
   # G3b (+ its budget identity) and G7, one ctest each, and the API refusals; WO-5 G9, G9b, WO-5b G9c, WO-5c G-adv, WO-6 G8, G5b. The steady ones run on the two coarsest rungs
