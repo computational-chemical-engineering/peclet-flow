@@ -746,7 +746,7 @@ void Solver<Grid>::applyBalancedForceProjection() {
     projectBuildCoefficients();
     coeffBuiltThisStep_ = true;
     if (prefactorHoist_ && !useChebyshev_ && !ghostProjection_)
-      mg_.prefactorBottom();  // X: the factor on the side instance from the early build
+      mg_.prefactorBottom();             // X: the factor on the side instance from the early build
   } else if (pressureOperatorStale()) {  // variable density went off: not its last operator
     buildGeometricPressureOperator();
   }
