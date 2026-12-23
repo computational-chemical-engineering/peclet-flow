@@ -1375,9 +1375,10 @@ class Solver {
   // marks nothing for a rebuild. Every flow field it writes is restored. A stencil that was current
   // is rebuilt bitwise and its ghost ring is marked for re-exchange, so the next step() is
   // unchanged; a left-over stencil, or one older than the last set_rho/set_mu/set_dt, stays
-  // replaced, and the next step() then uses the one of the present settings. Affine in z (Stokes). Scope: the staggered Solver, cut-cell pressure, Stokes
-  // (set_advection(False)), single phase, constant rho and mu, a periodic box, static geometry;
-  // the rest is refused by name. Collective under MPI (ghost exchanges).
+  // replaced, and the next step() then uses the one of the present settings. Affine in z (Stokes).
+  // Scope: the staggered Solver, cut-cell pressure, Stokes (set_advection(False)), single phase,
+  // constant rho and mu, a periodic box, static geometry; the rest is refused by name. Collective
+  // under MPI (ghost exchanges).
   std::array<std::vector<double>, 4> steadyResidual(const std::vector<double>& u,
                                                     const std::vector<double>& v,
                                                     const std::vector<double>& w,
@@ -1485,6 +1486,12 @@ class Solver {
   // instances; a superficial-velocity target; the pressure warm start; the balanced-force
   // projection. A re-evaluation of host flags only, so the accelerator repeats it at every step.
   MarchState marchState();
+  /// marchState's refusal of a closure that writes a cell force field; `refuse(why)` throws.
+  template <class Refuse>
+  void refuseForceClosures(const Refuse& refuse) const;
+  /// MarchState::forceFingerprint of the cell force fields. Collective under MPI. Public because
+  /// nvcc forbids an extended lambda inside a private member.
+  std::uint64_t cellForceFingerprint() const;
 
 
   // Per-phase wall times of the last step() in seconds, THIS RANK (device-fenced at each phase

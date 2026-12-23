@@ -307,6 +307,57 @@ bool Solver<Grid>::pressureSolveFailed() const {
 }
 
 template <class Grid>
+template <class Refuse>
+void Solver<Grid>::refuseForceClosures(const Refuse& refuse) const {
+  // Static cell force fields are allowed: buildRhsForced reads them as a constant RHS beside the
+  // uniform f_, so the map keeps its fixed-point structure, and step() fills their ghosts after
+  // every writer and before every consumer (fillCellForceGhosts), so they are valid at the first
+  // step of a march too. A closure that rewrites one every step makes the force a function of
+  // the state, which is not this map: refused by name.
+  for (const auto& cl : closures_)
+    if (cl.outName == "force_x" || cl.outName == "force_y" || cl.outName == "force_z")
+      refuse("a closure (set_property_model / set_property_table) writes the cell force field '" +
+             cl.outName + "' every step, so the force is not static");
+}
+
+template <class Grid>
+std::uint64_t Solver<Grid>::cellForceFingerprint() const {
+  // The force fields are part of the map but not of the signature's scalars: fingerprint their
+  // inner cells. Each cell contributes a splitmix64 mix of its bit pattern and its
+  // (component, index) slot; the wrapping sum is order-independent, so the value does not depend
+  // on the reduction schedule or, under MPI, on the rank order. Outside step(): one blocking
+  // reduction per component and accelerator call.
+  std::uint64_t fp = 0;
+  const C3 e = e_;
+  for (int c = 0; c < 3; ++c) {
+    CCConst f = CCConst(cellForce_[c]);
+    const std::uint64_t salt = 0x9E3779B97F4A7C15ull * static_cast<std::uint64_t>(c + 1);
+    std::uint64_t part = 0;
+    Kokkos::parallel_reduce(
+        "peclet::flow::cell_force_fingerprint",
+        MDRange3<CCExec>(CCExec(), {G, G, G}, {e.x - G, e.y - G, e.z - G}),
+        KOKKOS_LAMBDA(int x, int y, int z, std::uint64_t& acc) {
+          const long i = (long)x + (long)y * e.x + (long)z * (long)e.x * e.y;
+          std::uint64_t h = Kokkos::bit_cast<std::uint64_t>(f(i)) ^
+                            (salt + 0xBF58476D1CE4E5B9ull * static_cast<std::uint64_t>(i));
+          h = (h ^ (h >> 30)) * 0xBF58476D1CE4E5B9ull;  // splitmix64 finalizer
+          h = (h ^ (h >> 27)) * 0x94D049BB133111EBull;
+          acc += h ^ (h >> 31);
+        },
+        Kokkos::Sum<std::uint64_t>(part));
+    fp += part;
+  }
+#ifdef PECLET_FLOW_MPI
+  if (distributed_) {
+    std::uint64_t g = 0;
+    MPI_Allreduce(&fp, &g, 1, MPI_UINT64_T, MPI_SUM, comm_);
+    fp = g;
+  }
+#endif
+  return fp;
+}
+
+template <class Grid>
 typename Solver<Grid>::MarchState Solver<Grid>::marchState() {
   using peclet::core::solver::AndersonRole;
   // doc/steady_acceleration.md §5.3: each refusal has its own message. Phase change is tested
@@ -339,15 +390,7 @@ typename Solver<Grid>::MarchState Solver<Grid>::marchState() {
     refuse("variable density or viscosity (a property closure or a rho/mu field) is not supported");
   if (hasDrag_)
     refuse("a drag_beta field (implicit drag, CFD-DEM) is not supported");
-  // Static cell force fields are allowed: buildRhsForced reads them as a constant RHS beside the
-  // uniform f_, so the map keeps its fixed-point structure, and step() fills their ghosts after
-  // every writer and before every consumer (fillCellForceGhosts), so they are valid at the first
-  // step of a march too. A closure that rewrites one every step makes the force a function of
-  // the state, which is not this map: refused by name.
-  for (const auto& cl : closures_)
-    if (cl.outName == "force_x" || cl.outName == "force_y" || cl.outName == "force_z")
-      refuse("a closure (set_property_model / set_property_table) writes the cell force field '" +
-             cl.outName + "' every step, so the force is not static");
+  refuseForceClosures(refuse);
   if (hasMotion_)
     refuse("moving scene instances have no steady fixed point");
   if (superficialAxis_ >= 0)
@@ -383,41 +426,8 @@ typename Solver<Grid>::MarchState Solver<Grid>::marchState() {
                   advectsMomentum() ? 1.0 : 0.0,
                   static_cast<double>(advScheme_),
                   implicitFou_ ? 1.0 : 0.0};
-  if (hasCellForce_) {
-    // The force fields are part of the map but not of the signature's scalars: fingerprint their
-    // inner cells. Each cell contributes a splitmix64 mix of its bit pattern and its
-    // (component, index) slot; the wrapping sum is order-independent, so the value does not depend
-    // on the reduction schedule or, under MPI, on the rank order. Outside step(): one blocking
-    // reduction per component and accelerator call.
-    std::uint64_t fp = 0;
-    const C3 e = e_;
-    for (int c = 0; c < 3; ++c) {
-      CCConst f = CCConst(cellForce_[c]);
-      const std::uint64_t salt = 0x9E3779B97F4A7C15ull * static_cast<std::uint64_t>(c + 1);
-      std::uint64_t part = 0;
-      Kokkos::parallel_reduce(
-          "peclet::flow::cell_force_fingerprint",
-          MDRange3<CCExec>(CCExec(), {G, G, G}, {e.x - G, e.y - G, e.z - G}),
-          KOKKOS_LAMBDA(int x, int y, int z, std::uint64_t& acc) {
-            const long i = (long)x + (long)y * e.x + (long)z * (long)e.x * e.y;
-            std::uint64_t h = Kokkos::bit_cast<std::uint64_t>(f(i)) ^
-                              (salt + 0xBF58476D1CE4E5B9ull * static_cast<std::uint64_t>(i));
-            h = (h ^ (h >> 30)) * 0xBF58476D1CE4E5B9ull;  // splitmix64 finalizer
-            h = (h ^ (h >> 27)) * 0x94D049BB133111EBull;
-            acc += h ^ (h >> 31);
-          },
-          Kokkos::Sum<std::uint64_t>(part));
-      fp += part;
-    }
-#ifdef PECLET_FLOW_MPI
-    if (distributed_) {
-      std::uint64_t g = 0;
-      MPI_Allreduce(&fp, &g, 1, MPI_UINT64_T, MPI_SUM, comm_);
-      fp = g;
-    }
-#endif
-    ms.forceFingerprint = fp;
-  }
+  if (hasCellForce_)
+    ms.forceFingerprint = cellForceFingerprint();
 #ifdef PECLET_FLOW_MPI
   ms.comm = comm_;
   ms.distributed = distributed_;
