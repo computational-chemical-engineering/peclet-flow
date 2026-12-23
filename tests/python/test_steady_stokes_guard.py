@@ -4,10 +4,12 @@
 Case of test_steady_stokes.py (32^3 periodic box, 8 cut-cell spheres).
 
   stale     every Solver call that changes the operator or the geometry after set_region is refused
-            by name in solve (the table CHANGES)
+            by name in solve (the table CHANGES), and u, v, w, p of the Solver stay bitwise as they were
   cured     set_region after each of them, and after each mode switched on for some steps and off again
             (DETOURS), = a solver built directly in the final state, bitwise, for a flow and not u = 0
   residual  steady_residual after the same modes = the fresh solver's, bitwise
+  scope     a feature outside the scope, switched on after set_region (the table OUTSIDE), is refused by name
+            at every entry point, and u, v, w, p stay as they were; so do they after a bad argument
   setters   a Schur setter on a stale region rebuilds nothing on its views
   data      an unbalanced right-hand side is 'inconsistent' and the input comes back
   strength  two separate balls, one driven 1e-3 times as hard: each velocity = that ball solved alone
@@ -204,6 +206,15 @@ DETOURS = (
 )
 
 
+def refusal(s, call, word):
+    """(refused with `word`, how many of the Solver's u, v, w, p the refused call changed)"""
+    for name, q in zip("uvwp", T.smooth_fields()):
+        s.set_field(name, F(q))
+    before = [np.array(s.get_field(name)) for name in "uvwp"]
+    refused = T.raises(call, word)
+    return refused, sum(not np.array_equal(np.asarray(s.get_field(name)), q) for name, q in zip("uvwp", before))
+
+
 def stale(sdf):
     z = held()
     for name, make, change, _ in CHANGES:
@@ -212,8 +223,9 @@ def stale(sdf):
         st.set_region(region())
         out = st.solve(*z)
         change(s)
-        refused = T.raises(lambda: st.solve(*z), "changed since the region was set; call set_region(mask) again")
-        T.check(out[4].converged and umax(out) > FLOWS and refused, f"stale: {name} after set_region is refused by name")
+        refused, changed = refusal(s, lambda: st.solve(*z), "changed since the region was set; call set_region(mask) again")
+        T.check(out[4].converged and umax(out) > FLOWS and refused and changed == 0,
+                f"stale: {name} after set_region is refused by name (fields changed: {changed} of 4)")
     s = make_plain(sdf)
     pf.SteadyStokes(s).set_region(region())
     o = [np.asarray(g()).ravel(order="F").tolist() for g in (s.get_ox, s.get_oy, s.get_oz)]
@@ -233,25 +245,59 @@ def force_from_model(s):
     s.set_property_model("force_x", "linear", "T", [0.0, 1.0])
 
 
+def moving_wall(s):
+    s.set_instance_motion(0, lin_vel=[1e-2, 0.0, 0.0])
+
+
+def divergence_source(s):
+    s.set_divergence_source(np.zeros((N, N, N), order="F"))
+
+
+# (name, the solver, the change after set_region, a word of the refusal)
+OUTSIDE = (
+    ("a force written by a property model", make_plain, force_from_model, "static cell forces only"),
+    ("a transform without rebuild_geometry", make_scene, lambda s: s.set_instance_transform(0, [0.52, 0.5, 0.5]), "rebuild_geometry() first"),
+    ("a moving wall", make_scene, moving_wall, "static geometry only"),
+    ("advection", make_plain, lambda s: s.set_advection(True), "Stokes only"),
+    ("variable viscosity", make_plain, lambda s: s.diagnostics.set_property_mode("variable"), "constant density and viscosity only"),
+    ("variable density", make_plain, lambda s: s.diagnostics.set_density_mode("variable"), "constant density and viscosity only"),
+    ("porous continuity", make_plain, lambda s: s.set_porous_continuity(True), "constant density and viscosity only"),
+    ("implicit drag", make_plain, lambda s: s.enable_drag(), "porous continuity and implicit drag"),
+    ("a VoF phase", make_plain, lambda s: s.enable_vof(), "single phase only"),
+    ("the non-incremental scheme", make_plain, lambda s: s.diagnostics.set_incremental_pressure(False), "incremental pressure scheme only"),
+    ("a divergence source", make_plain, divergence_source, "no phase change or divergence source"),
+    ("a superficial velocity", make_plain, lambda s: s.set_superficial_velocity(True, "x", 1.0), "not with set_superficial_velocity"),
+)
+
+
 def outside_scope(sdf):
-    """States whose force or geometry only step() or a rebuild brings up to date: every entry point refuses them by name."""
+    """What is outside the steady equations: every entry point refuses it by name and leaves the flow fields alone."""
     z = held()
-    for name, make, change, word in (
-        ("a force written by a property model", make_plain, force_from_model, "static cell forces only"),
-        ("a transform without rebuild_geometry", make_scene, lambda s: s.set_instance_transform(0, [0.52, 0.5, 0.5]), "rebuild_geometry() first"),
-    ):
+    for name, make, change, word in OUTSIDE:
         s = make(sdf)
         st = pf.SteadyStokes(s)
         st.set_region(region())
         good = st.solve(*z)
         s.diagnostics.steady_residual(*z)
         change(s)
-        # solve first: a refused set_region drops the region. A moved instance already counts as a changed geometry there.
-        refused = [T.raises(lambda: st.solve(*z), word) or T.raises(lambda: st.solve(*z), "changed since the region was set")]
+        # solve first: a refused set_region drops the region.
+        rows = [refusal(s, lambda: st.solve(*z), w) for w in (word, "SteadyStokes.solve: ")]
         calls = (lambda: st.set_region(region()), lambda: pf.SteadyStokes(s), lambda: s.diagnostics.steady_residual(*z))
-        refused += [T.raises(c, word) for c in calls]
-        T.check(good[4].converged and umax(good) > FLOWS and all(refused),
-                f"scope: {name} is refused by name (solve, set_region, new object, steady_residual: {refused})")
+        rows += [refusal(s, c, word) for c in calls]
+        T.check(good[4].converged and umax(good) > FLOWS and all(r == (True, 0) for r in rows),
+                f"scope: {name} is refused by name, fields kept (solve twice, set_region, new object, steady_residual: {rows})")
+
+
+def bad_arguments(sdf):
+    z, small = held(), np.zeros((N, N, N - 1), order="F")
+    s = make_plain(sdf)
+    st = pf.SteadyStokes(s)
+    rows = [refusal(s, lambda: st.solve(*z), "call set_region(mask) first"),
+            refusal(s, lambda: st.set_region(F(small, np.uint8)), "(nx, ny, nz) mask")]
+    st.set_region(region())
+    rows += [refusal(s, lambda: st.solve(z[0], z[1], z[2], small), "(nx, ny, nz) array")]
+    rows += [refusal(s, lambda: st.solve(*z, **{key: value}), key) for key, value in (("rtol", 0.0), ("max_iter", 0), ("restart", 64))]
+    T.check(all(r == (True, 0) for r in rows), f"arguments: a bad call is refused, fields kept ({rows})")
 
 
 def same(a, b):
@@ -378,6 +424,7 @@ def main():
     stale(sdf)
     cured(sdf)
     outside_scope(sdf)
+    bad_arguments(sdf)
     setters(sdf)
     inconsistent(sdf)
     strength(sdf)
