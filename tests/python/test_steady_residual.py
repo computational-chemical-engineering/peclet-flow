@@ -42,12 +42,12 @@ def check(ok, what):
         FAILS.append(what)
 
 
-def solver(sdf, force=None, body=(0.0, 0.0, 0.0), cls=None):
+def solver(sdf, force=None, body=(0.0, 0.0, 0.0), cls=None, diffusion_number=6.0):
     s = (cls or pf.Solver)((N, N, N), extent=(L, L, L))
     h = L / N
     s.set_rho(RHO)
     s.set_mu(MU)
-    s.set_dt(6.0 * h * h * RHO / MU)  # nu dt / h^2 = 6
+    s.set_dt(diffusion_number * h * h * RHO / MU)  # nu dt / h^2
     s.set_advection(False)
     s.diagnostics.set_velocity_solver_params(200)
     s.set_pressure_pcg(True, max_iter=400, rtol=1e-12)
@@ -172,15 +172,16 @@ def inert():
 
 def fixed_point():
     sdf, fc = sphere_case()
-    s = solver(sdf, force=fc)
+    # march_to_steady bounds the change of the monitor, not r_u. At nu dt / h^2 = 6 the slowest mode decays by only
+    # 0.9998 per step, so the certified r_u depended on the thread count (6e-9 at 1 thread, 1.2e-6 at 2). At 0.25
+    # it decays by 0.9988 per step and the certified state has r_u 5e-10.
+    s = solver(sdf, force=fc, diffusion_number=0.25)
     sc = s.unit_scales["force_density_to_internal"]
     F = [np.asfortranarray(fc[c] * sc[c]) for c in range(3)]
 
     def monitor():
         return float(sum(np.sum(F[c] * np.asarray(g())) for c, g in enumerate((s.get_uf, s.get_vf, s.get_wf))))
 
-    # rtol 1e-12: r_u measures the march's remaining distance (at rtol 1e-10 it stops at r_u 2.3e-7, and
-    # further plain steps shrink it at the march's slowest rate; at 1e-12 it is 3.7e-9, 734 steps).
     res = pf.march_to_steady(s, monitor, rtol=1e-12, max_steps=4000, accelerate=True)
     z = fields(s)
     r, b = residual(s, z), residual(s, zero())
