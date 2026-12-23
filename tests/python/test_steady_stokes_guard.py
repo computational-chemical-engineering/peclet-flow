@@ -5,6 +5,7 @@ Case of test_steady_stokes.py (32^3 periodic box, 8 cut-cell spheres).
 
   stale     every Solver call that changes the operator or the geometry after set_region is refused
             by name in solve (the table CHANGES), and u, v, w, p of the Solver stay bitwise as they were
+  not stale a setter given the present value refuses nothing, nor does a value set back after a step
   cured     set_region after each of them, and after each mode switched on for some steps and off again
             (DETOURS), = a solver built directly in the final state, bitwise, for a flow and not u = 0
   residual  steady_residual after the same modes = the fresh solver's, bitwise
@@ -33,6 +34,7 @@ def F(a, dtype=np.float64):
     return np.asfortranarray(np.asarray(a, dtype=dtype))
 
 
+DT = 6.0 * H * H * T.RHO / T.MU  # the step of T.solver
 BODY = (1.0, 0.3, -0.2)
 FLOWS = 1e-3 * L * L / T.MU  # a velocity that is a flow, not round-off (the driven box reaches 0.5 to 4)
 
@@ -129,6 +131,14 @@ def viscosity_doubled_and_back(s):
     s.set_mu(T.MU)
 
 
+def there_and_back(setter, value):
+    """The values are as before, but the momentum operator is marked for a rebuild."""
+    def change(s):
+        getattr(s, setter)(2.0 * value)
+        getattr(s, setter)(value)
+    return change
+
+
 def velocity_multigrid_on_off(s):
     s.set_velocity_multigrid(True)
     steps(s)
@@ -196,12 +206,15 @@ CHANGES = (
     ("variable density x 2 on and off", make_plain, variable_density_on_off, make_plain),
     ("porous continuity on and off", make_plain, porous_on_off, make_plain),
     ("the first set_rho (reference scales)", make_unset_rho, rescaled_units, lambda sdf: make_unset_rho(sdf, 2.0, 2.0 * T.MU)),
+    ("set_mu x 2 and back", make_plain, there_and_back("set_mu", T.MU), make_plain),
+    ("set_rho x 2 and back", make_plain, there_and_back("set_rho", T.RHO), make_plain),
+    ("set_dt x 2 and back", make_plain, there_and_back("set_dt", DT), make_plain),
+    ("set_mu x 2, 20 steps and back", make_plain, viscosity_doubled_and_back, make_plain),
 )
 
-# Detours that leave K as it was, or that solve refuses by another message: only the cure is tested.
+# Detours that leave K as it was: only the cure is tested.
 DETOURS = (
     ("explicit advection on and off", make_plain, explicit_advection_on_off, make_plain),
-    ("set_mu x 2 and back", make_plain, viscosity_doubled_and_back, make_plain),
     ("velocity multigrid on and off", make_plain, velocity_multigrid_on_off, make_plain),
 )
 
@@ -238,6 +251,23 @@ def stale(sdf):
     s.step()
     again = st.solve(*z)
     T.check(again[4].converged and umax(first) > FLOWS and same(first, again), "stale: a step in scope changes nothing, bitwise")
+
+
+def not_stale(sdf):
+    """What solve accepts: a setter with the present value, and a value set back once a step has rebuilt the operator."""
+    z = held()
+    for setter, value in (("set_mu", T.MU), ("set_rho", T.RHO), ("set_dt", DT)):
+        s = make_plain(sdf)
+        st = pf.SteadyStokes(s)
+        st.set_region(region())
+        first = st.solve(*z)
+        getattr(s, setter)(value)
+        second = st.solve(*z)
+        there_and_back(setter, value)(s)
+        s.step()
+        third = st.solve(*z)
+        T.check(first[4].converged and umax(first) > FLOWS and same(first, second) and same(first, third),
+                f"not stale: {setter} with the present value, and x 2 and back followed by a step, change nothing, bitwise")
 
 
 def force_from_model(s):
@@ -422,6 +452,7 @@ def step_test(sdf):
 def main():
     sdf = T.spheres_sdf()
     stale(sdf)
+    not_stale(sdf)
     cured(sdf)
     outside_scope(sdf)
     bad_arguments(sdf)

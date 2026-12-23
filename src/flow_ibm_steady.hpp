@@ -213,6 +213,7 @@ typename Solver<Grid>::SteadyAccess Solver<Grid>::steadyAccess() const {
   a.origin = blockOrigin();
   a.e = e_;
   a.operatorStamp = operatorStamp_;
+  a.stencilStale = dtDirty_;
 #ifdef PECLET_FLOW_MPI
   a.decomposition = dec_;
   a.comm = comm_;

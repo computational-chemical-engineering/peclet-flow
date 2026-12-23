@@ -405,6 +405,10 @@ SteadyStokesResult SteadyStokes<Grid>::solve(Fields& f, const SteadyStokesParams
   region_->requireCurrent(s_, "SteadyStokes.solve", "call set_region(mask) again");
   // Every refusal comes before the input goes into the live fields below.
   s_.steadyRequireScope("SteadyStokes.solve");
+  if (s_.steadyAccess().stencilStale)  // changed and set back: the values alone do not show it
+    throw std::runtime_error(
+        "SteadyStokes.solve: rho, mu or dt changed since the region was set; call "
+        "set_region(mask) again");
   const std::size_t ni = (std::size_t)region_->block().inner();
   for (const auto& x : f)
     if (x.size() != ni)
