@@ -2378,6 +2378,15 @@ class Solver {
   /// does: where a grid plane lies midway between two bodies round-off chooses the owner, and a
   /// different choice in the two places left the pressure of that whole plane on one body, at any
   /// distance.
+  /// LIMITS. (1) Walls thinner than three cells: the extension reaches through such a wall and mixes in the
+  /// pressure of its other side. Sphere on the floor of a closed tank, 16 cells per diameter: 0.97-0.98 of
+  /// the buoyancy on a floor 3.5 cells thick, 0.90-0.98 at 2.5, 0.78-0.98 at 2. (2) A momentum point equally
+  /// far from two bodies gives the wall force of both to one of them (the lower index, up to round-off).
+  /// Random packings practically never have such points; a packing aligned with the grid has a plane of them
+  /// at every contact when the diameter is a whole number of cells. Simple cubic array of touching spheres
+  /// with centres on cell centres: equal drags read 0.89-1.11 of their mean at 16 cells per diameter,
+  /// 0.96-1.04 at 32, 0.94-1.06 at a gap of one cell, exact from two cells on. Shifting the array by 1e-4 h
+  /// removes it; the total is exact in any case. The host and a GPU may choose differently.
   /// Gates: ctest `hydro_force_touching{,_np1,_np2,_np4}`.
   ///
   /// v2 SCOPE, refused loudly: staggered only; implicit advection, porous, variable properties,
