@@ -331,7 +331,8 @@ std::vector<double> Solver<Grid>::hydroForceTorqueReaction() {
       const long strd = (c == 0) ? 1 : (c == 1) ? e_.x : (long)e_.x * e_.y;
       const auto po = Grid::offset(c);
       const double offx = po.x, offy = po.y, offz = po.z;
-      const int cc = c;
+      const double offc = (c == 0) ? offx : (c == 1) ? offy : offz;
+      const int cc = c, nc = globalResolution()[c];
       // PHASE 2 (§4.4, a site the note's list does not name): this correction REMOVES a term that
       // is already inside `F_a = -sum R_a h_a' V'`, so it must carry exactly the factor that term
       // carries there.  The momentum row's pressure gradient is `w_c (P(i) - P(i-s))` since C1/C2,
@@ -351,8 +352,14 @@ std::vector<double> Solver<Grid>::hydroForceTorqueReaction() {
                 sm.a[0] + sm.b[0] * ((double)(x - G + og.x) + offx),
                 sm.a[1] + sm.b[1] * ((double)(y - G + og.y) + offy),
                 sm.a[2] + sm.b[2] * ((double)(z - G + og.z) + offz)};
-            peclet::core::Vec3<double> pb = pa;  // one cell along cc, in scene coordinates
-            (cc == 0 ? pb.x : cc == 1 ? pb.y : pb.z) += sm.b[cc];
+            // The +c point at the position the budget gave it (same expression, wrapped index):
+            // where it is equally far from two bodies, round-off picks the owner, and both must
+            // pick the same one.
+            int gb = (cc == 0 ? x + og.x : cc == 1 ? y + og.y : z + og.z) - G + 1;
+            if (gb == nc)
+              gb = 0;
+            peclet::core::Vec3<double> pb = pa;
+            (cc == 0 ? pb.x : cc == 1 ? pb.y : pb.z) = sm.a[cc] + sm.b[cc] * ((double)gb + offc);
             const int oa = q.owner(pa), ob = q.owner(pb);
             if (oa == ob || oa < 0 || ob < 0)
               return;
