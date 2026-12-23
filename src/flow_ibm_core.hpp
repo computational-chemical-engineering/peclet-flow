@@ -260,18 +260,10 @@ void Solver<Grid>::allocateBlock(int nx, int ny, int nz) {
     C[c].mask = CCField("mask", n_);
     bcDcorr_[c] = CCField("dcorr", n_);
     bcBrhs_[c] = CCField("brhs", n_);
-    const int maxCut = nx * ny * nz;
-    // G.6: IbmOverlay row data follows MReal (was hardcoded float -- FV32) so a
-    // -DPECLET_FLOW_OPERATOR_DOUBLE build carries the overlay in double end to end.
-    C[c].ov = IbmOverlay{Kokkos::View<int*, CCMem>("ci", maxCut),
-                         Kokkos::View<int*, CCMem>("nb", maxCut),
-                         FV("dr", maxCut),
-                         Kokkos::View<int*, CCMem>("dc", (std::size_t)maxCut * 6),
-                         FV("K", (std::size_t)maxCut * 6),
-                         FV("M", (std::size_t)maxCut * 6),
-                         FV("X", (std::size_t)maxCut * 6),
-                         FV("Nbc", (std::size_t)maxCut * 6),
-                         FV("R", (std::size_t)maxCut * 6)};
+    // No cut-cell rows yet: buildVelocityOverlays reserves them by count (one row per cell, cut or
+    // not, was half of all solver memory). nCut goes with the rows it counts.
+    C[c].ov = IbmOverlay{};
+    C[c].nCut = 0;
     C[c].idMap = Kokkos::View<int*, CCMem>("idMap", n_);
     C[c].counter = Kokkos::View<int, CCMem>("cnt");
     old_[c] = CCField("uOld", n_);    // u^n time base (fixed over the step's Picard sweeps)

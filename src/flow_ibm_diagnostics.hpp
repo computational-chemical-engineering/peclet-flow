@@ -461,6 +461,16 @@ double Solver<Grid>::lastPressureAllreduceSeconds() const {
 }
 
 template <class Grid>
+int Solver<Grid>::numCutRows(int c) const {
+  return C[c].nCut;
+}
+
+template <class Grid>
+int Solver<Grid>::numReservedCutRows(int c) const {
+  return (int)C[c].ov.cell_index.extent(0);
+}
+
+template <class Grid>
 long Solver<Grid>::lastPressureAllreduceCount() const {
   return mg_.allreduceCount();
 }

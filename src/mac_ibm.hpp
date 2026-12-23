@@ -52,11 +52,28 @@ KOKKOS_INLINE_FUNCTION bool ibmIsCut(Real sc, const Real sn[6]) {
   return false;
 }
 
+// An overlay with room for `rows` cut cells (zero-initialised; rows = 0 is a valid empty overlay).
+inline IbmOverlay ibmMakeOverlay(std::size_t rows) {
+  IbmOverlay ov;
+  ov.cell_index = Kokkos::View<int*, CCMem>("ci", rows);
+  ov.num_boundaries = Kokkos::View<int*, CCMem>("nb", rows);
+  ov.D_rescale = Kokkos::View<mreal*, CCMem>("dr", rows);
+  ov.dir_code = Kokkos::View<int*, CCMem>("dc", rows * 6);
+  ov.K_val = Kokkos::View<mreal*, CCMem>("K", rows * 6);
+  ov.M_val = Kokkos::View<mreal*, CCMem>("M", rows * 6);
+  ov.X_val = Kokkos::View<mreal*, CCMem>("X", rows * 6);
+  ov.Nbc_val = Kokkos::View<mreal*, CCMem>("Nbc", rows * 6);
+  ov.R_val = Kokkos::View<mreal*, CCMem>("R", rows * 6);
+  return ov;
+}
+
 // Find cut cells over the inner block and build the Robust-Scaled overlay (port of ibm_count_ext_k
 // + ibm_geometry_ext_k): per inner cell, gather the 7 staggered SDF samples; if cut, atomically
 // claim a slot, set idMap[cell]=slot, and fill the overlay. counter/idMap are reset here. Returns
-// the cut count (overlay arrays must be sized >= number of inner cells). bc_type 0=Dirichlet,
-// 1=Neumann.
+// the number of cut cells FOUND. Only the first ov.cell_index.extent(0) of them get a row, so
+// nothing is written past the end: a return value above that capacity means the overlay (and idMap)
+// is incomplete and the caller must repeat the build with a larger one. An empty overlay thus makes
+// this a pure count, by the very predicate that fills. bc_type 0=Dirichlet, 1=Neumann.
 /// `slipLambda` (WO-V6b, in CELLS, 0 = the validated no-slip closure) + `comp` (which velocity
 /// component this overlay carries: 0/1/2, -1 = none) turn the tangential wall Dirichlet datum into
 /// a NAVIER condition `u_t(wall) = lambda du_t/dn`. Per cut cell the unit normal comes from the
@@ -99,6 +116,7 @@ inline int buildIbmOverlay(CCConst sdf, C3 ext, int g, Off3 off, int bc_type, co
   const mreal lamBase = slipLambda;
   const int slipComp = comp;
   int* skipPtr = sandwichSkipped.data();
+  const int capacity = (int)ov.cell_index.extent(0);
   if (sandwichSkipped.data() != nullptr)
     Kokkos::deep_copy(space, sandwichSkipped, 0);
   using MD = MDRange3<CCExec>;
@@ -117,6 +135,8 @@ inline int buildIbmOverlay(CCConst sdf, C3 ext, int g, Off3 off, int bc_type, co
         if (!ibmIsCut(sc, sn))
           return;
         const int slot = Kokkos::atomic_fetch_add(&counter(), 1);
+        if (slot >= capacity)
+          return;  // counted, not stored
         idMap(idx) = slot;
         // Optional analytic-SDF exact crossings (setExactCrossings): tx/ty/tz are INNER-grid
         // arrays, t_a(i) = exact crossing fraction from this component's staggered point i toward

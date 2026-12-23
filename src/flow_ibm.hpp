@@ -1604,6 +1604,10 @@ class Solver {
 
   long lastPressureAllreduceCount() const;
 
+  /// Cut cells of velocity component `c` on this rank, and the overlay rows reserved for them
+  /// (never fewer; they grow with the count and shrink only when the block is re-created).
+  int numCutRows(int c) const;
+  int numReservedCutRows(int c) const;
 
   int nx() const;
 

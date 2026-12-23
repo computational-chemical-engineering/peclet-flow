@@ -52,13 +52,33 @@ void Solver<Grid>::buildVelocityOverlays(bool resetU) {
   for (int c = 0; c < 3; ++c) {
     const Off3 off =
         Grid::offset(c);  // velocity-unknown placement (staggered: -1/2 face; collocated: 0)
-    C[c].nCut = buildIbmOverlay<0>(
-        CCConst(sdf_), e_, G, off, /*Dirichlet*/ 0, C[c].ov, C[c].idMap, C[c].counter,
-        useEx ? CCConst(tEx_[c][0]) : CCConst(), useEx ? CCConst(tEx_[c][1]) : CCConst(),
-        useEx ? CCConst(tEx_[c][2]) : CCConst(), C3{nx_, ny_, nz_}, lam, lam > 0.0f ? c : -1,
-        lam > 0.0f ? slipSkipDev_ : Kokkos::View<int, CCMem>(),  // SCHEME 0 = point-value (matches
-                                                                 // CUDA ibm_geometry_ext_k<0>)
-        (mreal)u_.hp[0], (mreal)u_.hp[1], (mreal)u_.hp[2]);      // §6.4 slip metric (trap 9)
+    // SCHEME 0 = point-value (matches CUDA ibm_geometry_ext_k<0>); hp = §6.4 slip metric (trap 9)
+    const auto build = [&] {
+      return buildIbmOverlay<0>(
+          CCConst(sdf_), e_, G, off, /*Dirichlet*/ 0, C[c].ov, C[c].idMap, C[c].counter,
+          useEx ? CCConst(tEx_[c][0]) : CCConst(), useEx ? CCConst(tEx_[c][1]) : CCConst(),
+          useEx ? CCConst(tEx_[c][2]) : CCConst(), C3{nx_, ny_, nz_}, lam, lam > 0.0f ? c : -1,
+          lam > 0.0f ? slipSkipDev_ : Kokkos::View<int, CCMem>(), (mreal)u_.hp[0], (mreal)u_.hp[1],
+          (mreal)u_.hp[2]);
+    };
+    int found = build();
+    if (found > numReservedCutRows(c)) {
+      // Too small (always so for the first solid of a block): reserve what was counted and build
+      // again. The 10 % margin keeps a moving solid, whose count fluctuates from step to step,
+      // from reallocating at every rebuild. The old rows are released FIRST, so the two never
+      // coexist at the memory peak.
+      const int counted = found;
+      C[c].nCut = 0;
+      C[c].ov = IbmOverlay{};
+      C[c].ov = ibmMakeOverlay((std::size_t)counted + (std::size_t)counted / 10);
+      found = build();
+      if (found != counted || found > numReservedCutRows(c))
+        throw std::runtime_error("cut-cell overlay of velocity component " + std::to_string(c) +
+                                 ": counted " + std::to_string(counted) + " cut cells, filled " +
+                                 std::to_string(found) + ", reserved " +
+                                 std::to_string(numReservedCutRows(c)));
+    }
+    C[c].nCut = found;
     if (lam > 0.0f) {
       int sk = 0;
       Kokkos::deep_copy(sk, slipSkipDev_);
@@ -846,7 +866,7 @@ void Solver<Grid>::setSolidGhostProjectionOverlay(CCField din) {
       throw std::runtime_error(
           "ghost projection: incompatible with porous/variable-rho/domain-BC (v1)");
     const std::size_t nInner = (std::size_t)nx_ * ny_ * nz_;
-    gpOv_ = gpMakeOverlay<MReal>((long)nInner);  // worst-case sizing, like the momentum overlay
+    gpOv_ = gpMakeOverlay<MReal>((long)nInner);  // worst-case sizing
     gpIdMap_ = Kokkos::View<int*, CCMem>("gp_idmap", nInner);
     gpCounter_ = Kokkos::View<int, CCMem>("gp_counter");
     oxb_ = CCField("oxb", n_);

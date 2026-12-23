@@ -66,7 +66,7 @@ foreach(t cutcellmg_mpi telescope_mpi telescope_varrho_mpi velocitymg_mpi veloci
         vof_blocks_ns_mpi vof_blocks_debris_mpi vof_redistribute_mpi openbc_solid_mpi
         porous_redistribute_mpi superficial_velocity_mpi balanced_force_mpi predict_weighted_mpi
         scalar_cutcell_geometry_mpi scalar_cutcell_solve_mpi anderson_mpi projected_guess_mpi
-        cg_guard_mpi steady_stokes_mpi)
+        cg_guard_mpi steady_stokes_mpi overlay_growth_mpi)
   add_executable(test_${t} test_${t}.cpp)
   target_include_directories(test_${t} PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/../../src ${PECLET_CORE_INCLUDE})
