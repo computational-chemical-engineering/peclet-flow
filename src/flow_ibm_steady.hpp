@@ -58,7 +58,9 @@ void Solver<Grid>::steadyRequireScope(const char* who) const {
        "first"},
       {forceClosure,
        "static cell forces only: a property model or table (set_property_model / "
-       "set_property_table) writes a cell force, and only step() evaluates it"},
+       "set_property_table) writes a cell force, and only step() and update_properties() evaluate "
+       "it; use a Solver without that model and write the force fields yourself "
+       "(enable_cell_force)"},
       {pcEnabled_, source},
       {pcHasUser_, source},
       {superficialAxis_ >= 0, "not with set_superficial_velocity"},

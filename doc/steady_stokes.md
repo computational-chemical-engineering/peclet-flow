@@ -55,7 +55,10 @@ right-hand side is accepted at that floor: `converged` is then true and `rtol_me
 
 - **Scope:** staggered `Solver`, `set_solid(..., cutcell_pressure=True)` or `set_pressure_geometry`, no advection, one phase, constant density and viscosity,
   a periodic box, static geometry (after `set_instance_transform` call `rebuild_geometry()` first), and static cell forces: a force that a property
-  model or table writes (`set_property_model`, `set_property_table`) is evaluated by `step()` only and is refused. Anything else raises and names the reason.
+  model or table writes (`set_property_model`, `set_property_table`) is refused. Only `step()` and `update_properties()` evaluate the model, so `solve` cannot know
+  whether the force is up to date, and a registered model cannot be removed. For a fixed force, such as buoyancy at a frozen temperature, use a second Solver without
+  the model: `enable_cell_force()`, then write `force_x`, `force_y`, `force_z` with `set_field`, multiplied by `unit_scales["force_density_to_internal"]`.
+  Anything else outside the scope raises and names the reason.
 - **After any change** of density, viscosity, dt, geometry, wall slip or partition, `solve` raises until `set_region` is called again.
 - **Components held at very different pressures.** One common pressure is subtracted from the input, and the tolerance of a component refers to what is
   left. With two separate regions, one driven 1e-6 times as hard and held at another pressure, the weak one had a relative velocity error of
