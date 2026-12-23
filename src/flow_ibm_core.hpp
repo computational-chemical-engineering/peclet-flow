@@ -1045,10 +1045,10 @@ bool Solver<Grid>::implicitAdv() const {
 
 template <class Grid>
 bool Solver<Grid>::foldedVelocityMg() const {
-  if (!hasBc_ || !useVelocityMg_ || hasSolid_ || (implicitFou_ && advectsMomentum()))
+  // With domain BCs the collocated grid always runs the red-black sweeps (smoothComp).
+  if (Grid::collocated || !hasBc_ || !useVelocityMg_ || hasSolid_)
     return false;
-  // The collocated sweeps always read the assembled stencil, which holds these.
-  return Grid::collocated || !(varProps_ || effVarRho() || hasDrag_);
+  return !(varProps_ || effVarRho() || hasDrag_ || (implicitFou_ && advectsMomentum()));
 }
 
 template <class Grid>

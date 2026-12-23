@@ -6,13 +6,15 @@ set_velocity_solver('multigrid') the implicit drag, a variable density and set_i
 were left out of that solve while the right-hand side counted on them: drag without effect (mean u
 0.13 instead of 2.0e-4), density and implicit advection growing without bound (8e35, 3e32 after 100
 steps). These combinations now run the 'gauss_seidel' sweeps on the assembled stencil, as with a solid.
+The collocated grid always runs those sweeps with walls; there the setting only made the advection explicit
+(2.8e-2 of max|u| off after 50 steps, NaN at 7 cells per step).
 
 16^3, walls in y, body force along x plus a force_y(x), 50 steps: 'multigrid' against 'gauss_seidel',
 bitwise in u, v, w, p (the same kernels run). In the 'default' cases the default solver picks the
 multigrid (1 + 12 mu dt / (rho h^2) = 25 >= 13), takes 3 steps, and then the term is switched on;
 the reference is 'gauss_seidel' with the term, from the same u, v, w, p. Each case also requires that
 the term matters: 'gauss_seidel' without it gives another velocity (without advection where the term
-is the implicit advection, which 'gauss_seidel' applies with walls anyway).
+is the advection itself or its implicit form, which 'gauss_seidel' applies with walls anyway).
 
 Run: OMP_NUM_THREADS=4 PYTHONPATH=<build> python tests/python/test_velocity_mg_walls_fallback.py
 Exit 0 pass, 1 fail, 77 skipped (no module).
@@ -46,6 +48,10 @@ def density(s):
     s.set_field("rho", F(2.0 + np.cos(2 * np.pi * Y / N)))
 
 
+def advection(s):
+    """No further term: the advection, on in every case unless it says Stokes."""
+
+
 def implicit(s):
     s.set_implicit_advection(True)
 
@@ -55,7 +61,7 @@ def implicit_drag(s):
     drag(s)
 
 
-def build(term, solver, advection=True, collocated=False, dt=2.0):
+def build(term, solver, advection=True, collocated=False, dt=2.0, force=1e-3):
     s = (pf.SolverColocated if collocated else pf.Solver)(N, N, N)
     s.set_rho(1.0)
     s.set_mu(0.1)
@@ -67,7 +73,7 @@ def build(term, solver, advection=True, collocated=False, dt=2.0):
     s.set_domain_bc("+y", "wall", (0, 0, 0))
     s.set_pressure_geometry(F(np.full((N,) * 3, 10.0)))
     s.enable_cell_force()
-    s.set_body_force((1e-3, 0.0, 0.0))
+    s.set_body_force((force, 0.0, 0.0))
     s.set_field("force_y", F(1e-2 * np.sin(2 * np.pi * X / N)))
     s.diagnostics.exchange_field("force_y")
     if term:
@@ -101,13 +107,17 @@ CASES = [  # name, term, build arguments, the default solver first
     ("implicit advection", implicit, {}, False),
     ("implicit advection, collocated", implicit, dict(collocated=True), False),
     ("implicit advection + drag, collocated", implicit_drag, dict(collocated=True), False),
+    ("advection, collocated", advection, dict(collocated=True), False),
+    ("advection, collocated, 7 cells per step", advection, dict(collocated=True, force=5e-2), False),
+    ("drag, collocated", drag, dict(collocated=True), False),
+    ("density, collocated", density, dict(collocated=True), False),
     ("default solver, then implicit advection", implicit, dict(dt=20.0), True),
     ("default solver, then drag", drag, dict(dt=20.0), True),
 ]
 
 
 def run(term, args, late):
-    plain = dict(args, advection=False) if term in (implicit, implicit_drag) else args
+    plain = dict(args, advection=False) if term in (advection, implicit, implicit_drag) else args
     if not late:
         return [advance(build(term, "multigrid", **args)), advance(build(term, "gauss_seidel", **args)),
                 advance(build(None, "gauss_seidel", **plain))]

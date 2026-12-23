@@ -1715,10 +1715,11 @@ class Solver {
   // discretization. The all-fluid domain-BC velocity MG (foldedVelocityMg) keeps explicit
   // advection, as before.
   bool implicitAdv() const;
-  // The all-fluid domain-BC velocity MG runs: walls or open faces, no solid. Its operator is the
-  // folded constant-coefficient diffusion on every level, so a set_implicit_advection request or a
-  // per-cell coefficient (variable density, porosity, drag) gives way to the red-black sweeps on
-  // the assembled stencil, as with a solid; without that they were left out of the solve.
+  // The all-fluid domain-BC velocity MG runs (staggered grid): walls or open faces, no solid. Its
+  // operator is the folded constant-coefficient diffusion on every level, so a
+  // set_implicit_advection request or a per-cell coefficient (variable density, porosity, drag)
+  // gives way to the red-black sweeps on the assembled stencil, as with a solid; without that they
+  // were left out of the solve.
   bool foldedVelocityMg() const;
   // Whether the solver's OWN momentum-advection operator runs: set_advection, unless
   // enable_vof_momentum is on -- there the VoF fluxes already carry rho*u (buildRhsVarMom reads
