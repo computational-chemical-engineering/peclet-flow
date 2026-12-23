@@ -546,6 +546,18 @@ if(PECLET_FLOW_BUILD_TESTS)
            WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
   set_tests_properties(late_scalar_viscosity PROPERTIES ENVIRONMENT "${_flow_py_env}"
                        LABELS verify SKIP_RETURN_CODE 77)
+  # A rebalance evaluates the exact wall crossings of a scene again on the new block (np 3: the middle rank
+  # moves but keeps its cell count).
+  if(PECLET_FLOW_MPI)
+    foreach(_np 2 3)
+      add_test(NAME exact_crossings_rebalance_np${_np}
+               COMMAND ${MPIEXEC_EXECUTABLE} -np ${_np} ${MPIEXEC_PREFLAGS} ${Python_EXECUTABLE}
+                       ${CMAKE_CURRENT_SOURCE_DIR}/tests/python/test_exact_crossings_rebalance.py
+               WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
+      set_tests_properties(exact_crossings_rebalance_np${_np} PROPERTIES ENVIRONMENT "${_flow_py_env}"
+                           LABELS verify PROCESSORS ${_np} SKIP_RETURN_CODE 77)
+    endforeach()
+  endif()
   # Leaving the ghost projection after the geometry puts the cut-cell openness back into the pressure
   # operator: equal to a solver that never had it.
   add_test(NAME ghost_projection_off

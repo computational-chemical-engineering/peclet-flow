@@ -929,6 +929,13 @@ class Solver {
   void redistribute(const peclet::core::decomp::BlockDecomposer<3>& newDec);
 
 
+  // The exact wall crossings after a redistribution: evaluated again from the scene on the new
+  // block, or, for a set given by the caller, dropped on every rank when any block moved.
+  // Collective.
+  void renewExactCrossings(const peclet::core::decomp::Block<3>& from,
+                           const peclet::core::decomp::Block<3>& to);
+
+
   // Redistribute onto the ALIGNED weighted ORB of per-cell weights `w` (global x-fastest,
   // gnx*gny*gnz). The ergonomic Python entry point for load balancing: the caller passes a weight
   // field (e.g. fluid work + gamma*particle_count) and both flow and dem rebuild the SAME

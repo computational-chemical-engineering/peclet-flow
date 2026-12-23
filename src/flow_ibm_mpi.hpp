@@ -293,6 +293,7 @@ void Solver<Grid>::redistribute(const peclet::core::decomp::BlockDecomposer<3>& 
     // Bounds of a mode that went off since the last projection are not kept.
     const bool keepBfpBounds = bfpChebSet_ && !pressureOperatorStale();
     resampleOwners();
+    renewExactCrossings(ob, nb);
     setSolid(gatherInner(sdf_), cutcellPressure_);
     bfpChebSet_ = keepBfpBounds;
   }
@@ -386,6 +387,27 @@ int Solver<Grid>::rebalanceByWeights(const std::vector<peclet::core::Real>& w) {
 template <class Grid>
 std::vector<CutcellMG::PlanRow> Solver<Grid>::pressureMgPlan() const {
   return mg_.builtPlan();
+}
+
+template <class Grid>
+void Solver<Grid>::renewExactCrossings(const peclet::core::decomp::Block<3>& from,
+                                       const peclet::core::decomp::Block<3>& to) {
+  if (!hasExactCross_)
+    return;
+  if (sceneCrossings_) {
+    setExactCrossingsFromScene();
+    return;
+  }
+  // A set from the caller (setExactCrossings, before initMpi) belongs to the old block. One rank
+  // must not drop it alone: the overlay would mix exact and sampled distances.
+  int local = from.origin != to.origin || from.size != to.size ? 1 : 0, any = 0;
+  MPI_Allreduce(&local, &any, 1, MPI_INT, MPI_MAX, comm_);
+  if (!any)
+    return;
+  hasExactCross_ = false;
+  for (auto& perComponent : tEx_)
+    for (CCField& t : perComponent)
+      t = CCField();
 }
 #endif
 
@@ -564,14 +586,8 @@ void Solver<Grid>::resizeBlockScratch() {
   resizeIfAllocated(divAdv_, "divAdv", n);
   resizeIfAllocated(epsRho_, "epsRho", n);
   resizeIfAllocated(epsPrev_, "epsPrev", n);  // eps^n is STATE: `redistribute` re-seeds it (6b)
-  for (int c = 0; c < 3; ++c)
-    for (int k = 0; k < 3; ++k)
-      if (tEx_[c][k].extent(0) != 0 && tEx_[c][k].extent(0) != (std::size_t)nx_ * ny_ * nz_) {
-        tEx_[c][k] = CCField();  // exact crossings are single-rank only; drop the stale set
-        hasExactCross_ = false;
-      }
-  // `cutOwner_` is not resized here: `redistribute` samples it again from the scene (step 5). The
-  // consumers' guard `extent(0) == nx_*ny_*nz_` does not see a move to a block of the same size.
+  // `cutOwner_` and `tEx_` are not resized here: `redistribute` evaluates them again from the scene
+  // (step 5). A test of their size does not see a move to a block of the same size.
 }
 
 }  // namespace peclet::flow
