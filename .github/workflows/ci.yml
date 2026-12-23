@@ -113,7 +113,13 @@ jobs:
             libopenmpi-dev openmpi-bin
           python3 -m pip install --upgrade pip
           python3 -m pip install "nanobind==${NANOBIND_VERSION}" numpy
+          # mpi4py compiled from source against the OpenMPI installed above (never a binary wheel: the
+          # Python MPI tests must run on the same MPI library as the module and mpirun). Without it the
+          # Python np>=2 tests exit 77 (ctest "Skipped") or fail on the import, and the np=4 / np=8
+          # rungs never run (CI red from ff63f38 to b1443ea, 2026-12).
+          python3 -m pip install --no-binary=mpi4py mpi4py
           mpirun --version
+          python3 -c "from mpi4py import MPI; print('mpi4py', MPI.Get_library_version().splitlines()[0])"
 
       - name: Cache Kokkos install
         id: kokkos-cache
