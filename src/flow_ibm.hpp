@@ -1657,12 +1657,13 @@ class Solver {
   void stepBalancedForce(bool hoisted);
   // Per Picard iteration: velocity ghosts, advection inputs and the porous div(u) compensation.
   void stepPredictorInputs();
+  // Per Picard iteration: the implicit-FOU stencil and the outflow backflow stabilization, before
+  // the right-hand side, which reads the row scale and the moving-wall term built with the stencil.
+  void stepPredictorOperator();
   // Per Picard iteration: the momentum right-hand side. Returns colocatedFaceForce().
   bool stepPredictorRhs();
   // Per Picard iteration: the CSF and full-stress terms added to that right-hand side.
   void stepPredictorForces(bool coloFF, bool fullStress);
-  // Per Picard iteration: the implicit-FOU stencil and the outflow backflow stabilization.
-  void stepPredictorOperator();
   // Per Picard iteration: the advecting velocity restricted to the velocity-MG coarse levels.
   void stepPredictorCoarseAdvection();
   // Per Picard iteration: the momentum solves and the u* stash for the reaction force.

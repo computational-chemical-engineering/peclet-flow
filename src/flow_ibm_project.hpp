@@ -46,9 +46,11 @@ void Solver<Grid>::step() {
       for (int c = 0; c < 3; ++c)
         Kokkos::deep_copy(prev_[c], C[c].u);
     stepPredictorInputs();
+    // The operator BEFORE its right-hand side: the moving-wall term of that side (inhom) is built
+    // with the stencil and, with implicit advection, contains the upwind part of its cut links.
+    stepPredictorOperator();
     const bool coloFF = stepPredictorRhs();
     stepPredictorForces(coloFF, fullStress);
-    stepPredictorOperator();
     stepPredictorCoarseAdvection();
     const double tp1 = phaseTick();
     tPredictor_ += tp1 - tp0;

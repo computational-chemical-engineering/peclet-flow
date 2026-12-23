@@ -566,6 +566,24 @@ if(PECLET_FLOW_BUILD_TESTS)
            WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
   set_tests_properties(velocity_solver_name PROPERTIES ENVIRONMENT "${_flow_py_env}"
                        LABELS verify SKIP_RETURN_CODE 77)
+  # The moving-wall term of the right-hand side is the one of the operator of the same iteration: rebuilding
+  # the wall velocity or the geometry before every step, or a rebalance, changes nothing.
+  add_test(NAME moving_wall_term
+           COMMAND ${Python_EXECUTABLE}
+                   ${CMAKE_CURRENT_SOURCE_DIR}/tests/python/test_moving_wall_term.py
+           WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
+  set_tests_properties(moving_wall_term PROPERTIES ENVIRONMENT "${_flow_py_env}"
+                       LABELS verify SKIP_RETURN_CODE 77)
+  if(PECLET_FLOW_MPI)
+    foreach(_np 2)
+      add_test(NAME moving_wall_term_np${_np}
+               COMMAND ${MPIEXEC_EXECUTABLE} -np ${_np} ${MPIEXEC_PREFLAGS} ${Python_EXECUTABLE}
+                       ${CMAKE_CURRENT_SOURCE_DIR}/tests/python/test_moving_wall_term.py
+               WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
+      set_tests_properties(moving_wall_term_np${_np} PROPERTIES ENVIRONMENT "${_flow_py_env}"
+                           LABELS verify PROCESSORS ${_np} SKIP_RETURN_CODE 77)
+    endforeach()
+  endif()
   # The AUTO scheme's fallback to gauge-exact is kept at the next geometry build and after a rebalance (np 2),
   # and VoF counts also when it is enabled before the geometry: bitwise an explicit 'gauge-exact'.
   add_test(NAME collocated_auto_kept
