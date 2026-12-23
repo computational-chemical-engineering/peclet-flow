@@ -165,12 +165,15 @@ void Solver<Grid>::setSolidSelectScheme() {
     // scheme default is AUTO = the GHOST (fluid-only) projection — family-free, unconditionally
     // stable, protocol-independent (doc/collocated_invisible_subspace.md; clean ladders both
     // beds) — falling back to gauge-exact with a stderr notice on the configurations the ghost
-    // v1 does not support (porous / variable-rho / domain-BC / Chebyshev / analytic overrides).
+    // v1 does not support (porous / variable-rho / VoF / domain-BC / Chebyshev / analytic
+    // overrides).
     // Any explicit scheme selection (set_collocated_scheme / set_face_interp /
     // set_ghost_projection / set_fluid_only_constraint) disables AUTO.
     if (colSchemeAuto_) {
-      const bool ok = !(porous_ || varRho_ || hasBc_ || useChebyshev_ || hasExactCross_ ||
-                        hasOpenOverride_ || fluidOnlyMode_ != 0);
+      // A fallback once taken (here or in collocatedV8AutoFallback) is kept: the scheme must not
+      // change back at the next geometry build or rebalance.
+      const bool ok = !(colAutoFellBack_ || porous_ || varRho_ || vofEnabled_ || hasBc_ ||
+                        useChebyshev_ || hasExactCross_ || hasOpenOverride_ || fluidOnlyMode_ != 0);
       if (ok) {
         ghostProjection_ = true;
         gpMatrixOrder_ = 2;
@@ -182,10 +185,12 @@ void Solver<Grid>::setSolidSelectScheme() {
           gpNRows_ = -1;
         ghostProjection_ = false;
         faceInterp_ = 9;
-        fprintf(stderr,
-                "peclet::flow SolverColocated: AUTO scheme fell back to gauge-exact "
-                "(configuration unsupported by the ghost projection v1). Select explicitly "
-                "with set_collocated_scheme to silence this notice.\n");
+        if (!colAutoFellBack_)
+          fprintf(stderr,
+                  "peclet::flow SolverColocated: AUTO scheme fell back to gauge-exact "
+                  "(configuration unsupported by the ghost projection v1). Select explicitly "
+                  "with set_collocated_scheme to silence this notice.\n");
+        colAutoFellBack_ = true;
       }
     }
   }

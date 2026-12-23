@@ -378,7 +378,8 @@ before touching this path; `doc/collocated_paper_plan.md` tracks results,
 `doc/fluid_only_constraint_plan.md` is the production plan. **The default is AUTO = `"ghost"`** (the
 fluid-only scheme, since 2026-08-25). AUTO falls back to `"gauge-exact"` with a stderr notice where
 ghost v1 is unsupported: porous, variable-ρ, domain BCs, Chebyshev, exact-crossing / openness
-overrides, a fluid-only instrument mode, and V8 (variable density / CSF enabled after the geometry).
+overrides, a fluid-only instrument mode, VoF, and variable density enabled after the geometry; once
+taken, the fallback is kept at later geometry builds and rebalances.
 Any explicit `set_collocated_scheme` / `diagnostics.set_face_interp` / `set_ghost_projection` /
 `set_fluid_only_constraint` disables AUTO; tests and baselines pin schemes explicitly.
 

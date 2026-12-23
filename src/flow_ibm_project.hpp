@@ -539,6 +539,7 @@ void Solver<Grid>::collocatedV8AutoFallback(const char* why) {
     if (colSchemeAuto_ && ghostProjection_) {
       dropGhostProjection();
       faceInterp_ = 9;
+      colAutoFellBack_ = true;
       fprintf(stderr,
               "peclet::flow SolverColocated: AUTO scheme fell back to gauge-exact (%s is rung V8 "
               "and the ghost projection v1 does not support it). Select explicitly with "

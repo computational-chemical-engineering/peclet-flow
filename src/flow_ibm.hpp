@@ -5502,6 +5502,7 @@ class Solver {
   bool ghostProjection_ = false;  // directional ghost-cell projection (the collocated AUTO default)
   bool colSchemeAuto_ = Grid::collocated;  // AUTO scheme resolution at setSolid (cleared by any
                                            // explicit scheme selection)
+  bool colAutoFellBack_ = false;  // AUTO fell back to gauge-exact: kept at later geometry builds
   GpOverlayMReal gpOv_;            // its per-row overlay (built by setSolid), follows MReal (G.6)
   Kokkos::View<int*, CCMem> gpIdMap_;
   Kokkos::View<int, CCMem> gpCounter_;
