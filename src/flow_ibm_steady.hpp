@@ -88,12 +88,13 @@ std::array<std::vector<double>, 4> Solver<Grid>::steadyResidual(const std::vecto
           "diagnostics.steady_residual: each field must be an (nx, ny, nz) array of this rank's "
           "block");
 
-  // The momentum stencil of the equations in scope, always built here: the stencil in place may be
-  // that of a mode that is off by now (implicit advection, variable viscosity or density, porous
-  // continuity), because switching a mode off marks nothing for a rebuild. A stencil that was right
-  // is rebuilt bitwise, so the next step is unchanged; a left-over one is replaced for step() too.
-  // The build folds in the wall-velocity fields, which outlive a stopped instance until the next
-  // refresh; in scope nothing moves, and buildWallVelocity then zeroes them.
+  // The momentum stencil of the equations in scope, always built here. The stencil a mode left
+  // behind (implicit advection, variable viscosity or density, porous continuity) is marked where
+  // it is written (momStencilNonConst_) and stepStencils would replace it unasked. A stopped wall
+  // marks nothing: its wall-velocity fields, and the wall term built from them, outlive the motion
+  // until the next refresh. In scope nothing moves, buildWallVelocity zeroes the fields, and only
+  // a build takes the term out. A stencil that was right is rebuilt bitwise, so the next step is
+  // unchanged; a left-over one is replaced for step() too.
   buildWallVelocity();
   dtDirty_ = true;
   stepStencils();
