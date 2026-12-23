@@ -1046,13 +1046,13 @@ bool Solver<Grid>::foldedVelocityMg() const {
   if (!hasBc_ || !useVelocityMg_ || hasSolid_ || (implicitFou_ && advectsMomentum()))
     return false;
   // The collocated sweeps always read the assembled stencil, which holds these.
-  return Grid::collocated || !(varProps_ || varRho_ || hasDrag_);
+  return Grid::collocated || !(varProps_ || effVarRho() || hasDrag_);
 }
 
 template <class Grid>
 bool Solver<Grid>::bcStencilPath() const {
-  return hasBc_ && (hasSolid_ ||
-                    (!foldedVelocityMg() && (implicitAdv() || varProps_ || varRho_ || hasDrag_)));
+  return hasBc_ && (hasSolid_ || (!foldedVelocityMg() &&
+                                  (implicitAdv() || varProps_ || effVarRho() || hasDrag_)));
 }
 
 template <class Grid>

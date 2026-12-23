@@ -1710,8 +1710,8 @@ class Solver {
   bool implicitAdv() const;
   // The all-fluid domain-BC velocity MG runs: walls or open faces, no solid. Its operator is the
   // folded constant-coefficient diffusion on every level, so a set_implicit_advection request or a
-  // per-cell coefficient (variable density, drag) gives way to the red-black sweeps on the
-  // assembled stencil, as with a solid; without that they were left out of the solve.
+  // per-cell coefficient (variable density, porosity, drag) gives way to the red-black sweeps on
+  // the assembled stencil, as with a solid; without that they were left out of the solve.
   bool foldedVelocityMg() const;
   // Whether the solver's OWN momentum-advection operator runs: set_advection, unless
   // enable_vof_momentum is on -- there the VoF fluxes already carry rho*u (buildRhsVarMom reads
@@ -1727,8 +1727,9 @@ class Solver {
   // + reflection-ghost BCs), not the all-fluid const-coeff fold. Needed when (a) an immersed solid
   // is present (cut-cell no-slip must be in the operator), or (b) advection is implicit (the FOU
   // upwind lives in the stencil -> stable at large dt, the fully-implicit design), or (c) any
-  // per-cell coefficient lives in the stencil: variable properties, or the implicit CFD-DEM drag
-  // diagonal (hasDrag_). Without (c) an all-fluid domain-BC problem fell through to the
+  // per-cell coefficient lives in the stencil: variable properties, the porosity of the
+  // eps-weighted momentum (effVarRho), or the implicit CFD-DEM drag diagonal
+  // (hasDrag_). Without (c) an all-fluid domain-BC problem fell through to the
   // CONST-COEFFICIENT fold smoother (Ac = rho/dt + 6mu computed inline), which never reads the
   // assembled band -- the drag never entered the momentum operator while the porous projection's
   // w_f=idt/(idt+beta_f) assumed it did, an inconsistency with pressure-loop gain beta*dt/rho (a
