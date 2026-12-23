@@ -324,86 +324,8 @@ std::vector<double> Solver<Grid>::hydroForceTorqueReaction() {
   // v4: owner-boundary attribution correction (see the doc block). Only meaningful with at
   // least two instances and the incremental pressure (P_ holds the physical pressure).
   if (nInst_ > 1 && incremental_ && cutcellPressure_) {
-    fillGhosts(P_);
-    CCConst pf = CCConst(P_);
-    for (int c = 0; c < 3; ++c) {
-      CCConst mk = CCConst(C[c].mask);
-      const long strd = (c == 0) ? 1 : (c == 1) ? e_.x : (long)e_.x * e_.y;
-      const auto po = Grid::offset(c);
-      const double offx = po.x, offy = po.y, offz = po.z;
-      const double offc = (c == 0) ? offx : (c == 1) ? offy : offz;
-      const int cc = c, nc = globalResolution()[c];
-      // PHASE 2 (§4.4, a site the note's list does not name): this correction REMOVES a term that
-      // is already inside `F_a = -sum R_a h_a' V'`, so it must carry exactly the factor that term
-      // carries there.  The momentum row's pressure gradient is `w_c (P(i) - P(i-s))` since C1/C2,
-      // and F multiplies by `h_c' V'`, so the combined factor on `pi(i)` is
-      // `w_c h_c' V' = V'/h_c'` -- the physical area of the face, as it must be for a pressure
-      // force.  Exactly 1.0 isotropic (1.0/1.0), so this is an identity multiplication.
-      const double kP = u_.vol / u_.hp[c];
-      Kokkos::parallel_for(
-          "peclet::flow::hydro_reaction_owner_flux",
-          MDRange3<CCExec>(space, {G, G, G}, {e.x - G, e.y - G, e.z - G}),
-          KOKKOS_LAMBDA(int x, int y, int z) {
-            const long i = (long)x + (long)y * e.x + (long)z * (long)e.x * e.y;
-            const long j = i + strd;  // the +s neighbour: visit once
-            if (mk(i) > 0.5 || mk(j) > 0.5)
-              return;  // wall faces stay in the wall force
-            const peclet::core::Vec3<double> pa{
-                sm.a[0] + sm.b[0] * ((double)(x - G + og.x) + offx),
-                sm.a[1] + sm.b[1] * ((double)(y - G + og.y) + offy),
-                sm.a[2] + sm.b[2] * ((double)(z - G + og.z) + offz)};
-            // The +c point at the position the budget gave it (same expression, wrapped index):
-            // where it is equally far from two bodies, round-off picks the owner, and both must
-            // pick the same one.
-            int gb = (cc == 0 ? x + og.x : cc == 1 ? y + og.y : z + og.z) - G + 1;
-            if (gb == nc)
-              gb = 0;
-            peclet::core::Vec3<double> pb = pa;
-            (cc == 0 ? pb.x : cc == 1 ? pb.y : pb.z) = sm.a[cc] + sm.b[cc] * ((double)gb + offc);
-            const int oa = q.owner(pa), ob = q.owner(pb);
-            if (oa == ob || oa < 0 || ob < 0)
-              return;
-            // One-sided staggered gradients: point i reads pi(i) - pi(i-s); point j = i+s
-            // reads pi(j) - pi(i). The cell shared by this owner-boundary face is cell i,
-            // entering a's telescoped sum(grad pi) with +pi(i) (via point i) and b's with
-            // -pi(i) (via point j). F_attr = -sum R carries +sum(grad pi), so a's attribution
-            // holds +pi(i) and b's -pi(i) from this face: a pure transfer across the owner
-            // partition that belongs to NEITHER wall. Remove it from both, symmetrically --
-            // the pairwise cancellation is what keeps the total exact.
-            const double flux = pf(i) * kP;
-            Kokkos::atomic_add(&Fd(3 * oa + cc), -flux);
-            Kokkos::atomic_add(&Fd(3 * ob + cc), +flux);
-            const peclet::core::Vec3<double> raq = peclet::core::geom::minImage(
-                peclet::core::Vec3<double>{pa.x - cen(3 * oa + 0), pa.y - cen(3 * oa + 1),
-                                           pa.z - cen(3 * oa + 2)},
-                box);
-            const peclet::core::Vec3<double> rbq = peclet::core::geom::minImage(
-                peclet::core::Vec3<double>{pa.x - cen(3 * ob + 0), pa.y - cen(3 * ob + 1),
-                                           pa.z - cen(3 * ob + 2)},
-                box);
-            const peclet::core::Vec3<double> ra{raq.x * sm.dToInt, raq.y * sm.dToInt,
-                                                raq.z * sm.dToInt};
-            const peclet::core::Vec3<double> rb{rbq.x * sm.dToInt, rbq.y * sm.dToInt,
-                                                rbq.z * sm.dToInt};
-            if (cc == 0) {
-              Kokkos::atomic_add(&Td(3 * oa + 1), ra.z * -flux);
-              Kokkos::atomic_add(&Td(3 * oa + 2), -ra.y * -flux);
-              Kokkos::atomic_add(&Td(3 * ob + 1), rb.z * +flux);
-              Kokkos::atomic_add(&Td(3 * ob + 2), -rb.y * +flux);
-            } else if (cc == 1) {
-              Kokkos::atomic_add(&Td(3 * oa + 0), -ra.z * -flux);
-              Kokkos::atomic_add(&Td(3 * oa + 2), ra.x * -flux);
-              Kokkos::atomic_add(&Td(3 * ob + 0), -rb.z * +flux);
-              Kokkos::atomic_add(&Td(3 * ob + 2), rb.x * +flux);
-            } else {
-              Kokkos::atomic_add(&Td(3 * oa + 0), ra.y * -flux);
-              Kokkos::atomic_add(&Td(3 * oa + 1), -ra.x * -flux);
-              Kokkos::atomic_add(&Td(3 * ob + 0), rb.y * +flux);
-              Kokkos::atomic_add(&Td(3 * ob + 1), -rb.x * +flux);
-            }
-          });
-    }
-    space.fence();
+    fillGhosts(P_);  // read by no kernel here; kept so that a force call leaves the state as before
+    ownerBoundaryCorrection(Fd, Td);
   }
   using HostV = Kokkos::View<double*, Kokkos::HostSpace, Kokkos::MemoryTraits<Kokkos::Unmanaged>>;
   Kokkos::deep_copy(HostV(out.data(), m), Fd);
@@ -417,6 +339,192 @@ std::vector<double> Solver<Grid>::hydroForceTorqueReaction() {
   }
 #endif
   return out;
+}
+
+// The owner-boundary correction of the reaction (v4 and v5 of the doc block): first every change of
+// owner at a cell whose pressure a momentum point reads; the ones left over sit in a gap closed by
+// the walls of two bodies and take the pressure extended into it, layer by layer from the rim of
+// the gap. Without such a cell (no two bodies closer than about two cells) there is no extension
+// and no copy.
+template <class Grid>
+void Solver<Grid>::ownerBoundaryCorrection(OwnerLoad Fd, OwnerLoad Td) {
+  auto sumRanks = [&](std::array<long, 2> v) {
+#ifdef PECLET_FLOW_MPI
+    if (distributed_) {
+      std::array<long, 2> g{0, 0};
+      MPI_Allreduce(v.data(), g.data(), 2, MPI_LONG, MPI_SUM, comm_);
+      return g;
+    }
+#endif
+    return v;
+  };
+  // Each inner cell settles the owner change across itself: none is seen twice, on any partition.
+  long open = sumRanks({ownerBoundaryTransfer(P_, CCField(), 1, Fd, Td), 0})[0];
+  if (open == 0)
+    return;
+  CCField pe("ownerPressure", n_), layer("ownerPressureLayer", n_);
+  Kokkos::deep_copy(pe, P_);
+  for (int k = 1; open > 0; ++k) {
+    const long filled = extendOwnerPressure(pe, layer, k);
+    const auto done = sumRanks({ownerBoundaryTransfer(pe, layer, k + 1, Fd, Td), filled});
+    open -= done[0];
+    if (done[1] == 0)
+      break;  // no fluid in the domain: there is no pressure to transfer
+  }
+}
+
+// Moves the pressure at every change of owner from the one owner to the other. k = 1: at the cells
+// with a momentum point on one of their six faces (P_ is the pressure those points read); returns
+// the number of owner changes at the other cells. k > 1: at the cells of layer k; returns the
+// number settled.
+template <class Grid>
+long Solver<Grid>::ownerBoundaryTransfer(CCConst p, CCConst layer, int k, OwnerLoad Fd,
+                                         OwnerLoad Td) {
+  CCExec space;
+  const C3 e = e_, og = og_;
+  const auto q = sceneQ_->view();
+  auto cen = instCenD_;
+  const auto box = q.box;
+  const SceneMap sm = sceneMap();
+  const std::array<int, 3> cells = globalResolution();
+  const MomentumPointFaces points{C[0].mask, C[1].mask, C[2].mask, e.x, (long)e.x * e.y};
+  const double kd = k;
+  Kokkos::View<long, CCMem> counted("ownerChanges");
+  for (int c = 0; c < 3; ++c) {
+    const auto po = Grid::offset(c);
+    const double offx = po.x, offy = po.y, offz = po.z;
+    const double offc = (c == 0) ? offx : (c == 1) ? offy : offz;
+    const int cc = c, nc = cells[c];
+    // PHASE 2 (§4.4, a site the note's list does not name): this correction REMOVES a term that
+    // is already inside `F_a = -sum R_a h_a' V'`, so it must carry exactly the factor that term
+    // carries there.  The momentum row's pressure gradient is `w_c (P(i) - P(i-s))` since C1/C2,
+    // and F multiplies by `h_c' V'`, so the combined factor on `pi(i)` is
+    // `w_c h_c' V' = V'/h_c'` -- the physical area of the face, as it must be for a pressure
+    // force.  Exactly 1.0 isotropic (1.0/1.0), so this is an identity multiplication.
+    const double kP = u_.vol / u_.hp[c];
+    Kokkos::parallel_for(
+        "peclet::flow::hydro_reaction_owner_flux",
+        MDRange3<CCExec>(space, {G, G, G}, {e.x - G, e.y - G, e.z - G}),
+        KOKKOS_LAMBDA(int x, int y, int z) {
+          const long i = (long)x + (long)y * e.x + (long)z * (long)e.x * e.y;
+          if (kd > 1.0 && layer(i) != kd)
+            return;
+          // The momentum points on the two c-faces of cell i. EVERY change of owner between them
+          // counts, wall points included: only then is the boundary of an owner region closed.
+          const peclet::core::Vec3<double> pa{sm.a[0] + sm.b[0] * ((double)(x - G + og.x) + offx),
+                                              sm.a[1] + sm.b[1] * ((double)(y - G + og.y) + offy),
+                                              sm.a[2] + sm.b[2] * ((double)(z - G + og.z) + offz)};
+          // The +c point at the position the budget gave it (same expression, wrapped index): where
+          // it is equally far from two bodies, round-off picks the owner, and both must pick the
+          // same.
+          int gb = (cc == 0 ? x + og.x : cc == 1 ? y + og.y : z + og.z) - G + 1;
+          if (gb == nc)
+            gb = 0;
+          peclet::core::Vec3<double> pb = pa;
+          (cc == 0 ? pb.x : cc == 1 ? pb.y : pb.z) = sm.a[cc] + sm.b[cc] * ((double)gb + offc);
+          const int oa = q.owner(pa), ob = q.owner(pb);
+          if (oa == ob || oa < 0 || ob < 0)
+            return;
+          const bool hasPressure = kd > 1.0 || points.any(i);
+          if (kd > 1.0 || !hasPressure)
+            Kokkos::atomic_inc(&counted());
+          if (!hasPressure)
+            return;
+          // One-sided staggered gradients: point i reads pi(i) - pi(i-s); point j = i+s
+          // reads pi(j) - pi(i). The cell shared by this owner-boundary face is cell i,
+          // entering a's telescoped sum(grad pi) with +pi(i) (via point i) and b's with
+          // -pi(i) (via point j). F_attr = -sum R carries +sum(grad pi), so a's attribution
+          // holds +pi(i) and b's -pi(i) from this face: a pure transfer across the owner
+          // partition that belongs to NEITHER wall. Remove it from both, symmetrically --
+          // the pairwise cancellation is what keeps the total exact.
+          const double flux = p(i) * kP;
+          Kokkos::atomic_add(&Fd(3 * oa + cc), -flux);
+          Kokkos::atomic_add(&Fd(3 * ob + cc), +flux);
+          const peclet::core::Vec3<double> raq = peclet::core::geom::minImage(
+              peclet::core::Vec3<double>{pa.x - cen(3 * oa + 0), pa.y - cen(3 * oa + 1),
+                                         pa.z - cen(3 * oa + 2)},
+              box);
+          const peclet::core::Vec3<double> rbq = peclet::core::geom::minImage(
+              peclet::core::Vec3<double>{pa.x - cen(3 * ob + 0), pa.y - cen(3 * ob + 1),
+                                         pa.z - cen(3 * ob + 2)},
+              box);
+          const peclet::core::Vec3<double> ra{raq.x * sm.dToInt, raq.y * sm.dToInt,
+                                              raq.z * sm.dToInt};
+          const peclet::core::Vec3<double> rb{rbq.x * sm.dToInt, rbq.y * sm.dToInt,
+                                              rbq.z * sm.dToInt};
+          if (cc == 0) {
+            Kokkos::atomic_add(&Td(3 * oa + 1), ra.z * -flux);
+            Kokkos::atomic_add(&Td(3 * oa + 2), -ra.y * -flux);
+            Kokkos::atomic_add(&Td(3 * ob + 1), rb.z * +flux);
+            Kokkos::atomic_add(&Td(3 * ob + 2), -rb.y * +flux);
+          } else if (cc == 1) {
+            Kokkos::atomic_add(&Td(3 * oa + 0), -ra.z * -flux);
+            Kokkos::atomic_add(&Td(3 * oa + 2), ra.x * -flux);
+            Kokkos::atomic_add(&Td(3 * ob + 0), -rb.z * +flux);
+            Kokkos::atomic_add(&Td(3 * ob + 2), rb.x * +flux);
+          } else {
+            Kokkos::atomic_add(&Td(3 * oa + 0), ra.y * -flux);
+            Kokkos::atomic_add(&Td(3 * oa + 1), -ra.x * -flux);
+            Kokkos::atomic_add(&Td(3 * ob + 0), rb.y * +flux);
+            Kokkos::atomic_add(&Td(3 * ob + 1), -rb.x * +flux);
+          }
+        });
+  }
+  long n = 0;
+  Kokkos::deep_copy(n, counted);  // fences: the loads are complete
+  return n;
+}
+
+// Layer k + 1 of the pressure in the closed gaps: a cell without a pressure takes the mean of those
+// of its 26 neighbours that are in layers 1..k (1: a momentum point on a face). Any mean keeps a
+// constant; the flow in the neck of a contact is slow and its pressure close to uniform, so the
+// plain mean is enough, on unequal cells too. Returns the number of cells filled.
+template <class Grid>
+long Solver<Grid>::extendOwnerPressure(CCField p, CCField layer, int k) {
+  CCExec space;
+  const C3 e = e_;
+  const MDRange3<CCExec> inner(space, {G, G, G}, {e.x - G, e.y - G, e.z - G});
+  const long sy = e.x, sz = (long)e.x * e.y;
+  if (k == 1) {
+    const MomentumPointFaces points{C[0].mask, C[1].mask, C[2].mask, sy, sz};
+    Kokkos::parallel_for(
+        "peclet::flow::owner_pressure_seed", inner, KOKKOS_LAMBDA(int x, int y, int z) {
+          const long i = x + y * sy + z * sz;
+          layer(i) = points.any(i) ? 1.0 : 0.0;
+        });
+  }
+  // The stencil reads one ghost layer, corners included; the cells filled last round are new there.
+  fillGhosts(p);
+  fillGhosts(layer);
+  const double kd = k;
+  long filled = 0;
+  Kokkos::parallel_reduce(
+      "peclet::flow::owner_pressure_extend", inner,
+      KOKKOS_LAMBDA(int x, int y, int z, long& acc) {
+        const long i = x + y * sy + z * sz;
+        if (layer(i) > 0.0)
+          return;
+        double sum = 0.0;
+        int m = 0;
+        for (int dz = -1; dz <= 1; ++dz)
+          for (int dy = -1; dy <= 1; ++dy)
+            for (int dx = -1; dx <= 1; ++dx) {
+              const long j = i + dx + dy * sy + dz * sz;
+              // atomic: a neighbour may be entering layer k + 1 right now, which does not count yet
+              const double lj = Kokkos::atomic_load(&layer(j));
+              if (lj > 0.0 && lj <= kd) {
+                sum += p(j);
+                ++m;
+              }
+            }
+        if (m == 0)
+          return;
+        p(i) = sum / m;
+        Kokkos::atomic_store(&layer(i), kd + 1.0);
+        ++acc;
+      },
+      filled);
+  return filled;
 }
 
 template <class Grid>

@@ -2356,13 +2356,29 @@ class Solver {
   /// was HALF the physical value (lambda 0.62 against a physical floor of 1.36; the identical
   /// sphere in a single-instance periodic box reads 1.42), because the part of the pressure force
   /// transmitted beyond the sphere/tank mid-surface was booked to the tank. The correction
-  /// subtracts, for every fluid-fluid staggered face whose two momentum points have different
+  /// subtracts, for every staggered face (since v5; v4 took only the ones with fluid on both
+  /// sides) whose two momentum points have different
   /// owners, the face's pi-flux from the side that owned it and adds it to the other -- pairwise,
   /// so the total is untouched to round-off, and exactly nothing changes with fewer than two
   /// instances. pi is read from the accumulated P_ (incremental scheme; the rotational
   /// -mu*div(u*) deviation is the projection residual). Faces are visited once via the +s
   /// convention (each inner momentum point checks only its +s neighbour), which also makes the
   /// pass MPI-clean. The torque uses each side's own lever about its own centre.
+  ///
+  /// CLOSED OWNER REGIONS (v5, 2026-12-23): the transfer covers EVERY change of owner, wall points
+  /// included. v4 skipped a face with a wall point on either side, which left the region of a body
+  /// open next to a neighbour closer than two cells: a constant p0 in the pressure then acted on
+  /// it with (3 pi / 4) p0 D h per contact of two spheres, twice that on a flat wall -- 7 % of the
+  /// mean drag (rms) in a packed bed at 20 cells per diameter, 70-88 % of the buoyancy lost on a
+  /// sphere touching the floor of a tank at 16. A cell in the closed part of a gap has a pressure
+  /// no momentum point reads; it takes the mean of its neighbours that have one, layer by layer
+  /// from the rim. The total is untouched, and so is a body more than two cells away from the
+  /// next. Where bodies overlap, the split over the shared area is that of a point contact; only
+  /// the sum is defined there. The transfer also finds the owner of a point exactly as the budget
+  /// does: where a grid plane lies midway between two bodies round-off chooses the owner, and a
+  /// different choice in the two places left the pressure of that whole plane on one body, at any
+  /// distance.
+  /// Gates: ctest `hydro_force_touching{,_np1,_np2,_np4}`.
   ///
   /// v2 SCOPE, refused loudly: staggered only; implicit advection, porous, variable properties,
   /// domain BCs, ghost projection, drag diagonal, fluid-only star modes all put terms in the
@@ -2380,6 +2396,21 @@ class Solver {
   /// cross product consumes.  The "component-a normalisation" that puts `h_a' V'` on `F_a` above
   /// is an argument about MOMENTUM ROWS, and this term is not one.
   std::vector<double> hydroForceTorqueReaction();
+  using OwnerLoad = Kokkos::View<double*, CCMem>;  ///< 3 components per scene instance
+  /// The cells whose pressure a (fluid) momentum point reads: one on any of their six faces.
+  struct MomentumPointFaces {
+    CCConst mx, my, mz;  // the solid masks of the three components
+    long sy, sz;
+    KOKKOS_INLINE_FUNCTION bool any(long i) const {
+      return mx(i) <= 0.5 || mx(i + 1) <= 0.5 || my(i) <= 0.5 || my(i + sy) <= 0.5 ||
+             mz(i) <= 0.5 || mz(i + sz) <= 0.5;
+    }
+  };
+  // The per-body attribution (v4, v5 above): phases of hydroForceTorqueReaction, not for other
+  // callers.
+  void ownerBoundaryCorrection(OwnerLoad Fd, OwnerLoad Td);
+  long ownerBoundaryTransfer(CCConst p, CCConst layer, int k, OwnerLoad Fd, OwnerLoad Td);
+  long extendOwnerPressure(CCField p, CCField layer, int k);
 
 
 
