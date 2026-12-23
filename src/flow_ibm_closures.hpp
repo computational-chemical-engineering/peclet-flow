@@ -592,8 +592,11 @@ void Solver<Grid>::closureRefreshUnits(Closure& cl) {
 
 template <class Grid>
 void Solver<Grid>::updateProperties() {
-  for (auto& cl : closures_)
+  for (auto& cl : closures_) {
     applyClosure(cl, e_, G);
+    if (cl.outName == "mu")
+      muFieldDefault_ = false;  // the closure's field from now on: setMu leaves it alone
+  }
 }
 
 template <class Grid>

@@ -315,6 +315,8 @@ void Solver<Grid>::setMu(double m) {
   if (mi != mu_) {
     mu_ = mi;
     dtDirty_ = true;  // the momentum stencil bakes mu in its off-diagonals (rebuildStencils)
+    if (muFieldDefault_)
+      Kokkos::deep_copy(muField_, mu_);
   }
 }
 

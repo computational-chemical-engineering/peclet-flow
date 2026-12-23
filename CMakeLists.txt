@@ -538,6 +538,14 @@ if(PECLET_FLOW_BUILD_TESTS)
            WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
   set_tests_properties(porous_walls_momentum PROPERTIES ENVIRONMENT "${_flow_py_env}"
                        LABELS verify SKIP_RETURN_CODE 77)
+  # set_mu after set_property_mode('variable') reaches the default viscosity field; a field that the user or
+  # a closure wrote is kept. Bitwise.
+  add_test(NAME late_scalar_viscosity
+           COMMAND ${Python_EXECUTABLE}
+                   ${CMAKE_CURRENT_SOURCE_DIR}/tests/python/test_late_scalar_viscosity.py
+           WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
+  set_tests_properties(late_scalar_viscosity PROPERTIES ENVIRONMENT "${_flow_py_env}"
+                       LABELS verify SKIP_RETURN_CODE 77)
   # Leaving the ghost projection after the geometry puts the cut-cell openness back into the pressure
   # operator: equal to a solver that never had it.
   add_test(NAME ghost_projection_off

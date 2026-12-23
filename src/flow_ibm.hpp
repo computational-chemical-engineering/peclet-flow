@@ -5677,7 +5677,7 @@ class Solver {
   vof::SvList svRhsList_;     // the band-term worklist (sharpRhsCompact), 8 B/cell
   long svRhsN_ = 0;           // ... and its length this step
   CCField muField_;          // per-cell dynamic viscosity (when varProps_)
-  bool muFieldDefault_ = false;  // muField_ still holds the scalar mu (refreshUnitDerived re-seeds)
+  bool muFieldDefault_ = false;  // muField_ still holds the scalar mu: setMu and the scales re-seed
   int varRotMode_ = 0;       // rotational term under varProps: 0 chi*mu_min, 1 chi*mu(i), 2 off
   double varRotChi_ = 1.0;   // rotational coefficient scale chi
   bool varRho_ = false;      // variable density (momentum + projection); staggered only
