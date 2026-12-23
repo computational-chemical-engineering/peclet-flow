@@ -193,6 +193,24 @@ def main(distributed):
         r = load(s)[0, 0, 1] / (np.pi / 6)
         check(abs(r - 1) <= limit, f"tank {n}, gap 1h: force / buoyancy {r:.4f} (within {limit})")
 
+    def hydrostatic_pressure(s, n, box, force_y):
+        """Set the exact hydrostatic pressure of a body force (0, force_y, 0) on this rank's block, in the solver's units."""
+        o, c = pf.mpi_block(*n) if distributed else ((0, 0, 0), n)
+        s.set_field("p", np.ones(tuple(c), order="F"))
+        unit = np.array(s.get_p())[0, 0, 0]  # physical pressure per stored unit
+        y = (o[1] + np.arange(c[1]) + 0.5) * (box[1] / n[1])
+        p = np.broadcast_to((force_y * y)[None, :, None], tuple(c)) / unit
+        s.set_field("p", np.asfortranarray(p))
+
+    n, box, slab = (32, 64, 32), (2.0, 4.0, 2.0), (0.21, 0.61)
+    for x, z in ((1.03, 1.013), (1.0131, 1.047), (0.991, 1.022), (1.0577, 0.9713), (1.021, 1.0009)):
+        s = solver(pf, n, box, [np.array([x, slab[1] + 0.5, z])], slab, (0.0, 0.0, 0.0), distributed)
+        s.step()
+        s.set_body_force((0.0, -1.0, 0.0))
+        hydrostatic_pressure(s, n, box, -1.0)
+        r = load(s)[0, 0, 1] / (np.pi / 6)
+        check(abs(r - 1) <= 0.02, f"tank {n}, touching the floor at ({x}, {z}): force / buoyancy {r:.4f} (within 0.02)")
+
     if root:
         print("FAIL" if failures else "PASS", f"({len(failures)} failures)")
     return 1 if failures else 0
