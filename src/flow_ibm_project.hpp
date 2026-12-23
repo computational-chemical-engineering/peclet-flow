@@ -27,6 +27,7 @@ void Solver<Grid>::step() {
     initVelocityMg();
     vmgDecided_ = true;
   }
+  stepVelocityMgNotice();
   const double ts0 = phaseTick();
   tPredictor_ = tMomentum_ = tProjection_ = 0.0;
   lastMomentumSweeps_ = 0;

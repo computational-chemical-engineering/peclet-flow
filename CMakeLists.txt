@@ -558,6 +558,14 @@ if(PECLET_FLOW_BUILD_TESTS)
                            LABELS verify PROCESSORS ${_np} SKIP_RETURN_CODE 77)
     endforeach()
   endif()
+  # diagnostics.velocity_solver() names the solver that runs, and a selected multigrid that is replaced is
+  # reported once.
+  add_test(NAME velocity_solver_name
+           COMMAND ${Python_EXECUTABLE}
+                   ${CMAKE_CURRENT_SOURCE_DIR}/tests/python/test_velocity_solver_name.py
+           WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
+  set_tests_properties(velocity_solver_name PROPERTIES ENVIRONMENT "${_flow_py_env}"
+                       LABELS verify SKIP_RETURN_CODE 77)
   # Leaving the ghost projection after the geometry puts the cut-cell openness back into the pressure
   # operator: equal to a solver that never had it.
   add_test(NAME ghost_projection_off

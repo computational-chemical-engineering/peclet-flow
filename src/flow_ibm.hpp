@@ -501,7 +501,12 @@ class Solver {
   void throwVelocityMgVariableMu(const char* who) const;
 
 
+  // The solver that smoothComp runs in the present configuration, not the setting.
   bool velocityMultigridActive() const;
+
+
+  // One notice per solver object when the multigrid the user selected is replaced by the sweeps.
+  void stepVelocityMgNotice();
 
 
   // Enable the agglomerated GraphAMG bottom solve in the pressure MG: the coarsest level is solved
@@ -5461,6 +5466,7 @@ class Solver {
   int vmgAutoMinExtent_ = 16;   // shortest per-rank inner extent the V-cycle is worth
   double vmgAutoMinCond_ = 13.0;  // operator condition number above which the V-cycle wins
                                   // (1 + 12 D; measured crossover D ~ 1)
+  bool vmgNotice_ = false;   // the "selected multigrid is replaced" notice was printed
   bool vmgDecided_ = false;  // the momentum-solver choice has been made (and the MG built)
   int vmgBuiltLevels_ = 0;   // the vmgLevels_ of the hierarchy in vmg_; 0 = none for this block
   int vmgLevels_ = 4, vmgVcycles_ = 8;  // IBM velocity multigrid (staircase)

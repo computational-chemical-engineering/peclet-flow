@@ -230,7 +230,7 @@ inline void bindDiagnosticsSolverOptions(C& cls) {
       "out of sweeps above kappa ~ 50 and then returns a solution that never met it. "
       "With domain BCs, implicit drag (enable_drag) or variable density runs 'gauss_seidel' also "
       "when 'multigrid' is selected; without a solid so do set_implicit_advection(True) and "
-      "set_porous_continuity(True). "
+      "set_porous_continuity(True). SolverColocated always runs 'gauss_seidel' there. "
       "MEASURED (384^3 cut-cell bed, Snellius): multigrid beats gauss_seidel 1.66x-2.23x "
       "across the CPU ladder and 2.19x on one H100; chebyshev beats gauss_seidel by the "
       "sqrt(kappa) factor theory predicts but loses to multigrid except at the smallest "
@@ -264,8 +264,10 @@ inline void bindDiagnosticsSolverOptions(C& cls) {
                : diag.s->velocityMultigridActive() ? std::string("multigrid")
                                                    : std::string("gauss_seidel");
       },
-      "The momentum solver actually in force, resolving 'auto'. Only meaningful after the "
-      "first step(), which is where the choice is made (dt and mu are final only then).");
+      "The momentum solver that runs in the present configuration: resolves 'auto', and answers "
+      "'gauss_seidel' where that replaces the selected solver (see set_velocity_solver; a "
+      "replaced 'multigrid' is also reported once on stderr). Only meaningful after the first "
+      "step(), which is where the choice is made (dt and mu are final only then).");
   cls.def(
       "velocity_mg_smoother",
       [](D& diag) {
@@ -310,7 +312,8 @@ inline void bindDiagnosticsSolverOptions(C& cls) {
       "mode with a global problem of at least min_global_cells (default 8M) and fewer than "
       "cells_per_rank (default 65536) cells per rank, off otherwise. So the value can differ "
       "from what the caller last set explicitly, and is only meaningful after geometry has "
-      "been installed (False on a fresh solver).");
+      "been installed (False on a fresh solver). Also False where 'gauss_seidel' replaces a "
+      "selected multigrid (see set_velocity_solver).");
 }
 
 /// `SolverDiagnostics` (and its collocated twin): momentum and pressure-solver options, pressure

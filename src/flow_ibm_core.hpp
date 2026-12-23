@@ -422,7 +422,7 @@ void Solver<Grid>::setVelocitySolverAuto() {
 
 template <class Grid>
 bool Solver<Grid>::velocityChebyshevActive() const {
-  return useVelocityCheb_;
+  return useVelocityCheb_ && !hasBc_;
 }
 
 template <class Grid>
@@ -514,7 +514,30 @@ void Solver<Grid>::throwVelocityMgVariableMu(const char* who) const {
 
 template <class Grid>
 bool Solver<Grid>::velocityMultigridActive() const {
-  return useVelocityMg_;
+  if (!useVelocityMg_ || (Grid::collocated && hasBc_))
+    return false;
+  return hasBc_ ? foldedVelocityMg() || mixedVelocityMg() : !useVelocityCheb_;
+}
+
+template <class Grid>
+void Solver<Grid>::stepVelocityMgNotice() {
+  if (vmgNotice_ || !vmgExplicit_ || !useVelocityMg_ || velocityMultigridActive())
+    return;
+  vmgNotice_ = true;
+  int r = 0;
+#ifdef PECLET_FLOW_MPI
+  if (distributed_)
+    MPI_Comm_rank(comm_, &r);
+#endif
+  if (r == 0)
+    std::fprintf(stderr,
+                 "peclet::flow %s: the selected velocity multigrid is replaced by 'gauss_seidel' "
+                 "(with domain BCs %s). Select 'gauss_seidel' or 'auto' with set_velocity_solver "
+                 "to silence this notice.\n",
+                 Grid::collocated ? "SolverColocated" : "Solver",
+                 Grid::collocated ? "it runs on the staggered grid only"
+                                  : "it does not support the drag, variable density, "
+                                    "porosity or implicit advection in force");
 }
 
 template <class Grid>
