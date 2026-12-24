@@ -87,7 +87,7 @@ Checks: >
 
 WarningsAsErrors: ''
 
-HeaderFilterRegex: 'include/peclet/voro/.*'
+HeaderFilterRegex: 'src/(vof/)?[A-Za-z0-9_]+\.hpp$'
 
 FormatStyle: file
 
