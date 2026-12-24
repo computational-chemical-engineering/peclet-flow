@@ -34,11 +34,18 @@
   (iii) a sequence that never passes -> "budget" after exactly 2 (num_passes + 3) blocks;
   (iv) two passing blocks at R = 0.9, then R = 1.1 for every later block -> "budget" after exactly
   2 (num_passes + 3) blocks, never "pass" (R >= 1 resets the pass count — what rev 2 relies on).
+* the warning for an rtol the stop test does not guarantee (below roundoff / (1 - slow_rate **
+  check_every) = 6.7e-10 with the defaults), on a scripted geometric decay: one RuntimeWarning at
+  the caller's line for 1e-10 and 1e-12, none for 1e-9 and 1e-4 nor for 1e-12 with roundoff 1e-15;
+  none for the two values the text advises; the result is the same with the warning shown or
+  ignored.
 
 Exit 0 pass, 1 fail, 77 skipped (no module).
 """
 import math
+import re
 import sys
+import warnings
 
 import numpy as np
 
@@ -420,8 +427,51 @@ def gate_certify():
           f"at {5 * budget}, never 'pass')")
 
 
+class DecayingSolver:
+    """A fake solver whose monitor is 1 + 1e-3 * 0.997**steps (the slowest decay assumed)."""
+
+    def __init__(self):
+        self.steps = 0
+
+    def step(self):
+        self.steps += 1
+
+    def monitor(self):
+        return 1.0 + 1e-3 * 0.997 ** self.steps
+
+
+def march_decay(action="always", **kw):
+    """A plain march of a DecayingSolver: its result and the RuntimeWarnings it gave."""
+    s = DecayingSolver()
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter(action)
+        res = pf.march_to_steady(s, s.monitor, max_steps=20000, accelerate=False, **kw)
+    return res, [w for w in caught if issubclass(w.category, RuntimeWarning)]
+
+
+def gate_rtol_warning():
+    print("rtol below what the stop test guarantees -> one RuntimeWarning", flush=True)
+    for kw, expected in (({"rtol": 1e-10}, 1), ({"rtol": 1e-12}, 1), ({"rtol": 1e-9}, 0),
+                         ({"rtol": 1e-4}, 0), ({"rtol": 1e-12, "roundoff": 1e-15}, 0)):
+        res, caught = march_decay(**kw)
+        check(len(caught) == expected and all(w.filename == __file__ for w in caught),
+              f"{kw}: {len(caught)} warnings (expected {expected}), {res.reason} after "
+              f"{res.steps} steps")
+    shown, caught = march_decay(rtol=1e-12)
+    ignored, _ = march_decay(action="ignore", rtol=1e-12)
+    check(shown == ignored, f"the result is the same with the warning shown or ignored: {shown}")
+    text = str(caught[0].message) if caught else ""
+    advised = re.search(r"smallest rtol guaranteed is (\S+)\. .* pass roundoff=(\S+) or", text)
+    check("rtol=1e-12" in text and "max_steps" in text and advised is not None, f"text: {text!r}")
+    if advised:
+        rtol, roundoff = map(float, advised.groups())
+        check(not march_decay(rtol=rtol)[1] and not march_decay(rtol=1e-12, roundoff=roundoff)[1],
+              f"no warning at the advised rtol={rtol:g}, nor at 1e-12 with roundoff={roundoff:g}")
+
+
 def main():
     gate_certify()
+    gate_rtol_warning()
     gate_adapter()
     gate_cell_force()
     gate_g0b()

@@ -624,6 +624,9 @@ res = peclet.flow.march_to_steady(s, lambda: float(s.get_u().mean()))   # <u_x> 
 - **The stop instrument is the study's** (geometric-remainder bound on the block change of
   `monitor()`); `accelerate=False` is that march step for step (ctest `march_to_steady`, G0(b)).
   Under MPI `monitor()` must return the same value on every rank (a global reduction).
+  An `rtol` below `roundoff / (1 - slow_rate**check_every)` (6.7e-10 with the defaults) is not
+  guaranteed, because a block also passes on `roundoff` alone: the march gives a `RuntimeWarning`;
+  pass a smaller `roundoff` to enforce it (the march may then end with `"max_steps"`).
 - **Acceleration is type-II Anderson on the march state** (u, v, w + P; collocated with projected-face
   advection + uf/vf/wf), velocity-only metric. Phase A mixes until the relative velocity residual is
   `(1 - slow_rate) * rtol`; phase B certifies on consecutive PLAIN steps with the unchanged

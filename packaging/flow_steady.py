@@ -37,6 +37,7 @@ rebuilds its history in a few steps.
 from __future__ import annotations
 
 import math
+import warnings
 from dataclasses import dataclass
 
 __all__ = ["march_to_steady", "MarchResult"]
@@ -142,6 +143,26 @@ def _certify(step_fn, monitor, *, rtol, check_every, num_passes, slow_rate, roun
             return "budget"
 
 
+def _warn_unguaranteed_rtol(rtol, check_every, slow_rate, roundoff):
+    """Warn when ``rtol`` is below what the stop test guarantees (under MPI on every rank).
+
+    A block that passes on ``|d| <= roundoff |m|`` alone can leave, by the test's own remainder
+    rule, ``roundoff / (1 - slow_rate**check_every)`` of ``|m|`` still to come.
+    """
+    block_decay = 1.0 - slow_rate ** check_every
+    floor = roundoff / block_decay if block_decay > 0.0 else math.inf
+    if not rtol < floor:
+        return
+    # printed values are 0.5 % on the safe side, so that passing them back does not warn again
+    advice = (f"pass roundoff={0.995 * rtol * block_decay:.2e} or smaller; the march may then end "
+              'with reason "max_steps"' if block_decay > 0.0 else "pass slow_rate below 1")
+    warnings.warn(
+        f"march_to_steady: rtol={rtol:g} is not guaranteed. A block of steps also passes when the "
+        f"monitor changes by at most roundoff={roundoff:g} (relative), so with these settings the "
+        f"smallest rtol guaranteed is {1.005 * floor:.2e}. To enforce rtol={rtol:g}, {advice}.",
+        RuntimeWarning, stacklevel=3)  # the line that calls march_to_steady
+
+
 def march_to_steady(solver, monitor, rtol=1e-4, max_steps=5000, accelerate=True, window=5,
                     check_every=5, num_passes=3, slow_rate=0.997, roundoff=1e-11, callback=None):
     """March ``solver`` to its steady state; return a :class:`MarchResult`.
@@ -154,7 +175,9 @@ def march_to_steady(solver, monitor, rtol=1e-4, max_steps=5000, accelerate=True,
         ``monitor() -> float``: the scalar the stop instrument watches, e.g. the mean velocity along
         the forcing. Under MPI it must return the same value on every rank (a global reduction).
     rtol : float
-        Relative bound on the change of ``monitor()`` still to come.
+        Relative bound on the change of ``monitor()`` still to come. Not guaranteed below
+        ``roundoff / (1 - slow_rate**check_every)`` (6.7e-10 with the defaults): a RuntimeWarning
+        says so.
     max_steps : int
         Cap on the total number of solver steps.
     accelerate : bool
@@ -165,10 +188,13 @@ def march_to_steady(solver, monitor, rtol=1e-4, max_steps=5000, accelerate=True,
     check_every, num_passes, slow_rate, roundoff
         The stop instrument: block length in steps, consecutive passing blocks required, the
         slowest per-step contraction assumed, and the relative block change accepted as round-off.
+        For a smaller ``rtol`` pass a smaller ``roundoff``; the march may then end with
+        ``"max_steps"``.
     callback : callable, optional
         ``callback(steps, phase)`` after every step, ``phase`` in ``{"accelerate", "certify",
         "plain"}`` (logging, checkpoints).
     """
+    _warn_unguaranteed_rtol(rtol, check_every, slow_rate, roundoff)
     counter = _Counter()
     acc = None
     instrument = dict(rtol=rtol, check_every=check_every, num_passes=num_passes,
