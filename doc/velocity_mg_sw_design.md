@@ -1,6 +1,6 @@
 # Cut-cell walls on the coarse levels of the velocity multigrid: design
 
-**Status:** design, 27 Dec 2026, revision 2 (section 3.5 new, after an independent check), branch `vmg-sw`, line numbers at `d719ddd`. WO-1 is implemented (`019d3b4` to `a27e016`), the rest is not. Off by default. Landing needs a Desk card and a user decision (section 9).
+**Status:** design, 27 Dec 2026, revision 3 (3.5 and C11: one restart before the solve is given up, from the check of C11), branch `vmg-sw`, line numbers at `d719ddd`. WO-1 is implemented (`019d3b4` to `a27e016`), the rest is not. Off by default. Landing needs a Desk card and a user decision (section 9).
 **Evidence:** a numpy model of the V-cycle that gives the rates of flow 1.4.0, with the staircase, within 8e-4 (187 cases, x component, periodic, cubic cells). It is **not the solver**. WO-1 found the solver equal to it within 2e-4 for the plain cycles with SW rows (16 cases); the recombination of 3.5 has been run in the model only.
 Rates and cycles: `tests/study/velocity_mg_sw_model.json`. Model scripts: `scratch/vmg_sw/` of this worktree (not committed), on top of `model/mg.py` of the M3 study. `check/` is `peclet-papers/work/M3/vmg_sw/check/` (independent check).
 
@@ -61,20 +61,24 @@ Mask dropped (only if the user decides so): pass `resMask` = 1 - pin instead of 
 - **It asks for more:** SW rows, and the V-cycles G are recombined, also when the decomposition allows only 2 or 3 levels. `f(x) = G(x) - x` is zero only at the solution. State: a point `xb`, its correction `f`, and up to M = 4 stored pairs `(p_j, y_j)` with `c_j = <y_j,y_j>`.
 
 ```
-x0 = x;  window empty
+x0 = x;  window empty;  count = 0 (cycles since the last new minimum of max|r|, updated with r)
 cycle k = 1, 2, ...:
   x = V-cycle(x);  r = b - A x;  stop test on r (below)          as now; the result of a solve is always the output of a cycle
   k == 1:  xb = x0;  f = x - x0;  continue
   y = f - (x - (xb + f))                                          the change of the correction over the step p = f
   one reduction over the owned inner cells:  a_j = <y,y_j>,  s = <y,y>,  t = <f,y>
-  if s == 0 or this was the last allowed cycle: continue           (x stays the output of the cycle)
-  s' = s - sum a_j^2 / c_j;   if s' < 1e-12 s:  empty the window, s' = s
+  if s == 0 or count == 4:
+      if this branch was already taken since the last new minimum:  end the solve, not converged
+      xb = xb + f;  f = x - xb;  window empty;  count = 0;  continue        the state of k = 1 for the cycle just run; no extra cycle
+  if this was the last allowed cycle: continue                     (x stays the output of the cycle)
+  s' = s - sum a_j (a_j/c_j);   if s' < 1e-12 s:  empty the window, s' = s
   p = f - sum (a_j/c_j) p_j;   y = y - sum (a_j/c_j) y_j;   alpha = t / s'
   xb += alpha p;   f -= alpha y;   x = xb + f
   if the window holds M pairs: empty it;   store (p, y, s')
 ```
-- **Why it is safe** (C11): `|f|_2` cannot grow. The 1e-12 is rounding of the single reduction, not a tuned value: 1e-10 to 1e-14 give the same cycles. At 1e-8 one test stalls.
-- **Stop:** `max|r| <= resTol max|b|` or `<= 1e-14 max|b|`, as now. The rule `r_k >= r_{k-1}` must not be used on this path: r rises for a cycle in good solves, and the rule then returns a wrong velocity. Instead: no new minimum of `max|r|` in 4 consecutive cycles. The longest such run in a converging solve was 2 (about 250 solves). That is the place for the message of roadmap 1.5.
+- **Why it is safe** (C11): `|f|_2` cannot grow in exact arithmetic. The 1e-12 is rounding of the single reduction, not a tuned value: 1e-10 to 1e-14 give the same cycles. At 1e-8 one test stalls.
+- **Stop:** `max|r| <= resTol m` or `<= 1e-14 m`, with `m = max(max|b|, max|A x0|)`, as now. The rule `r_k >= r_{k-1}` must not be used on this path: r rises for a cycle in good solves, and the rule then returns a wrong velocity. No new minimum of `max|r|` in 4 cycles: restart once as at k = 1; if 4 more cycles bring no new minimum, end the solve as not converged. The longest run without one in a converging solve was 2 on the levels of this section (about 250 solves), but with 2 levels or bad coarse levels `f` drifts far enough to stand still above the tolerance, and the restart cures that (`peclet-papers/work/M3/vmg_sw/C11_CHECK_2026-12-27.md`, 4). That is the place for the message of roadmap 1.5.
+  `r` exists for `resTol > 0` only. For `resTol = 0` the solve ends as now, on the update criterion or the number of cycles; the branch is then taken for s == 0 only and never ends the solve.
 - **Kernels:** two on level 0 per cycle, inner cells only (the next sweep fills the ghosts): one with the M + 2 sums, one that forms p, y, xb, f and x in one pass (read all stored values of a cell before writing the slot). Staggered components one after another, so one set of 2 + 2M = 10 arrays serves all; allocate at first use.
 - **Reproducible** like the pressure PCG: the sums depend in the last digits on the number of ranks and threads. Runs with the option off, or with beta <= 16, keep their bit identity.
 
@@ -160,10 +164,10 @@ Assumptions A1: the distance is linear along a coarse edge that crosses the wall
 - **C8 Pores lost on a coarse grid** (heuristic, not used for a decision). A mode confined to pores n points wide has the Jacobi factor `(2 + cos(pi/(n+1)))/3` for large beta; four red-black sweeps multiply it by the 8th power: 0.23 for n = 2, 0.04 for n = 1. This alone does not justify "at least 4 points per axis": that limit rests on the measured rates.
 - **C9 Bodies lost on a coarse grid.** Without a pinned point lam_l = idiag. If the sweeps solve that level, the cycle diverges once lam_0 > 2 idiag; if they do not, the level can still help. Both occur in the tests, and so does a level with a few points of the solid that diverges. No static count separates them, and no threshold on the rate either: a table that is needed can be as slow as 0.77.
 - **C10 Mask kept.** Measured, not derived: rates 0.15 to 0.25 against 0.10 without the mask, growing with N (Q5).
-- **C11 Recombination.** For a fixed table the cycle is an affine map with the solution as its only fixed point: `G(x) = x + M (b - A x)`, so `f(x) = G(x) - x = M A (x* - x)` and `f(x + p) = f(x) - M A p`.
+- **C11 Recombination.** For a fixed table the cycle is an affine map: `G(x) = x + M (b - A x)`, so `f(x) = G(x) - x = M A (x* - x)` and `f(x + p) = f(x) - M A p`. If M is nonsingular, the solution is the only fixed point.
   In 3.5 `y = f - f(xb + f) = M A f` for `p = f`, and every stored pair keeps `y_j = M A p_j`. With y made orthogonal to the stored y_j, the step `alpha = <f,y>/<y,y>` gives `|f|^2 -> |f|^2 - alpha^2 |y|^2`.
-  **So |f|_2 cannot grow**, for any coarse operator, geometry, beta, window or number of ranks (A3), and the iteration can stall but not diverge. *Rounding:* the true correction at xb follows the recursion until |f| has fallen by about ten orders (worst test: plate of 1 cell, exact coarsest solve); below that it is round-off, which the stop handles. The orthogonality `<f,y_j> = 0` that the single reduction uses is the result of the earlier steps. This is GCR with the cycle as preconditioner, in the norm of the correction, restarted.
-  *Why this norm:* from rest `|r_1| / |r_0|` is 2 to 57 also for good cycles, because r weighs rough errors with b/idiag; minimising |r| rejects the first cycles and stalls (section 7). *Why restarted:* a sliding Anderson window has no such bound, and diverges in the test below. *Check:* the tests of 3.5; the claim needs an independent check before WO-2 (Q7).
+  **In exact arithmetic `|f|_2` cannot grow between restarts, for any coarse operator, and the error stays below `|(MA)^-1| |f_1|`; the iteration can stall.** In rounding, `f` drifts from the true correction, so it is recomputed once before the solve is given up. The orthogonality `<f,y_j> = 0` that the single reduction uses is the result of the earlier steps. This is GCR with the cycle as preconditioner, in the norm of the correction, restarted; after a full window the newest pair stays. The published name is *recombining iterants*: A. Brandt and V. Mikulinsky, SIAM J. Sci. Comput. 16 (1995) 20-28, doi 10.1137/0916002 (**not yet read**: which norm they minimise is open).
+  *Why this norm:* from rest `|r_1| / |r_0|` is 2 to 57 also for good cycles, because r weighs rough errors with b/idiag; minimising |r| rejects the first cycles and stalls (section 7). *Why restarted:* a sliding Anderson window has no such bound, and diverges in the test below. *Check:* confirmed independently with the added assumptions above (M nonsingular, one fixed cycle and right-hand side per solve); two branches of the box corrected (`C11_CHECK_2026-12-27.md`).
 
 ## 6. Changes per file
 | File | Change |
@@ -234,7 +238,7 @@ The gates must be able to fail: once, with theta set to 1 in the rows, G1 must m
 | Q4 | Latency of the deep levels on GPU and ranks | fact: G8 | as designed; if it misses, use one level less: with the recombination that costs few cycles (3.5, "too few levels") |
 | Q5 | Growth with N, mask kept | fact: model, below | no action |
 | Q6 | Use the recombination for the staircase too (domain walls, advection, `SteadyStokes`)? In the model, on the levels of 3.5, it cures the staircase on all tested geometries (at most 30 cycles) without new rows | **user** (scope) | not in this work package; a separate card after G2 |
-| Q7 | C1 to C7 have an independent check; **C11 has none**, and 3.5 is built on it | fact: `derivation-checker` on C11 and the algorithm of 3.5 | check before WO-2; until then U3 and the 250 model solves are the evidence |
+| Q7 | C1 to C7 and C11 have an independent check | settled 27 Dec: C11 confirmed, box and stop of 3.5 corrected | none |
 
 **Growth with N and the mask (Q1, Q5).** Plain cycles, mask kept: 0.200, 0.217, 0.227, 0.245 at N 64, 128, 192, 256, by extrapolation about 0.29 at 512 and 0.33 to 0.37 at 1024, against a limit of 0.35. With the recombination, beta 1e4 from rest, largest number of cycles at N 64 / 128 / 192 / 256: mask kept 11 / 13 / 13 / 13, mask dropped 9 / 10 / 11 / 11 (four geometries, three at 256).
 So for N up to 256 the count no longer grows from 128 on, and the largest rate stays between 0.07 and 0.09. **The growth with N is no argument for dropping the mask** at the sizes of M3 and of most users (128 to 512; 512 itself was not run). What remains is 2 or 3 cycles per solve.
