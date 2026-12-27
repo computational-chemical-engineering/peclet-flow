@@ -18,15 +18,18 @@
 ///
 /// Optional second coarse operator, CUT-CELL (setCoarseDistance + setCutCell): the wall-distance
 /// closure of level 0, divided by its row factor D, on the signed distance sampled at the coarse
-/// velocity points (doc/velocity_mg_sw_design.md).
+/// velocity points (doc/velocity_mg_sw_design.md). With it, or with the staircase on request, the
+/// V-cycles are recombined (cycle_recombination.hpp).
 #ifndef PECLET_FLOW_MAC_VELOCITY_MG_HPP
 #define PECLET_FLOW_MAC_VELOCITY_MG_HPP
 
 #include <functional>
 #include <Kokkos_Core.hpp>
+#include <limits>
 #include <string>
 #include <vector>
 
+#include "cycle_recombination.hpp"
 #include "mac_cheb_momentum.hpp"  // ibmStencilJacobiBounds, ibmChebUpdate, ChebCoeffs
 #include "mac_cutcell_mg.hpp"     // restrictAvg, prolongAdd, FPV/FPC
 #include "mac_ibm.hpp"            // ibmRbgsStencilColor (pin smoother), MConst
@@ -489,9 +492,11 @@ class VelocityMG {
     return r;
   }
 
-  // periodic uniform hierarchy (halve each axis while even and >=2, capped at nLevels).
-  void init(int nx, int ny, int nz, int nLevels) {
+  // periodic uniform hierarchy (halve each axis while even and at least `minPoints` points remain,
+  // capped at nLevels).
+  void init(int nx, int ny, int nz, int nLevels, int minPoints = 2) {
     lv_.clear();
+    markCoarseDistanceStale();
     C3 inner{nx, ny, nz}, cf{1, 1, 1};
     for (int L = 0; L < nLevels; ++L) {
       Level v;
@@ -500,7 +505,7 @@ class VelocityMG {
       v.ext = C3{inner.x + 2 * G, inner.y + 2 * G, inner.z + 2 * G};
       v.cfac = cf;
       v.n = (std::size_t)v.ext.x * v.ext.y * v.ext.z;
-      auto can = [&](int d) { return (d % 2 == 0) && (d / 2 >= 2); };
+      auto can = [&](int d) { return (d % 2 == 0) && (d / 2 >= minPoints); };
       C3 next = inner;
       C3 ratio{1, 1, 1};
       if (L + 1 < nLevels) {
@@ -556,10 +561,12 @@ class VelocityMG {
   // coarsens only while every rank's block origin and size are even on it (the same gate as
   // CutcellMG without telescoping; with inPlace=false a fresh plain ORB is built per level, which
   // only the standalone ctest wants). Every rank sees the same replicated decomposition, so the
-  // level count agrees globally with no communication.
+  // level count agrees globally with no communication. `minPoints` = as in init, on the global
+  // grid.
   void initMpi(const peclet::core::decomp::BlockDecomposer<3>& dec0, int nLevels, MPI_Comm comm,
-               bool inPlace = true) {
+               bool inPlace = true, int minPoints = 2) {
     lv_.clear();
+    markCoarseDistanceStale();
     distributed_ = true;
     int rank = 0, size = 1;
     MPI_Comm_rank(comm, &rank);
@@ -567,7 +574,7 @@ class VelocityMG {
     std::array<bool, 3> per{true, true, true};
     const auto& g0 = dec0.globalSize();
     C3 gs{(int)g0[0], (int)g0[1], (int)g0[2]}, cf{1, 1, 1};
-    auto can = [&](int d) { return (d % 2 == 0) && (d / 2 >= 2); };
+    auto can = [&](int d) { return (d % 2 == 0) && (d / 2 >= minPoints); };
     auto evenOn = [](const peclet::core::decomp::BlockDecomposer<3>& d, int ax) {
       for (std::size_t b = 0; b < d.numBlocks(); ++b) {
         const auto blk = d.block(b);
@@ -689,16 +696,17 @@ class VelocityMG {
 
   // staircase coarse op: level-0 pin = fine solid mask, resMask = clean-fluid mask; coarse levels
   // classify by restricted theta and build a const-coeff Helmholtz. nu_dt = mu, idiag = rho/dt, h0
-  // = 1.
+  // = 1. `recombine`: the next solve recombines its V-cycles (see solve).
   void setStaircase(CCConst theta0, CCConst solid0, CCConst resmask0, double nu_dt, double idiag,
-                    double thresh) {
+                    double thresh, bool recombine = false) {
+    recombine_ = recombine;
     usePin_ = true;
     useResMask_ = true;  // staircase: pin classified-solid cells + exclude the IBM band
     Level& f = lv_[0];
     Kokkos::deep_copy(f.theta, theta0);
     Kokkos::deep_copy(f.pin, solid0);
     Kokkos::deep_copy(f.resMask, resmask0);
-    for (int L = 1; L < (int)lv_.size(); ++L) {
+    for (int L = 1; L < nActive_; ++L) {
       Level& c = lv_[L];
       Level& fin = lv_[L - 1];
       restrictAvg(c.theta, CCConst(fin.theta), c.ext, fin.ext, G, G, c.inner,
@@ -713,22 +721,32 @@ class VelocityMG {
   }
 
   // CUT-CELL coarse op, geometry part: the signed distance at the coarse velocity points of
-  // component `comp` with offset `off`, from the level-0 cell-centred field `sdf0` (ghosts filled).
-  // Needed again only after a change of the geometry. Periodic axes only.
+  // component `comp` with offset `off`, from the level-0 cell-centred field `sdf0` (ghosts filled),
+  // on every level built. Needed again only when coarseDistanceStale(comp). Periodic axes only.
   void setCoarseDistance(int comp, CCConst sdf0, Off3 off) {
-    for (int L = 1; L < nActive_; ++L) {
+    for (int L = 1; L < (int)lv_.size(); ++L) {
       Level& c = lv_[L];
       if (c.sd[comp].extent(0) != c.n)
         c.sd[comp] = CCField("vmg_sd", c.n);
       sampleCoarseDistance(c.sd[comp], sdf0, c.ext, lv_[0].ext, c.cfac, off, G);
       fill(c, c.sd[comp]);
     }
+    distanceReady_[comp] = true;
   }
+  // The caller reports a change of the level-0 distance; a new table (init / initMpi) does the
+  // same.
+  void markCoarseDistanceStale() {
+    distanceReady_[0] = distanceReady_[1] = distanceReady_[2] = false;
+  }
+  bool coarseDistanceStale(int comp) const { return !distanceReady_[comp]; }
 
   // CUT-CELL coarse op, rows: level 0 as in setStaircase (solid pin, `resmask0` in both
   // transfers); coarse levels = the wall-distance closure on the distances of setCoarseDistance.
   // Per component, before its solve: the three components share the seven arrays of a level.
-  void setCutCell(int comp, CCConst solid0, CCConst resmask0, double nu_dt, double idiag) {
+  // `recombine`: the next solve recombines its V-cycles (see solve).
+  void setCutCell(int comp, CCConst solid0, CCConst resmask0, double nu_dt, double idiag,
+                  bool recombine = false) {
+    recombine_ = recombine;
     usePin_ = true;
     useResMask_ = true;
     Level& f = lv_[0];
@@ -821,6 +839,7 @@ class VelocityMG {
   // / no exclude mask -- the upwind M-matrix is stable; the fine residual gives the exact sharp
   // answer. Per Picard iter, per comp.
   void buildUpwindCoarse(int comp, double nu_dt, double idiag, double fouw) {
+    recombine_ = false;
     usePin_ = false;
     useResMask_ = false;  // upwind path: pure variable-coeff MG (no pin/exclude)
     for (int L = 1; L < (int)lv_.size(); ++L) {
@@ -898,6 +917,7 @@ class VelocityMG {
   // boundary (the ~2% drift CUDA's domain-BC vmg leaves). Excluding it makes the V-cycle converge
   // to the RB-GS fixed point (analogue of the IBM clean-fluid exclude).
   void setDomainBcOp(int comp, double nu_dt, double idiag) {
+    recombine_ = false;
     heldComp_ = comp;
     usePin_ = false;
     Level& f = lv_[0];
@@ -998,6 +1018,9 @@ class VelocityMG {
   //               the criterion that measures convergence itself; a warm start that already
   //               solves the equation stops at once. resTol takes precedence when both are set.
   // Returns the cycles run; lastResidualRatio() is max|r|/max|b| at exit (resTol mode only).
+  // With recombine_ (setCutCell / setStaircase) each cycle starts from the combination of the last
+  // few that has the smallest correction (doc/velocity_mg_sw_design.md §3.5); the solution returned
+  // is still the output of a V-cycle.
   int solve(CCConst b, CCField x, int nvc, int pre, int post, int bottom, double tol = 0.0,
             Comm comm = nullComm(), double resTol = 0.0) {
     pre_ = pre;
@@ -1046,7 +1069,10 @@ class VelocityMG {
                    solveMax(maxAbsDiffInner(CCConst(l0.rhs), CCConst(l0.res), l0.ext, G), comm));
       lastResRatio_ = bnorm > 0.0 ? r0 / bnorm : 0.0;
     }
-    double rPrev = -1.0;
+    if (recombine_)
+      recombination_.begin(CCConst(l0.x), l0.ext, G);
+    double rPrev = -1.0, rMin = std::numeric_limits<double>::infinity();
+    int sinceMin = 0;
     for (int v = 0; v < nvc; ++v) {
       if (useDu)
         Kokkos::deep_copy(prev_, l0.x);
@@ -1054,8 +1080,13 @@ class VelocityMG {
       if (useRes) {
         const double r = level0Residual(comm);
         lastResRatio_ = bnorm > 0.0 ? r / bnorm : 0.0;
-        // round-off floor / stagnation guard (see IbmSolver::velSweepLoop)
-        const bool floor = r <= 1e-14 * bnorm || (rPrev >= 0.0 && r >= rPrev);
+        // round-off floor / stagnation guard (see IbmSolver::velSweepLoop). Recombined cycles lower
+        // the correction, not max|r|, which may rise for a cycle in a good solve.
+        sinceMin = r < rMin ? 0 : sinceMin + 1;
+        rMin = std::min(rMin, r);
+        const bool stagnant =
+            recombine_ ? sinceMin >= kCyclesWithoutMinimum : rPrev >= 0.0 && r >= rPrev;
+        const bool floor = r <= 1e-14 * bnorm || stagnant;
         rPrev = r;
         if (r <= resTol * bnorm || floor) {
           lastStallResidual_ = stallResidual(r, resTol * bnorm);
@@ -1071,6 +1102,8 @@ class VelocityMG {
           break;
         }
       }
+      if (recombine_ && v + 1 < nvc)
+        recombination_.step(l0.x);
     }
     if (!restore.on)
       Kokkos::deep_copy(x, l0.x);
@@ -1236,7 +1269,12 @@ class VelocityMG {
 
  private:
   std::vector<Level> lv_;
-  int nActive_ = 0;                 // levels a V-cycle uses (setActiveLevels)
+  int nActive_ = 0;                                // levels a V-cycle uses (setActiveLevels)
+  bool distanceReady_[3] = {false, false, false};  // Level::sd holds the present geometry
+  bool recombine_ = false;                         // set by the operator build of each solve
+  static constexpr int kCyclesWithoutMinimum = 4;  // stop of recombined cycles; the longest run in
+                                                   // a converging solve of the model was 2
+  CycleRecombination recombination_;
   double w_[3] = {1.0, 1.0, 1.0};   // per-axis metric weight (setMetric); 1.0 = isotropic lattice
   double hp_[3] = {1.0, 1.0, 1.0};  // per-axis spacing h_a' (setMetric); the §5 coarsening rule
   bool aniso_ = false;              // engages that rule; false => today's level table verbatim
