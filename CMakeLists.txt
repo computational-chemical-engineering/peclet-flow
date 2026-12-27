@@ -574,6 +574,14 @@ if(PECLET_FLOW_BUILD_TESTS)
            WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
   set_tests_properties(velocity_mg_coarse PROPERTIES ENVIRONMENT "${_flow_py_env}"
                        LABELS verify SKIP_RETURN_CODE 77)
+  if(PECLET_FLOW_MPI)
+    add_test(NAME velocity_mg_coarse_np2
+             COMMAND ${MPIEXEC_EXECUTABLE} -np 2 ${MPIEXEC_PREFLAGS} ${Python_EXECUTABLE}
+                     ${CMAKE_CURRENT_SOURCE_DIR}/tests/python/test_velocity_mg_coarse_mpi.py
+             WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
+    set_tests_properties(velocity_mg_coarse_np2 PROPERTIES ENVIRONMENT "${_flow_py_env}"
+                         LABELS verify PROCESSORS 2 SKIP_RETURN_CODE 77)
+  endif()
   # The velocity multigrid is rebuilt after a late set_velocity_solver, a new geometry or a rebalance
   # (np 2, also with the default solver); it used to crash.
   add_test(NAME velocity_mg_rebuild

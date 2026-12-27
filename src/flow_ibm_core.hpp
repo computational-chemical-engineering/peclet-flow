@@ -466,8 +466,6 @@ std::string Solver<Grid>::velocityMgCoarseRefusal() const {
     return "SolverColocated";
   if (hasBc_)
     return "domain boundary conditions (set_domain_bc)";
-  if (distributed_)
-    return "a distributed solver (init_mpi)";
   if (u_.aniso)
     return "unequal cell sizes";
   if (implicitFou_ && advectsMomentum())
