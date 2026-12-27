@@ -14,11 +14,15 @@
 ///         if (no progress || !step(x)) restart(x);
 ///
 /// step() costs one reduction of six sums and one elementwise pass over the inner cells; ghosts of
-/// x are not written. One rank: the sums are local.
+/// x are not written. On several ranks the six sums are added up in ONE message, and every branch
+/// follows from them alone: all ranks take the same one, also a rank whose block is all solid.
 #ifndef PECLET_FLOW_CYCLE_RECOMBINATION_HPP
 #define PECLET_FLOW_CYCLE_RECOMBINATION_HPP
 
 #include <Kokkos_Core.hpp>
+#ifdef PECLET_FLOW_MPI
+#include <mpi.h>
+#endif
 
 #include "mac_cutcell.hpp"
 
@@ -30,9 +34,17 @@ class CycleRecombination {
   // Below this fraction of |y|^2 left after the projection, the difference is rounding of the
   // single reduction: start a new window. 1e-10 to 1e-14 give the same cycles.
   static constexpr double kDependent = 1e-12;
+#ifdef PECLET_FLOW_MPI
+  using Comm = MPI_Comm;
+  static MPI_Comm nullComm() { return MPI_COMM_NULL; }
+#else
+  using Comm = void*;  // non-MPI build: inert
+  static void* nullComm() { return nullptr; }
+#endif
 
-  // A new solve from x0 on a block of extent `ext` with ghost width `g`.
-  void begin(CCConst x0, C3 ext, int g) {
+  // A new solve from x0 on a block of extent `ext` with ghost width `g`. `comm`: the ranks that
+  // hold the blocks of x; null = this block is all of it.
+  void begin(CCConst x0, C3 ext, int g, Comm comm = nullComm()) {
     if (xb_.extent(0) != x0.extent(0)) {
       xb_ = CCField("recomb_xb", x0.extent(0));
       f_ = CCField("recomb_f", x0.extent(0));
@@ -44,6 +56,7 @@ class CycleRecombination {
     lo_ = C3{g, g, g};
     hi_ = C3{ext.x - g, ext.y - g, ext.z - g};
     ext_ = ext;
+    comm_ = comm;
     stored_ = 0;
     first_ = true;
     Kokkos::deep_copy(xb_, x0);
@@ -76,6 +89,7 @@ class CycleRecombination {
         sums<M>(x, q);
         break;
     }
+    sumOverRanks(q);
     if (q.yy == 0.0)
       return false;
     double left = q.yy, coef[M] = {};
@@ -204,10 +218,28 @@ class CycleRecombination {
   }
 
  private:
+  void sumOverRanks([[maybe_unused]] Sums& q) const {
+#ifdef PECLET_FLOW_MPI
+    if (comm_ == MPI_COMM_NULL)
+      return;
+    double v[M + 2];
+    for (int j = 0; j < M; ++j)
+      v[j] = q.a[j];
+    v[M] = q.yy;
+    v[M + 1] = q.fy;
+    MPI_Allreduce(MPI_IN_PLACE, v, M + 2, MPI_DOUBLE, MPI_SUM, comm_);
+    for (int j = 0; j < M; ++j)
+      q.a[j] = v[j];
+    q.yy = v[M];
+    q.fy = v[M + 1];
+#endif
+  }
+
   CCField xb_, f_, p_[M], y_[M];  // the point, its correction, the pairs; allocated on first use
   double norm2_[M] = {};          // <y_j, y_j>
   int stored_ = 0;                // pairs in the window
   bool first_ = true;
+  Comm comm_ = nullComm();
   C3 lo_{0, 0, 0}, hi_{0, 0, 0}, ext_{0, 0, 0};
 };
 
