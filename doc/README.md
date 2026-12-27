@@ -16,6 +16,7 @@ suite-wide contracts are in `../../docs/`.
 | [ibm_overlay.md](ibm_overlay.md) | 2026-06 | How the momentum cut-cell IBM is structured as a sparse overlay, and what an octree/AMR port has to replace. |
 | [flow_multigrid_plan.md](flow_multigrid_plan.md) | 2026-06/07 | Design and benchmarks of the rediscretized geometric pressure multigrid (`CutcellMG`). |
 | [velocity_mg_plan.md](velocity_mg_plan.md) | 2026-06/07 | Design of the velocity (Helmholtz) multigrid, its IBM coarse-operator rules, and the Phase-2 `D_rescale` un-scale that is **rejected — do not revive**. |
+| [velocity_mg_sw_design.md](velocity_mg_sw_design.md) | 2026-12-27 | Design, **not implemented**: optional Shortley-Weller cut-cell rows on the coarse levels of the velocity multigrid, with model rates (`../tests/study/velocity_mg_sw_model.json`), work orders and gates. |
 | [flow_colocated_plan.md](flow_colocated_plan.md) | 2026-06/07 | The collocated variant: the Almgren–Bell–Colella approximate projection and the `GridLayout` policy that makes it share the staggered operators. |
 | [collocated_invisible_subspace.md](collocated_invisible_subspace.md) | 2026-08 | The mechanism note for the collocated path: attractor families and the invisible pressure subspace. **Read this first before touching that path.** |
 | [collocated_paper_plan.md](collocated_paper_plan.md) | 2026-08 … 09 | Live paper plan and results tracker for that work. |
