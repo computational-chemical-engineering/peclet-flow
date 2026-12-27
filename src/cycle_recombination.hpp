@@ -1,0 +1,202 @@
+/// @file
+/// @brief flow — recombination of the cycles of a linear stationary iteration: restarted GCR with
+/// the cycle as preconditioner, in the norm of the correction of a cycle.
+///
+/// Design: doc/velocity_mg_sw_design.md §3.5 (the algorithm) and claim C11 (why it is safe). One
+/// cycle is an affine map x -> G(x) whose only fixed point is the solution. The correction
+/// f(x) = G(x) - x of the point xb is lowered step by step over the last few cycles; |f|_2 cannot
+/// grow, so the iteration can stall but not diverge, whatever G is. No knowledge of the multigrid:
+/// the caller runs the cycles and the stop test.
+///
+///   begin(x0);
+///   loop: x = G(x); stop test on x; step(x);     // the result of a solve is the output of a cycle
+///
+/// step() costs one reduction of six sums and one elementwise pass over the inner cells; ghosts of
+/// x are not written. One rank: the sums are local.
+#ifndef PECLET_FLOW_CYCLE_RECOMBINATION_HPP
+#define PECLET_FLOW_CYCLE_RECOMBINATION_HPP
+
+#include <Kokkos_Core.hpp>
+
+#include "mac_cutcell.hpp"
+
+namespace peclet::flow {
+
+class CycleRecombination {
+ public:
+  static constexpr int M = 4;  // stored pairs; a full window is emptied, not slid (§7: no bound)
+  // Below this fraction of |y|^2 left after the projection, the difference is rounding of the
+  // single reduction: start a new window. 1e-10 to 1e-14 give the same cycles.
+  static constexpr double kDependent = 1e-12;
+
+  // A new solve from x0 on a block of extent `ext` with ghost width `g`.
+  void begin(CCConst x0, C3 ext, int g) {
+    if (xb_.extent(0) != x0.extent(0)) {
+      xb_ = CCField("recomb_xb", x0.extent(0));
+      f_ = CCField("recomb_f", x0.extent(0));
+      for (int j = 0; j < M; ++j) {
+        p_[j] = CCField("recomb_p", x0.extent(0));
+        y_[j] = CCField("recomb_y", x0.extent(0));
+      }
+    }
+    lo_ = C3{g, g, g};
+    hi_ = C3{ext.x - g, ext.y - g, ext.z - g};
+    ext_ = ext;
+    stored_ = 0;
+    first_ = true;
+    Kokkos::deep_copy(xb_, x0);
+  }
+
+  // x = the output of the cycle that started from the x of the previous step (or from x0) -> the
+  // start of the next cycle.
+  void step(CCField x) {
+    if (first_) {  // xb = x0: x is xb + f already
+      first_ = false;
+      firstCorrection(x);
+      return;
+    }
+    Sums q;
+    switch (stored_) {
+      case 0:
+        sums<0>(x, q);
+        break;
+      case 1:
+        sums<1>(x, q);
+        break;
+      case 2:
+        sums<2>(x, q);
+        break;
+      case 3:
+        sums<3>(x, q);
+        break;
+      default:
+        sums<M>(x, q);
+        break;
+    }
+    if (q.yy == 0.0)
+      return;  // the correction did not change: x stays the output of the cycle
+    double left = q.yy, coef[M] = {};
+    for (int j = 0; j < stored_; ++j) {
+      coef[j] = q.a[j] / norm2_[j];
+      left -= q.a[j] * coef[j];
+    }
+    if (left < kDependent * q.yy) {
+      stored_ = 0;
+      left = q.yy;
+    }
+    const double alpha = q.fy / left;
+    const int used = stored_, slot = stored_ == M ? 0 : stored_;
+    switch (used) {
+      case 0:
+        update<0>(x, coef, alpha, slot);
+        break;
+      case 1:
+        update<1>(x, coef, alpha, slot);
+        break;
+      case 2:
+        update<2>(x, coef, alpha, slot);
+        break;
+      case 3:
+        update<3>(x, coef, alpha, slot);
+        break;
+      default:
+        update<M>(x, coef, alpha, slot);
+        break;
+    }
+    norm2_[slot] = left;
+    stored_ = slot + 1;
+  }
+
+  CCConst correction() const { return f_; }  // f at the present point (inner cells)
+
+  struct Sums {
+    double a[M] = {};       // <y, y_j>
+    double yy = 0, fy = 0;  // <y, y>, <f, y>
+  };
+
+  // public: device lambdas
+  void firstCorrection(CCConst x) {
+    CCField f = f_;
+    const CCConst xb = xb_;
+    const C3 e = ext_;
+    ccFor3(
+        "peclet::flow::recomb_first", lo_, hi_, KOKKOS_LAMBDA(int lx, int ly, int lz) {
+          const long i = (long)lx + (long)ly * e.x + (long)lz * (long)e.x * e.y;
+          f(i) = x(i) - xb(i);
+        });
+  }
+
+  // y = f - (x - (xb + f)), the change of the correction over the step p = f, against the first m
+  // stored y_j.
+  template <int m>
+  void sums(CCConst x, Sums& q) {
+    const CCConst xb = xb_, f = f_, y0 = y_[0], y1 = y_[1], y2 = y_[2], y3 = y_[3];
+    const C3 e = ext_;
+    ccReduce3Lanes(
+        "peclet::flow::recomb_sums", lo_, hi_,
+        KOKKOS_LAMBDA(int lx, int ly, int lz, double& a0, double& a1, double& a2, double& a3,
+                      double& yy, double& fy) {
+          const long i = (long)lx + (long)ly * e.x + (long)lz * (long)e.x * e.y;
+          const double y = f(i) - (x(i) - (xb(i) + f(i)));
+          if (m > 0)
+            a0 += y * y0(i);
+          if (m > 1)
+            a1 += y * y1(i);
+          if (m > 2)
+            a2 += y * y2(i);
+          if (m > 3)
+            a3 += y * y3(i);
+          yy += y * y;
+          fy += f(i) * y;
+        },
+        q.a[0], q.a[1], q.a[2], q.a[3], q.yy, q.fy);
+  }
+
+  // p = f - sum c_j p_j, y -= sum c_j y_j (first m pairs), stored in `slot`; xb += alpha p,
+  // f -= alpha y, x = xb + f. All stored values of a cell are read before the slot is written.
+  template <int m>
+  void update(CCField x, const double (&c)[M], double alpha, int slot) {
+    const CCConst p0 = p_[0], p1 = p_[1], p2 = p_[2], p3 = p_[3];
+    const CCConst y0 = y_[0], y1 = y_[1], y2 = y_[2], y3 = y_[3];
+    CCField xb = xb_, f = f_, pOut = p_[slot], yOut = y_[slot];
+    const C3 e = ext_;
+    const double c0 = c[0], c1 = c[1], c2 = c[2], c3 = c[3];
+    ccFor3(
+        "peclet::flow::recomb_update", lo_, hi_, KOKKOS_LAMBDA(int lx, int ly, int lz) {
+          const long i = (long)lx + (long)ly * e.x + (long)lz * (long)e.x * e.y;
+          double p = f(i), y = f(i) - (x(i) - (xb(i) + f(i)));
+          if (m > 0) {
+            p -= c0 * p0(i);
+            y -= c0 * y0(i);
+          }
+          if (m > 1) {
+            p -= c1 * p1(i);
+            y -= c1 * y1(i);
+          }
+          if (m > 2) {
+            p -= c2 * p2(i);
+            y -= c2 * y2(i);
+          }
+          if (m > 3) {
+            p -= c3 * p3(i);
+            y -= c3 * y3(i);
+          }
+          pOut(i) = p;
+          yOut(i) = y;
+          xb(i) += alpha * p;
+          f(i) -= alpha * y;
+          x(i) = xb(i) + f(i);
+        });
+  }
+
+ private:
+  CCField xb_, f_, p_[M], y_[M];  // the point, its correction, the pairs; allocated on first use
+  double norm2_[M] = {};          // <y_j, y_j>
+  int stored_ = 0;                // pairs in the window
+  bool first_ = true;
+  C3 lo_{0, 0, 0}, hi_{0, 0, 0}, ext_{0, 0, 0};
+};
+
+}  // namespace peclet::flow
+
+#endif  // PECLET_FLOW_CYCLE_RECOMBINATION_HPP

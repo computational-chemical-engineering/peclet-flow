@@ -94,6 +94,14 @@ target_include_directories(test_velocitymg_cutcell PRIVATE ${CMAKE_CURRENT_SOURC
 target_link_libraries(test_velocitymg_cutcell PRIVATE Kokkos::kokkos)
 add_test(NAME velocitymg_cutcell COMMAND test_velocitymg_cutcell)
 
+# The recombination of the V-cycles alone, on a diagonal iteration whose plain cycles diverge
+# (doc/velocity_mg_sw_design.md section 3.5; WO-2).
+add_executable(test_cycle_recombination test_cycle_recombination.cpp)
+target_include_directories(test_cycle_recombination PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../../src
+                           ${PECLET_CORE_INCLUDE})
+target_link_libraries(test_cycle_recombination PRIVATE Kokkos::kokkos)
+add_test(NAME cycle_recombination COMMAND test_cycle_recombination)
+
 # The cut-cell scalar BiCGStab (doc/scalar_ibm_design.md §5.1; WO-9b): the device-resident pass
 # against the host-scalar pass, bitwise, healthy and on every breakdown exit.
 add_executable(test_scalar_krylov test_scalar_krylov.cpp)
