@@ -15,6 +15,10 @@
 /// solver's velocity block: the IBM stencil + RHS + solution need no g=2<->g=1 bridging. Reuses
 /// restrictAvg / prolongAdd (mac_cutcell_mg) and ibmRbgsStencilColor (the pin-aware variable-coeff
 /// RB-GS smoother == mg_smooth_var_k). Runs on any Kokkos backend.
+///
+/// Optional second coarse operator, CUT-CELL (setCoarseDistance + setCutCell): the wall-distance
+/// closure of level 0, divided by its row factor D, on the signed distance sampled at the coarse
+/// velocity points (doc/velocity_mg_sw_design.md).
 #ifndef PECLET_FLOW_MAC_VELOCITY_MG_HPP
 #define PECLET_FLOW_MAC_VELOCITY_MG_HPP
 
@@ -185,6 +189,91 @@ inline void addToDiagonal(FPV AC, CCConst add, CCConst pin, C3 e, int g) {
       });
 }
 
+// Signed distance at the velocity points of a coarse level (doc/velocity_mg_sw_design.md §3.1),
+// inner points only: one trilinear sample of the level-0 cell-centred field `sdf0` (block `ext0`).
+// The coarse point is the MEAN POSITION of its cfac_a children per axis, because the transfers
+// average and copy children; on the staggered axis that is not the face of the coarse cell. `off`
+// = the component's offset (staggered: -1/2 on its own axis).
+inline void sampleCoarseDistance(CCField s, CCConst sdf0, C3 ext, C3 ext0, C3 cfac, Off3 off,
+                                 int g) {
+  CCExec space;
+  using MD = MDRange3<CCExec>;
+  const double cx = g + 0.5 * (cfac.x - 1) + off.x, cy = g + 0.5 * (cfac.y - 1) + off.y,
+               cz = g + 0.5 * (cfac.z - 1) + off.z;
+  Kokkos::parallel_for(
+      "peclet::flow::vmg_coarse_distance", MD(space, {g, g, g}, {ext.x - g, ext.y - g, ext.z - g}),
+      KOKKOS_LAMBDA(int lx, int ly, int lz) {
+        const long i = (long)lx + (long)ly * ext.x + (long)lz * (long)ext.x * ext.y;
+        s(i) = ccSampleExt(sdf0, ext0, cx + (double)cfac.x * (lx - g),
+                           cy + (double)cfac.y * (ly - g), cz + (double)cfac.z * (lz - g));
+      });
+}
+
+// Shortley-Weller closure of ONE axis of a row in the fluid (s > 0), divided by the row factor D
+// of level 0 (doc/velocity_mg_sw_design.md §3.2; equal to ibmFillEntry<0> + ibmModifyStencil over
+// D). sm/sp = the distance at the minus/plus neighbour; om/op = the off-diagonals of the row
+// without a wall, which need not be equal or symmetric; ac = its diagonal. A neighbour exactly on
+// the wall (0) is no crossing, as on level 0.
+KOKKOS_INLINE_FUNCTION void cutCellAxisClosure(double s, double sm, double sp, double& ac,
+                                               double& om, double& op) {
+  auto wall = [s](double sn) {  // crossing fraction, clamped as in ibmFillEntry
+    const double th = s / (s - sn);
+    return th < 1e-4 ? 1e-4 : (th > 1.0 ? 1.0 : th);
+  };
+  const bool cutM = sm < 0.0, cutP = sp < 0.0;
+  if (cutM && cutP) {
+    const double tm = wall(sm), tp = wall(sp);
+    ac += (op * (tm + 1.0) * (tp - 1.0) + om * (tp + 1.0) * (tm - 1.0)) / (tm * tp);
+    om = op = 0.0;
+  } else if (cutP) {
+    const double t = wall(sp);
+    ac -= op * 2.0 * (1.0 - t) / t;
+    om += op * (1.0 - t) / (1.0 + t);
+    op = 0.0;
+  } else if (cutM) {
+    const double t = wall(sm);
+    ac -= om * 2.0 * (1.0 - t) / t;
+    op += om * (1.0 - t) / (1.0 + t);
+    om = 0.0;
+  }
+}
+
+// CUT-CELL coarse operator: `pin` = 1 and an identity row where the distance s <= 0, else the
+// const-coeff Helmholtz row closed per axis at the walls. No row factor: the rows approximate the
+// unscaled equation. `s` needs one valid ghost layer.
+inline void buildCutCellRows(FPV AC, FPV AW, FPV AE, FPV AS, FPV AN, FPV AB, FPV AT, CCField pin,
+                             CCConst s, C3 e, int g, double bx, double by, double bz,
+                             double idiag) {
+  CCExec space;
+  using MD = MDRange3<CCExec>;
+  Kokkos::parallel_for(
+      "peclet::flow::vmg_cut_cell_rows", MD(space, {g, g, g}, {e.x - g, e.y - g, e.z - g}),
+      KOKKOS_LAMBDA(int lx, int ly, int lz) {
+        const long sx = 1, sy = e.x, sz = (long)e.x * e.y;
+        const long i = (long)lx + (long)ly * sy + (long)lz * sz;
+        const double sc = s(i);
+        if (sc <= 0.0) {
+          pin(i) = 1.0;
+          AC(i) = (MReal)1.0;
+          AW(i) = AE(i) = AS(i) = AN(i) = AB(i) = AT(i) = (MReal)0.0;
+          return;
+        }
+        double ac = idiag + 2.0 * (bx + by + bz);
+        double ow = -bx, oe = -bx, os = -by, on = -by, ob = -bz, ot = -bz;
+        cutCellAxisClosure(sc, s(i - sx), s(i + sx), ac, ow, oe);
+        cutCellAxisClosure(sc, s(i - sy), s(i + sy), ac, os, on);
+        cutCellAxisClosure(sc, s(i - sz), s(i + sz), ac, ob, ot);
+        pin(i) = 0.0;
+        AC(i) = (MReal)ac;
+        AW(i) = (MReal)ow;
+        AE(i) = (MReal)oe;
+        AS(i) = (MReal)os;
+        AN(i) = (MReal)on;
+        AB(i) = (MReal)ob;
+        AT(i) = (MReal)ot;
+      });
+}
+
 // UPWIND-CONVECTIVE coarse operator (build_adv_coarse_stencil_k): anisotropic const-coeff
 // backward-Euler diffusion (per-axis beta bx/by/bz) PLUS first-order-upwind advection from the
 // restricted coarse advecting velocity (scaled by s_a=1/cfac_a per face axis). M-matrix on every
@@ -346,8 +435,8 @@ inline void mulMask(CCField r, CCConst m) {  // r *= m (clean-fluid residual fil
       KOKKOS_LAMBDA(std::size_t i) { rr(i) *= mm(i); });
 }
 
-// Velocity (momentum) geometric multigrid with the staircase coarse operator. All levels ghost
-// width G=2.
+// Velocity (momentum) geometric multigrid with the staircase or the cut-cell coarse operator. All
+// levels ghost width G=2.
 class VelocityMG {
  public:
   static constexpr int G = 2;
@@ -368,6 +457,8 @@ class VelocityMG {
     double chebHi = -1.0;      // Gershgorin lambda_max of diag(AC)^-1 A, GLOBAL; set per solve()
     CCField advU, advV, advW;  // restricted advecting velocity (upwind-convective coarse op; L>=1)
     CCField drag;              // implicit drag at the velocity unknown (allocated on first use)
+    CCField sd[3];  // signed distance at the velocity points per component (cut-cell coarse op;
+                    // L>=1; allocated on first use)
     FPV AC, AW, AE, AS, AN, AB, AT;
 #ifdef PECLET_FLOW_MPI
     std::shared_ptr<GridHaloTopology<3>> halo;  // per-level topology (decomposed)
@@ -446,6 +537,7 @@ class VelocityMG {
     }
     lv_[0].resMask =
         CCField("vmg_resmask0", lv_[0].n);  // level 0 only (clean-fluid exclude, staircase path)
+    setActiveLevels(0);
   }
 #ifdef PECLET_FLOW_MPI
   // Multi-rank velocity-MG: coarsen the GLOBAL grid 2:1 per level; each level gets its own G=2 core
@@ -541,6 +633,7 @@ class VelocityMG {
         dec = dec.coarsened(peclet::core::IVec<3>{ratio.x, ratio.y, ratio.z});
     }
     lv_[0].resMask = CCField("vmg_resmask0", lv_[0].n);
+    setActiveLevels(0);
   }
 #endif
   // Does this rank's block on level `lv` touch global face f (0=-x,1=+x,2=-y,3=+y,4=-z,5=+z)?
@@ -558,6 +651,13 @@ class VelocityMG {
   // Levels built; 0 means the hierarchy has never been initialised. Dereferencing level 0 in
   // that state is a segfault, so callers that can reach solve() without init() must ask.
   int levels() const { return (int)lv_.size(); }
+  // Levels a V-cycle uses: level n - 1 is then the coarsest and gets the bottom sweeps. 0 = all
+  // levels built, which init / initMpi restore. The fixed point does not depend on n.
+  void setActiveLevels(int n) {
+    const int all = (int)lv_.size();
+    nActive_ = (n <= 0 || n > all) ? all : n;
+  }
+  int activeLevels() const { return nActive_; }
 
   // level-0 fine operator = the external IBM stencil (7 float arrays on the same G=2 block).
   void setFineStencil(FPC AC, FPC AW, FPC AE, FPC AS, FPC AN, FPC AB, FPC AT) {
@@ -609,6 +709,38 @@ class VelocityMG {
                    bz = nu_dt * w_[2] / (double)(c.cfac.z * c.cfac.z);
       buildVelocityStaircase(c.AC, c.AW, c.AE, c.AS, c.AN, c.AB, c.AT, CCConst(c.theta), c.ext, G,
                              bx, by, bz, thresh, idiag);
+    }
+  }
+
+  // CUT-CELL coarse op, geometry part: the signed distance at the coarse velocity points of
+  // component `comp` with offset `off`, from the level-0 cell-centred field `sdf0` (ghosts filled).
+  // Needed again only after a change of the geometry. Periodic axes only.
+  void setCoarseDistance(int comp, CCConst sdf0, Off3 off) {
+    for (int L = 1; L < nActive_; ++L) {
+      Level& c = lv_[L];
+      if (c.sd[comp].extent(0) != c.n)
+        c.sd[comp] = CCField("vmg_sd", c.n);
+      sampleCoarseDistance(c.sd[comp], sdf0, c.ext, lv_[0].ext, c.cfac, off, G);
+      fill(c, c.sd[comp]);
+    }
+  }
+
+  // CUT-CELL coarse op, rows: level 0 as in setStaircase (solid pin, `resmask0` in both
+  // transfers); coarse levels = the wall-distance closure on the distances of setCoarseDistance.
+  // Per component, before its solve: the three components share the seven arrays of a level.
+  void setCutCell(int comp, CCConst solid0, CCConst resmask0, double nu_dt, double idiag) {
+    usePin_ = true;
+    useResMask_ = true;
+    Level& f = lv_[0];
+    Kokkos::deep_copy(f.pin, solid0);
+    Kokkos::deep_copy(f.resMask, resmask0);
+    for (int L = 1; L < nActive_; ++L) {
+      Level& c = lv_[L];
+      const double bx = nu_dt * w_[0] / (double)(c.cfac.x * c.cfac.x),
+                   by = nu_dt * w_[1] / (double)(c.cfac.y * c.cfac.y),
+                   bz = nu_dt * w_[2] / (double)(c.cfac.z * c.cfac.z);
+      buildCutCellRows(c.AC, c.AW, c.AE, c.AS, c.AN, c.AB, c.AT, c.pin, CCConst(c.sd[comp]), c.ext,
+                       G, bx, by, bz, idiag);
     }
   }
 
@@ -954,7 +1086,7 @@ class VelocityMG {
   void vcycle(int L) {
     Level& lv = lv_[L];
     const bool l0 = (L == 0);
-    if (L + 1 == (int)lv_.size()) {
+    if (L + 1 == nActive_) {
       smooth(lv, bottom_, l0);
       return;
     }  // velocity op non-singular -> no mean removal
@@ -1104,6 +1236,7 @@ class VelocityMG {
 
  private:
   std::vector<Level> lv_;
+  int nActive_ = 0;                 // levels a V-cycle uses (setActiveLevels)
   double w_[3] = {1.0, 1.0, 1.0};   // per-axis metric weight (setMetric); 1.0 = isotropic lattice
   double hp_[3] = {1.0, 1.0, 1.0};  // per-axis spacing h_a' (setMetric); the §5 coarsening rule
   bool aniso_ = false;              // engages that rule; false => today's level table verbatim

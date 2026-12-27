@@ -86,6 +86,14 @@ target_include_directories(test_scalar_mg PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/..
 target_link_libraries(test_scalar_mg PRIVATE Kokkos::kokkos)
 add_test(NAME scalar_mg COMMAND test_scalar_mg)
 
+# Cut-cell coarse levels of the velocity multigrid (doc/velocity_mg_sw_design.md; WO-1): the rows
+# against level 0's closure over D, the coarse distance, the active depth.
+add_executable(test_velocitymg_cutcell test_velocitymg_cutcell.cpp)
+target_include_directories(test_velocitymg_cutcell PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../../src
+                           ${PECLET_CORE_INCLUDE})
+target_link_libraries(test_velocitymg_cutcell PRIVATE Kokkos::kokkos)
+add_test(NAME velocitymg_cutcell COMMAND test_velocitymg_cutcell)
+
 # The cut-cell scalar BiCGStab (doc/scalar_ibm_design.md §5.1; WO-9b): the device-resident pass
 # against the host-scalar pass, bitwise, healthy and on every breakdown exit.
 add_executable(test_scalar_krylov test_scalar_krylov.cpp)
