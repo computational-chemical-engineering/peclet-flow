@@ -245,7 +245,10 @@ def g12(run):
 
 
 def g4(_):
-    """max|u - u_GS| <= 1e-10 max|u_GS|, both solvers to the residual 1e-12."""
+    """max|u - u_GS| <= 1e-10 max|u_GS|, both solvers to the residual 1e-12.
+
+    Gauss-Seidel stops at the first sweep that does not lower max|r|, which can be above 1e-12. It is then
+    repeated with twice as many sweeps and no stop test, and q comes from residual()."""
     missed = 0
     for name in ("sphere0.216", "sphere0.52", "bed0.45", "bed0.60"):
         sdf = geometry(name, 64)
@@ -260,12 +263,20 @@ def g4(_):
             s.step()
             q_gs = s.diagnostics.last_momentum_residual()
             sweeps = s.diagnostics.last_step_timers()["momentum_sweeps"]
+            stopped = f" (stopped at {sweeps} with q {q_gs:.1e}, repeated)" if q_gs > 1e-12 else ""
+            if stopped:
+                sweeps *= 2
+                s.diagnostics.set_velocity_solver_params(sweeps, 0.0)
+                s.set_velocity_residual_tolerance(0.0)
+                s.set_velocity(0, case.u0)
+                s.step()
+                q_gs = case.own_q()
             u_gs = case.velocity()
             difference = float(abs(u - u_gs).max() / abs(u_gs).max())
             ok = difference <= 1e-10 and q <= 1e-12 and q_gs <= 1e-12
             missed += not ok
             print(f"G4   {name:12s} beta {beta:<7g} cycles {cycles:3d} q {q:.1e} | Gauss-Seidel sweeps {sweeps} "
-                  f"q {q_gs:.1e} | difference {difference:.1e} <= 1e-10: {'PASS' if ok else 'MISS'}", flush=True)
+                  f"q {q_gs:.1e}{stopped} | difference {difference:.1e} <= 1e-10: {'PASS' if ok else 'MISS'}", flush=True)
     return missed
 
 
