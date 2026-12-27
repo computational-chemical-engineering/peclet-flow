@@ -29,6 +29,9 @@
 #    tier (.codehealth/sharp_vof_hash.py) is the "sharp VoF run" RULES.md requires next to the vof keep-out.
 #  - nvcc from /usr/local/cuda (13.5).
 #  - clang-tidy (clang 19) cannot find GCC's omp.h; it is added with -isystem.
+#    clang cannot PARSE it either ('__malloc__' attribute takes no arguments, 5 errors per TU), and a TU with
+#    errors gets no clang-analyzer pass at all: -D__malloc__(...)= removes the argument form (bare __malloc__ stays).
+#  - clang-tidy 19 takes HeaderFilterRegex from the .clang-tidy of the WORKING DIRECTORY: the tier cd's to the repo.
 schema = 1
 
 # Ratchet scope (WO-23, 2026-11-20): every first-party C++ and Python source except tests, build trees,
@@ -240,6 +243,6 @@ cmd = '''cmake -S {repo} -B {repo}/build_health_tidy -DCMAKE_BUILD_TYPE=Release 
   -DCMAKE_PREFIX_PATH=$PECLET_SUITE/extern/install/host-openmp \
   -DPECLET_SIBLING_PECLET_CORE=$FLOW_CORE -DFETCHCONTENT_FULLY_DISCONNECTED=ON \
   -DPECLET_FLOW_MPI=ON -DCMAKE_EXPORT_COMPILE_COMMANDS=ON >/dev/null \
-  && ${CLANG_TIDY:-/usr/bin/clang-tidy} -p {repo}/build_health_tidy --quiet \
-     "--extra-arg=-isystem$(dirname "$(gcc -print-file-name=include/omp.h)")" \
+  && cd {repo} && ${CLANG_TIDY:-/usr/bin/clang-tidy} -p {repo}/build_health_tidy --quiet \
+     "--extra-arg=-isystem$(dirname "$(gcc -print-file-name=include/omp.h)")" '--extra-arg=-D__malloc__(...)=' \
      {repo}/src/flow_bindings.cpp {repo}/src/flow_solver_staggered.cpp {repo}/src/flow_solver_colocated.cpp'''
