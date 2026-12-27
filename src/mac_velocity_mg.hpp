@@ -562,9 +562,9 @@ class VelocityMG {
   // CutcellMG without telescoping; with inPlace=false a fresh plain ORB is built per level, which
   // only the standalone ctest wants). Every rank sees the same replicated decomposition, so the
   // level count agrees globally with no communication. `minPoints` = as in init, on the global
-  // grid.
+  // grid; `minBlock` = the points per axis that every block of a coarsened axis must keep.
   void initMpi(const peclet::core::decomp::BlockDecomposer<3>& dec0, int nLevels, MPI_Comm comm,
-               bool inPlace = true, int minPoints = 2) {
+               bool inPlace = true, int minPoints = 2, int minBlock = 1) {
     lv_.clear();
     markCoarseDistanceStale();
     distributed_ = true;
@@ -575,10 +575,10 @@ class VelocityMG {
     const auto& g0 = dec0.globalSize();
     C3 gs{(int)g0[0], (int)g0[1], (int)g0[2]}, cf{1, 1, 1};
     auto can = [&](int d) { return (d % 2 == 0) && (d / 2 >= minPoints); };
-    auto evenOn = [](const peclet::core::decomp::BlockDecomposer<3>& d, int ax) {
+    auto evenOn = [minBlock](const peclet::core::decomp::BlockDecomposer<3>& d, int ax) {
       for (std::size_t b = 0; b < d.numBlocks(); ++b) {
         const auto blk = d.block(b);
-        if (blk.origin[ax] % 2 != 0 || blk.size[ax] % 2 != 0)
+        if (blk.origin[ax] % 2 != 0 || blk.size[ax] % 2 != 0 || blk.size[ax] / 2 < minBlock)
           return false;
       }
       return true;
@@ -1029,6 +1029,11 @@ class VelocityMG {
     post_ = post;
     bottom_ = bottom;
     Level& l0 = lv_[0];
+#ifdef PECLET_FLOW_MPI
+    if (recombine_ && distributed_ && comm == MPI_COMM_NULL)
+      throw std::invalid_argument(
+          "VelocityMG::solve: recombined cycles on several ranks need the communicator");
+#endif
     // H-2d (doc/vof_projection_cost_design.md §8, perf A5's pattern): on a single rank the solve
     // runs on the caller's Views -- level 0's rhs and x are rebound to b and x and restored at
     // exit -- instead of staging copies in and out. No pass writes level 0's rhs (the V-cycle
@@ -1072,7 +1077,7 @@ class VelocityMG {
       lastResRatio_ = bnorm > 0.0 ? r0 / bnorm : 0.0;
     }
     if (recombine_)
-      recombination_.begin(CCConst(l0.x), l0.ext, G);
+      recombination_.begin(CCConst(l0.x), l0.ext, G, distributed_ ? comm : nullComm());
     double rPrev = -1.0, rMin = std::numeric_limits<double>::infinity();
     int sinceMin = 0;
     bool restarted = false;  // since the last new minimum of max|r|

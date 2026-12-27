@@ -382,6 +382,7 @@ void Solver<Grid>::initVelocityMg() {
   vmgDeep_ = wanted > 3;
   const int depth = vmgDeep_ ? kFullTable : option ? 3 : vmgLevels_;
   const int minPoints = vmgDeep_ ? 4 : 2;
+  [[maybe_unused]] const int minBlock = vmgDeep_ ? 2 : 1;  // per rank; follows minPoints
   if (vmgBuiltLevels_ != depth || vmgBuiltMinPoints_ != minPoints) {
     // The per-axis metric BEFORE the hierarchy is built (doc/anisotropic_metric.md trap 5):
     // every level's b_a^L = mu' * w_a / cfac_a^2, and C3's aspect-ratio level rule reads it too.
@@ -391,7 +392,7 @@ void Solver<Grid>::initVelocityMg() {
     // levels coarsened in place with the even-block gate (no telescoping here yet -- measured
     // first, see docs/SCALING_ISSUES.md issue 5).
     if (distributed_)
-      vmg_.initMpi(*dec_, depth, comm_, /*inPlace=*/true, minPoints);
+      vmg_.initMpi(*dec_, depth, comm_, /*inPlace=*/true, minPoints, minBlock);
     else
 #endif
       vmg_.init(nx_, ny_, nz_, depth, minPoints);
