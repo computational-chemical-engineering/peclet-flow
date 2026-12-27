@@ -1,14 +1,20 @@
 // CycleRecombination alone (doc/velocity_mg_sw_design.md §3.5; gate U3), on a diagonal iteration
 // G(x)_i = x*_i + e_i (x_i - x*_i) over 12^3 cells whose plain cycles diverge (e_0 = -3, e_1 =
 // -1.5, else 0.3 cos i): the error after each cycle against the reference to the digits given
-// there, 1e-11 after 19 +- 1 cycles, |f|_2 never increases. The last check runs the same cycles
-// without the recombination: they must diverge.
+// there, 1e-11 after 19 +- 1 cycles, |f|_2 never increases. The same cycles without the
+// recombination must diverge.
+//   restart — two cycles that only translate, G(x) = x + c: the correction c does not change,
+//   step()
+//             reports it and restart() must take the start of the second cycle as its point. The
+//             iteration then goes over to the diagonal map (one more restart) and must converge as
+//             before. From the solution itself: nothing moves.
 #include <cmath>
 #include <cstdio>
 #include <Kokkos_Core.hpp>
 #include <vector>
 
 #include "cycle_recombination.hpp"
+#include "mac_velocity_mg.hpp"  // maxAbsDiffInner
 
 namespace {
 int failures = 0;
@@ -29,29 +35,37 @@ long cell(int k) {
   return (x + G) + (long)(y + G) * kExt.x + (long)(z + G) * kExt.x * kExt.y;
 }
 
+double maxError(CCField x) {
+  const auto xh = Kokkos::create_mirror_view_and_copy(Kokkos::HostSpace(), x);
+  double err = 0.0;
+  for (int k = 0; k < kCells; ++k)
+    err = std::max(err, std::fabs(xh(cell(k)) - std::sin(k + 1.0)));
+  return err;
+}
+
+// x = G(x) of the diagonal map, or x += c with an exactly representable c
+void cycle(CCField x, bool translate) {
+  auto xh = Kokkos::create_mirror_view_and_copy(Kokkos::HostSpace(), x);
+  for (int k = 0; k < kCells; ++k) {
+    const double e = k == 0 ? -3.0 : k == 1 ? -1.5 : 0.3 * std::cos((double)k);
+    double& v = xh(cell(k));
+    v = translate ? v + 1.0 + 0.25 * (k % 4) : std::sin(k + 1.0) + e * (v - std::sin(k + 1.0));
+  }
+  Kokkos::deep_copy(x, xh);
+}
+
 struct Run {
   std::vector<double> error, correction;  // max|G(x) - x*| per cycle, |f|_2 per step
 };
 
 Run iterate(int cycles, bool recombine) {
-  const std::size_t n = (std::size_t)kExt.x * kExt.y * kExt.z;
-  CCField x("x", n);
-  auto xh = Kokkos::create_mirror_view(x);
+  CCField x("x", (std::size_t)kExt.x * kExt.y * kExt.z);
   CycleRecombination rec;
   rec.begin(CCConst(x), kExt, G);
   Run run;
   for (int c = 0; c < cycles; ++c) {
-    Kokkos::deep_copy(xh, x);
-    double err = 0.0;
-    for (int k = 0; k < kCells; ++k) {
-      const double e = k == 0 ? -3.0 : k == 1 ? -1.5 : 0.3 * std::cos((double)k);
-      const double star = std::sin(k + 1.0);
-      double& v = xh(cell(k));
-      v = star + e * (v - star);
-      err = std::max(err, std::fabs(v - star));
-    }
-    run.error.push_back(err);
-    Kokkos::deep_copy(x, xh);
+    cycle(x, false);
+    run.error.push_back(maxError(x));
     if (!recombine)
       continue;
     rec.step(x);
@@ -62,6 +76,44 @@ Run iterate(int cycles, bool recombine) {
     run.correction.push_back(std::sqrt(s));
   }
   return run;
+}
+
+void testRestart() {
+  const std::size_t n = (std::size_t)kExt.x * kExt.y * kExt.z;
+  CCField x("x", n), before("before", n);
+  CycleRecombination rec;
+  rec.begin(CCConst(x), kExt, G);
+  cycle(x, true);
+  CHECK(rec.step(x));
+  cycle(x, true);
+  Kokkos::deep_copy(before, x);
+  CHECK(!rec.step(x));  // <y, y> = 0
+  rec.restart(CCConst(x));
+  CHECK(maxAbsDiffInner(CCConst(x), CCConst(before), kExt, G) == 0.0);
+  cycle(x, false);
+  rec.restart(CCConst(x));  // another map: its first correction
+  int cycles = 1;
+  for (; maxError(x) > 1e-11 && cycles < 40; ++cycles) {
+    if (cycles > 1)
+      CHECK(rec.step(x));
+    cycle(x, false);
+  }
+  std::printf("restart: 1e-11 after %d cycles of the diagonal map\n", cycles);
+  CHECK(cycles <= 21);
+
+  auto h = Kokkos::create_mirror_view(x);
+  for (int k = 0; k < kCells; ++k)
+    h(cell(k)) = std::sin(k + 1.0);
+  Kokkos::deep_copy(x, h);
+  Kokkos::deep_copy(before, x);
+  rec.begin(CCConst(x), kExt, G);
+  for (int k = 0; k < 4; ++k) {
+    cycle(x, false);
+    CHECK(rec.step(x) == (k == 0));
+    if (k > 0)
+      rec.restart(CCConst(x));
+  }
+  CHECK(maxAbsDiffInner(CCConst(x), CCConst(before), kExt, G) == 0.0);
 }
 }  // namespace
 
@@ -87,6 +139,7 @@ int main(int argc, char** argv) {
     const double plain = iterate(12, false).error.back();
     std::printf("plain cycles: %.1e after 12\n", plain);
     CHECK(plain > 4.4e5 && plain < 4.6e5);
+    testRestart();
   }
   Kokkos::finalize();
   if (failures) {

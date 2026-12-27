@@ -1020,7 +1020,9 @@ class VelocityMG {
   // Returns the cycles run; lastResidualRatio() is max|r|/max|b| at exit (resTol mode only).
   // With recombine_ (setCutCell / setStaircase) each cycle starts from the combination of the last
   // few that has the smallest correction (doc/velocity_mg_sw_design.md §3.5); the solution returned
-  // is still the output of a V-cycle.
+  // is still the output of a V-cycle. Without a new minimum of max|r| in kCyclesWithoutMinimum
+  // cycles the combination is restarted once, and the solve ends when that brings none either. The
+  // residual exists for resTol > 0 only; otherwise the solve ends on `tol` or nvc as without it.
   int solve(CCConst b, CCField x, int nvc, int pre, int post, int bottom, double tol = 0.0,
             Comm comm = nullComm(), double resTol = 0.0) {
     pre_ = pre;
@@ -1073,6 +1075,7 @@ class VelocityMG {
       recombination_.begin(CCConst(l0.x), l0.ext, G);
     double rPrev = -1.0, rMin = std::numeric_limits<double>::infinity();
     int sinceMin = 0;
+    bool restarted = false;  // since the last new minimum of max|r|
     for (int v = 0; v < nvc; ++v) {
       if (useDu)
         Kokkos::deep_copy(prev_, l0.x);
@@ -1081,13 +1084,15 @@ class VelocityMG {
         const double r = level0Residual(comm);
         lastResRatio_ = bnorm > 0.0 ? r / bnorm : 0.0;
         // round-off floor / stagnation guard (see IbmSolver::velSweepLoop). Recombined cycles lower
-        // the correction, not max|r|, which may rise for a cycle in a good solve.
-        sinceMin = r < rMin ? 0 : sinceMin + 1;
-        rMin = std::min(rMin, r);
-        const bool stagnant =
-            recombine_ ? sinceMin >= kCyclesWithoutMinimum : rPrev >= 0.0 && r >= rPrev;
-        const bool floor = r <= 1e-14 * bnorm || stagnant;
+        // the correction, not max|r|, which may rise for a cycle in a good solve: guard below.
+        const bool floor = r <= 1e-14 * bnorm || (!recombine_ && rPrev >= 0.0 && r >= rPrev);
         rPrev = r;
+        ++sinceMin;
+        if (r < rMin) {
+          rMin = r;
+          sinceMin = 0;
+          restarted = false;
+        }
         if (r <= resTol * bnorm || floor) {
           lastStallResidual_ = stallResidual(r, resTol * bnorm);
           used = v + 1;
@@ -1102,8 +1107,16 @@ class VelocityMG {
           break;
         }
       }
-      if (recombine_ && v + 1 < nvc)
-        recombination_.step(l0.x);
+      if (recombine_ && v + 1 < nvc &&
+          (sinceMin >= kCyclesWithoutMinimum || !recombination_.step(l0.x))) {
+        if (useRes && restarted) {  // not converged
+          used = v + 1;
+          break;
+        }
+        recombination_.restart(CCConst(l0.x));
+        restarted = true;
+        sinceMin = 0;
+      }
     }
     if (!restore.on)
       Kokkos::deep_copy(x, l0.x);
@@ -1272,8 +1285,9 @@ class VelocityMG {
   int nActive_ = 0;                                // levels a V-cycle uses (setActiveLevels)
   bool distanceReady_[3] = {false, false, false};  // Level::sd holds the present geometry
   bool recombine_ = false;                         // set by the operator build of each solve
-  static constexpr int kCyclesWithoutMinimum = 4;  // stop of recombined cycles; the longest run in
-                                                   // a converging solve of the model was 2
+  static constexpr int kCyclesWithoutMinimum =
+      4;  // restart, then stop, of recombined cycles; the longest run in
+          // a converging solve of the model was 2
   CycleRecombination recombination_;
   double w_[3] = {1.0, 1.0, 1.0};   // per-axis metric weight (setMetric); 1.0 = isotropic lattice
   double hp_[3] = {1.0, 1.0, 1.0};  // per-axis spacing h_a' (setMetric); the §5 coarsening rule

@@ -3,13 +3,15 @@
 /// the cycle as preconditioner, in the norm of the correction of a cycle.
 ///
 /// Design: doc/velocity_mg_sw_design.md §3.5 (the algorithm) and claim C11 (why it is safe). One
-/// cycle is an affine map x -> G(x) whose only fixed point is the solution. The correction
-/// f(x) = G(x) - x of the point xb is lowered step by step over the last few cycles; |f|_2 cannot
-/// grow, so the iteration can stall but not diverge, whatever G is. No knowledge of the multigrid:
-/// the caller runs the cycles and the stop test.
+/// cycle is an affine map x -> G(x) with the solution as its only fixed point. The correction
+/// f(x) = G(x) - x of the point xb is lowered step by step over the last few cycles; in exact
+/// arithmetic |f|_2 cannot grow, so the iteration can stall but not diverge, whatever G is. f is
+/// updated, not recomputed, and drifts by rounding: restart() recomputes it. No knowledge of the
+/// multigrid: the caller runs the cycles and the stop test.
 ///
 ///   begin(x0);
-///   loop: x = G(x); stop test on x; step(x);     // the result of a solve is the output of a cycle
+///   loop: x = G(x); stop test on x;              // the result of a solve is the output of a cycle
+///         if (no progress || !step(x)) restart(x);
 ///
 /// step() costs one reduction of six sums and one elementwise pass over the inner cells; ghosts of
 /// x are not written. One rank: the sums are local.
@@ -48,12 +50,13 @@ class CycleRecombination {
   }
 
   // x = the output of the cycle that started from the x of the previous step (or from x0) -> the
-  // start of the next cycle.
-  void step(CCField x) {
+  // start of the next cycle. False when the correction did not change over the step: nothing is
+  // done then, and the caller has to restart.
+  bool step(CCField x) {
     if (first_) {  // xb = x0: x is xb + f already
       first_ = false;
-      firstCorrection(x);
-      return;
+      setCorrection(x, /*advance=*/false);
+      return true;
     }
     Sums q;
     switch (stored_) {
@@ -74,11 +77,11 @@ class CycleRecombination {
         break;
     }
     if (q.yy == 0.0)
-      return;  // the correction did not change: x stays the output of the cycle
+      return false;
     double left = q.yy, coef[M] = {};
     for (int j = 0; j < stored_; ++j) {
       coef[j] = q.a[j] / norm2_[j];
-      left -= q.a[j] * coef[j];
+      left -= q.a[j] * coef[j];  // not a^2 / c: the square underflows first
     }
     if (left < kDependent * q.yy) {
       stored_ = 0;
@@ -105,6 +108,15 @@ class CycleRecombination {
     }
     norm2_[slot] = left;
     stored_ = slot + 1;
+    return true;
+  }
+
+  // Forgets the pairs and recomputes the correction from the cycle just run, x = G(xb + f): xb
+  // becomes the start of that cycle, as after the first one. x is not changed; no extra cycle.
+  void restart(CCConst x) {
+    setCorrection(x, /*advance=*/!first_);
+    first_ = false;
+    stored_ = 0;
   }
 
   CCConst correction() const { return f_; }  // f at the present point (inner cells)
@@ -115,13 +127,15 @@ class CycleRecombination {
   };
 
   // public: device lambdas
-  void firstCorrection(CCConst x) {
-    CCField f = f_;
-    const CCConst xb = xb_;
+  // xb += f if `advance`; f = x - xb
+  void setCorrection(CCConst x, bool advance) {
+    CCField f = f_, xb = xb_;
     const C3 e = ext_;
     ccFor3(
-        "peclet::flow::recomb_first", lo_, hi_, KOKKOS_LAMBDA(int lx, int ly, int lz) {
+        "peclet::flow::recomb_restart", lo_, hi_, KOKKOS_LAMBDA(int lx, int ly, int lz) {
           const long i = (long)lx + (long)ly * e.x + (long)lz * (long)e.x * e.y;
+          if (advance)
+            xb(i) += f(i);
           f(i) = x(i) - xb(i);
         });
   }

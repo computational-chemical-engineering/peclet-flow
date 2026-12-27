@@ -15,6 +15,11 @@
 //                   (2,2,1); the ghosts are the periodic images.
 //   depth         — a cycle on the first n levels of a deeper table is bitwise the cycle of a
 //                   table of n levels.
+//   warm start    — recombined cycles on two levels from 1.01 times the solution, one sphere of
+//   solid
+//                   fraction 0.01 at 64^3, mu dt/(rho h^2) = 1e4: the solve must restart its
+//                   recombination and reach 1e-10. Ended at the first 4 cycles without a new
+//                   minimum, it stays above.
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
@@ -264,6 +269,56 @@ void testDepth() {
   CHECK(diff == 0.0);
   CHECK(maxAbsInner(CCConst(x[0]), e, G) > 0.0);
 }
+
+void testWarmStart() {
+  const int N = 64;
+  const double beta = 1e4, radius = std::cbrt(3.0 * 0.01 / (4.0 * M_PI)) * N;
+  VelocityMG mg;
+  mg.init(N, N, N, 5, 4);
+  const C3 e = mg.level(0).ext;
+  const std::size_t n = mg.level(0).n;
+  CCField sdf("sdf", n), solid("solid", n), clean("clean", n), scale("scale", n), inhom("inhom", n);
+  auto h = Kokkos::create_mirror_view(sdf);
+  auto wrapped = [N](int i) { return (i - G + N) % N + 0.5 - 0.5 * N; };
+  for (int z = 0; z < e.z; ++z)
+    for (int y = 0; y < e.y; ++y)
+      for (int x = 0; x < e.x; ++x)
+        h(x + (long)y * e.x + (long)z * e.x * e.y) =
+            std::sqrt(wrapped(x) * wrapped(x) + wrapped(y) * wrapped(y) + wrapped(z) * wrapped(z)) -
+            radius;
+  Kokkos::deep_copy(sdf, h);
+  const Off3 off{-0.5f, 0.0f, 0.0f};
+  ibmSolidMask(solid, CCConst(sdf), e, off);
+  ibmCleanFluidMask(clean, CCConst(sdf), e, off);
+  Kokkos::deep_copy(scale, 1.0);
+  Rows row(n);
+  ibmBuildDiffusion(row.a[0], row.a[1], row.a[2], row.a[3], row.a[4], row.a[5], row.a[6], e.x, e.y,
+                    e.z, 1.0, 1.0 / beta);
+  IbmOverlay ov = ibmMakeOverlay(n);
+  Kokkos::View<int*, CCMem> idMap("id", n);
+  Kokkos::View<int, CCMem> counter("count");
+  const int cut = buildIbmOverlay<0>(CCConst(sdf), e, G, off, 0, ov, idMap, counter);
+  ibmModifyStencil(row.a[0], row.a[1], row.a[2], row.a[3], row.a[4], row.a[5], row.a[6], inhom,
+                   scale, ov, cut, mreal(0));
+  CCField b("b", n), x("x", n);  // unit force: b = the row factor in the fluid
+  thresholdMask(b, CCConst(solid), 0.5);
+  mulMask(b, CCConst(scale));
+  mg.setFineStencil(row.a[0], row.a[1], row.a[2], row.a[3], row.a[4], row.a[5], row.a[6]);
+  mg.setCoarseDistance(0, CCConst(sdf), off);
+  mg.setCutCell(0, CCConst(solid), CCConst(clean), 1.0, 1.0 / beta, /*recombine=*/true);
+  mg.solve(CCConst(b), x, 60, 2, 2, 8, 0.0, VelocityMG::nullComm(), 1e-13);
+  std::printf("warm start: solution to %.1e", mg.lastResidualRatio());
+  CHECK(mg.lastResidualRatio() <= 1e-11);
+  auto hx = Kokkos::create_mirror_view_and_copy(Kokkos::HostSpace(), x);
+  for (std::size_t i = 0; i < n; ++i)
+    hx(i) *= 1.01;
+  Kokkos::deep_copy(x, hx);
+  mg.setActiveLevels(2);
+  mg.setCutCell(0, CCConst(solid), CCConst(clean), 1.0, 1.0 / beta, /*recombine=*/true);
+  const int cycles = mg.solve(CCConst(b), x, 120, 2, 2, 8, 0.0, VelocityMG::nullComm(), 1e-10);
+  std::printf("; from 1.01 x* on 2 levels %d cycles to %.1e\n", cycles, mg.lastResidualRatio());
+  CHECK(mg.lastResidualRatio() <= 1e-10);
+}
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -273,6 +328,7 @@ int main(int argc, char** argv) {
     testGeneralRow();
     testDistance();
     testDepth();
+    testWarmStart();
   }
   Kokkos::finalize();
   if (failures) {
