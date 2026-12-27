@@ -13,7 +13,8 @@ only ones the four scheme cases above miss (they are Stokes: set_advection(False
 inflow/wall/outflow channel with advection, a VoF droplet under surface tension, Boussinesq
 scalar transport, the porous (volume-averaged) continuity with implicit drag, an analytic scene
 with a moving instance (set_instance_motion + set_instance_transform + rebuild_geometry), the
-collocated variable-rho balanced-force projection under the single-rank MG-PCG, and the
+collocated variable-rho balanced-force projection under the single-rank MG-PCG, the velocity
+multigrid selected explicitly at mu dt/(rho h^2) = 10 and 1e4 in the sphere bed, and the
 distributed step at np = 2 (flow.mpi_block + init_mpi). Each prints one line: the case, the
 SHA-256 over the per-field hashes, and the first 12 hex digits of each field's hash (get_u/v/w/p,
 plus get_vof and the scalar where present), taken over the contiguous float64 bytes.
@@ -32,7 +33,7 @@ import peclet.flow as pf
 
 CASES = ("staggered_bed", "colocated_ghost", "colocated_gauge_exact", "colocated_plain",
          "colocated_embed", "colocated_advect", "colocated_advect_bc", "channel", "vof_droplet",
-         "scalar", "porous", "scene_moving", "colocated_bfp")
+         "scalar", "porous", "scene_moving", "colocated_bfp", "vmg_bed_beta10", "vmg_bed_beta1e4")
 
 
 def sha(a):
@@ -85,6 +86,29 @@ def stokes_bed(cls, N=16, steps=5, scheme=None):
 
 def case_staggered_bed():
     return stokes_bed(pf.Solver)
+
+
+def vmg_bed(beta, N=32, steps=3):
+    s = pf.Solver(N, N, N)
+    s.set_rho(1.0); s.set_mu(0.1); s.set_dt(beta / 0.1); s.set_body_force((1e-3, 2e-4, 0.0))
+    s.set_advection(False)
+    s.set_velocity_multigrid(True, levels=3, vcycles=40)
+    s.set_pressure_multigrid(True, 3)
+    s.set_pressure_pcg(True, 200, 1e-9)
+    s.set_solid(packing_sdf(N), cutcell_pressure=True)
+    for _ in range(steps):
+        s.step()
+    if s.diagnostics.velocity_solver() != "multigrid":
+        raise SystemExit("vmg_bed: the velocity multigrid is not active")
+    return s
+
+
+def case_vmg_bed_beta10():
+    return vmg_bed(10.0)
+
+
+def case_vmg_bed_beta1e4():
+    return vmg_bed(1e4)
 
 
 def case_colocated_ghost():
