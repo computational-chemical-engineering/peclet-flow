@@ -1096,6 +1096,75 @@ void gateClipLive() {
   CHECK(differ == differAbove);   // and nowhere else (bitwise)
   CHECK(st[1].clipped >= 1);
 }
+
+// ==================================== gate J: the bound of the fallback fit (single-field path)
+/// Sub-cell remnants beside a sphere give the PLIC fit too little area to define a paraboloid. With
+/// the wisp guard on, tier 3 is bounded by `kCurvFallbackMax`; with it off (`interfaceEps` = 0, the
+/// ablation) it is not. No remnant is below the guard's 1e-8, so both runs serve the same cells and
+/// may differ only where the unbounded value exceeds the bound.
+void gateFallbackBound() {
+  std::printf("\n=== J  the fallback fit is bounded beside sub-cell remnants\n");
+  const int N = 32;
+  const double h = 1.0 / N, R = 6.0 * h;
+  for (const bool worklist : {true, false}) {
+    std::vector<double> kv[2], bv[2];
+    for (int q = 0; q < 2; ++q) {  // q = 0: guard off, unbounded; q = 1: guard on
+      Case cs;
+      cs.setup(N, N, N, h);
+      vofscene::initSphere(cs.c(), cs.blk, h, 16.13 * h, 15.77 * h, 16.31 * h, R, 6);
+      auto hc = Kokkos::create_mirror_view(cs.c());
+      Kokkos::deep_copy(hc, cs.c());
+      std::uint64_t r = 12345;  // a fixed LCG: the same remnants on every backend
+      const auto rnd = [&r]() {
+        r = r * 6364136223846793005ULL + 1442695040888963407ULL;
+        return static_cast<double>(r >> 11) * 0x1.0p-53;
+      };
+      for (int z = 0; z < N; ++z)
+        for (int y = 0; y < N; ++y)
+          for (int x = 0; x < N; ++x) {
+            const double u = rnd(), v = rnd();
+            const long i = L3(x + cs.g(), y + cs.g(), z + cs.g(), cs.e());
+            if (hc(i) == 0.0 && u < 0.05)
+              hc(i) = std::pow(10.0, -6.0 + 5.0 * v);
+          }
+      Kokkos::deep_copy(cs.c(), hc);
+      cs.adv.syncGhosts();
+      cs.curv.useWorklist = worklist;
+      cs.curv.interfaceEps = (q == 0) ? 0.0 : 1e-8;  // 1e-8: what set_surface_tension sets
+      cs.curv.compute(cs.c());
+      auto kh = Kokkos::create_mirror_view(cs.curv.kappa());
+      auto bh = Kokkos::create_mirror_view(cs.curv.branch());
+      Kokkos::deep_copy(kh, cs.curv.kappa());
+      Kokkos::deep_copy(bh, cs.curv.branch());
+      kv[q].assign(kh.data(), kh.data() + kh.extent(0));
+      bv[q].assign(bh.data(), bh.data() + bh.extent(0));
+    }
+    long above = 0, wrong = 0, branch = 0;
+    double free = 0.0, bounded = 0.0;
+    for (std::size_t i = 0; i < kv[0].size(); ++i) {
+      branch += (bv[0][i] == bv[1][i]) ? 0 : 1;
+      const bool tier3 = bv[0][i] == vf::kCurvPv || bv[0][i] == vf::kCurvPvReduced;
+      const double k0 = kv[0][i], k1 = kv[1][i];
+      double expect = k0;
+      if (tier3) {
+        free = std::fmax(free, std::fabs(k0));
+        bounded = std::fmax(bounded, std::fabs(k1));
+        if (!(std::fabs(k0) <= vf::kCurvFallbackMax)) {
+          ++above;
+          expect = std::copysign(vf::kCurvFallbackMax, k0);
+        }
+      }
+      wrong += (k1 == expect) ? 0 : 1;
+    }
+    std::printf(
+        "  %-8s  max |kappa| of tier 3: %.3e unbounded, %.3e bounded; %ld cells above the bound\n",
+        worklist ? "worklist" : "dense", free, bounded, above);
+    CHECK(above > 0);                        // the scene does produce arbitrary fits
+    CHECK(bounded <= vf::kCurvFallbackMax);  // and none survives
+    CHECK(wrong == 0);                       // every other value is unchanged, bitwise
+    CHECK(branch == 0);                      // the branch field too
+  }
+}
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -1114,6 +1183,7 @@ int main(int argc, char** argv) {
     gateAnisotropic();
     gatePurityAgreement();
     gateClipLive();
+    gateFallbackBound();
     std::printf("\n%s (%d failure%s)\n", failures ? "FAILED" : "PASSED", failures,
                 failures == 1 ? "" : "s");
   }

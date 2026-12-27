@@ -161,9 +161,35 @@ KOKKOS_INLINE_FUNCTION void curvHeightCell(long i, SF c, SF mx, SF my, SF mz, SF
   br(i) = -1.0;  // to the fallback
 }
 
+/// Bound of a tier-3 (PLIC-volumetric) curvature, per cell of the smallest spacing. A sphere of one
+/// cell volume has |kappa| = 3.2; one whose volume is a fraction v of a cell has 3.2 v^(-1/3), so
+/// 16 is reached at v = 0.008. It lies above every tier-3 value the ctests produce, except in the
+/// ablation without the wisp guard, so their results do not change: 12.3 (`vof_curvature`, an
+/// arbitrary fit where an oblique plane meets the periodic wrap) and 8.7 (`vof_wetting_mpi`).
+/// Beside a sub-cell remnant the fit is arbitrary: 1.8e5 to 1.4e6 per cell was measured after the
+/// break-up of a skirted bubble, followed by a velocity spike or a blow-up.
+inline constexpr double kCurvFallbackMax = 16.0;
+
+/// `kCurvFallbackMax` in index units; 0 (no bound) without the wisp guard (`interfaceEps` = 0).
+/// `Solver::setSurfaceTension` switches the guard on, so every curvature that makes a force is
+/// bounded unless the caller removed the guard (`set_vof_interface_eps(0)`, the ablation).
+KOKKOS_INLINE_FUNCTION double curvFallbackBound(const VofMetric& g, double ieps) {
+  return ieps > 0.0 ? kCurvFallbackMax / g.minH() : 0.0;
+}
+
+/// Bound `k` to |k| <= km, keeping its sign; true when it changed. A value inside the bound is not
+/// touched. A NaN fails the test, so it is bounded too (to +km: the sign of a NaN is meaningless).
+KOKKOS_INLINE_FUNCTION bool curvBound(double& k, double km) {
+  if (Kokkos::fabs(k) <= km)
+    return false;
+  k = (k == k) ? Kokkos::copysign(km, k) : km;
+  return true;
+}
+
 /// Tier 3's last step: solve the accumulated PV system and write the target's kappa and branch.
+/// `kb` > 0 bounds the fitted value (`curvFallbackBound`).
 template <class SF>
-KOKKOS_INLINE_FUNCTION void curvFallbackStore(long i, const PvFit& fit, SF kap, SF br) {
+KOKKOS_INLINE_FUNCTION void curvFallbackStore(long i, const PvFit& fit, SF kap, SF br, double kb) {
   double a[6];
   bool red = false;
   if (!pvFitSolve(fit, a, red)) {
@@ -172,6 +198,8 @@ KOKKOS_INLINE_FUNCTION void curvFallbackStore(long i, const PvFit& fit, SF kap, 
     return;
   }
   kap(i) = paraboloidKappa(a);
+  if (kb > 0.0)
+    curvBound(kap(i), kb);
   br(i) = static_cast<double>(red ? kCurvPvReduced : kCurvPv);
 }
 
@@ -238,7 +266,8 @@ struct VofPvOnTheFly {
 /// solve. `acc` is `VofPvCached` or `VofPvOnTheFly`.
 template <class SF, class Acc>
 KOKKOS_INLINE_FUNCTION void curvFallbackCell(long i, const Acc& acc, SF kap, SF br, long sy,
-                                             long sz, int gr, double dW, double cmin, VofMetric g) {
+                                             long sz, int gr, double dW, double cmin, VofMetric g,
+                                             double kb) {
   if (br(i) >= 0.0)
     return;
 
@@ -263,7 +292,7 @@ KOKKOS_INLINE_FUNCTION void curvFallbackCell(long i, const Acc& acc, SF kap, SF 
         if (pvTermMoments(t, acc.entry(j), off, org, t1, t2, nn, dW, cmin, g))
           pvFitAccumLower(fit, t);
       }
-  curvFallbackStore(i, fit, kap, br);
+  curvFallbackStore(i, fit, kap, br, kb);
 }
 
 /// Team scratch of the device tier-3 body: the compacted stencil's canonical offset indices, their
@@ -304,7 +333,7 @@ struct VofPvTeamScratch {
 template <class Member, class SF, class Acc>
 KOKKOS_INLINE_FUNCTION PECLET_VOF_DEVICE_NOINLINE void curvFallbackTeam(
     const Member& tm, const VofPvTeamScratch& sc, long i, const Acc& acc, SF kap, SF br, long sy,
-    long sz, int gr, double dW, double cmin, VofMetric g) {
+    long sz, int gr, double dW, double cmin, VofMetric g, double kb) {
   if (br(i) >= 0.0)  // uniform across the team: nothing writes br(i) before the barriers below
     return;
   double nn[3], t1[3], t2[3], org[3];
@@ -359,7 +388,7 @@ KOKKOS_INLINE_FUNCTION PECLET_VOF_DEVICE_NOINLINE void curvFallbackTeam(
       ent[e] = sc.ent(e);
     PvFit fit;
     pvFitFromEntries(fit, ent, npoly);
-    curvFallbackStore(i, fit, kap, br);
+    curvFallbackStore(i, fit, kap, br, kb);
   });
 }
 
@@ -594,10 +623,11 @@ class VofCurvature {
   bool useMixedHeightFit = false;
   /// **Curvature admissibility clip** (`doc/vof_overlap_design.md` §5.1, §11): after the cascade,
   /// every inner cell carrying a curvature (`csfKappaDefined`) gets `|kappa| <= kappaMax`, in INDEX
-  /// units (1/hRef). `0` (the class DEFAULT) is off -- the single-field cascade never clips (§11:
-  /// there it would bound LEGITIMATE curvature: under-resolved droplets, contact-line cells).
-  /// The block container's prototype sets it ON. Negative means `1 / metric.minH()`, which is 1
-  /// when `hRef = min h`:
+  /// units (1/hRef). `0` (the class DEFAULT) is off -- the single-field cascade never applies THIS
+  /// bound (§11: 1/Delta there bounds LEGITIMATE curvature: under-resolved droplets, contact-line
+  /// cells). Its fallback fits have the looser `kCurvFallbackMax`, on every path. The block
+  /// container's prototype sets it ON. Negative means `1 / metric.minH()`, which is 1 when `hRef =
+  /// min h`:
   /// `|kappa| <= 1/Delta` is a sphere of `R >= 2 Delta`, the smallest the 7-cell height function
   /// can see at all, and it bounds every CSF face force by `sigma |dC| / Delta^2` -- the scale the
   /// Brackbill capillary step is built to hold. The value is written only where it CHANGES, so an
@@ -737,7 +767,7 @@ class VofCurvature {
               const VofPvTeamScratch sc(tm, side * side * side);
               curvFallbackTeam(tm, sc, J.list[t - T.off[b]], VofPvCached{J.slot, J.cache},
                                VofRawField{J.kap}, VofRawField{J.br}, J.sy, J.sz, J.gr, J.dW,
-                               J.cmin, J.gm);
+                               J.cmin, J.gm, curvFallbackBound(J.gm, J.ieps));
             });
         continue;
       }
@@ -749,7 +779,8 @@ class VofCurvature {
               ++b;
             const VofCurvFallbackJob& J = T.job[b];
             curvFallbackCell(J.list[t - T.off[b]], VofPvCached{J.slot, J.cache}, VofRawField{J.kap},
-                             VofRawField{J.br}, J.sy, J.sz, J.gr, J.dW, J.cmin, J.gm);
+                             VofRawField{J.br}, J.sy, J.sz, J.gr, J.dW, J.cmin, J.gm,
+                             curvFallbackBound(J.gm, J.ieps));
           });
     }
   }
@@ -922,6 +953,7 @@ class VofCurvature {
     SField mx = mx_, my = my_, mz = mz_, al = alpha_, kap = kappa_, br = branch_;
     const double dW = weightWidth * metric.maxH(), cmin = cosMin, ieps = interfaceEps;
     const VofMetric gm = metric;  // `g` is the ghost width in this scope
+    const double kb = curvFallbackBound(gm, ieps);
     const long sy = e_.x, sz = static_cast<long>(e_.x) * e_.y;
     if (useWorklist) {
       // Tier 3 is a SUBSET of the interfacial cells (those tier 1/2 could not serve), so the
@@ -931,7 +963,7 @@ class VofCurvature {
       const VofPvCached acc{slot_.data(), cache_.data()};
       Kokkos::parallel_for(
           "vof::curv::pv_list", Kokkos::RangePolicy<SExec>(SExec(), 0, nI_), KOKKOS_LAMBDA(long t) {
-            curvFallbackCell(list(t), acc, kap, br, sy, sz, gr, dW, cmin, gm);
+            curvFallbackCell(list(t), acc, kap, br, sy, sz, gr, dW, cmin, gm, kb);
           });
       return;
     }
@@ -939,7 +971,7 @@ class VofCurvature {
     Kokkos::parallel_for(
         "vof::curv::pv", MDRange3<SExec>(SExec(), {g, g, g}, {g + n.x, g + n.y, g + n.z}),
         KOKKOS_LAMBDA(int x, int y, int z) {
-          curvFallbackCell(L3(x, y, z, e), acc, kap, br, sy, sz, gr, dW, cmin, gm);
+          curvFallbackCell(L3(x, y, z, e), acc, kap, br, sy, sz, gr, dW, cmin, gm, kb);
         });
   }
 
@@ -960,12 +992,8 @@ class VofCurvature {
           "vof::curv::clip_list", Kokkos::RangePolicy<SExec>(SExec(), 0, nI_),
           KOKKOS_LAMBDA(long t, long& acc) {
             const long i = list(t);
-            // `!(|k| <= km)` rather than `|k| > km`: a NaN curvature is clipped (to +km, the sign
-            // of a NaN is meaningless) and counted, never silently kept.
-            if (csfKappaDefined(br(i)) && !(Kokkos::fabs(kap(i)) <= km)) {
-              kap(i) = (kap(i) == kap(i)) ? Kokkos::copysign(km, kap(i)) : km;
+            if (csfKappaDefined(br(i)) && curvBound(kap(i), km))
               ++acc;
-            }
           },
           cnt);
     } else {
@@ -973,12 +1001,8 @@ class VofCurvature {
           "vof::curv::clip", MDRange3<SExec>(SExec(), {g, g, g}, {g + n.x, g + n.y, g + n.z}),
           KOKKOS_LAMBDA(int x, int y, int z, long& acc) {
             const long i = L3(x, y, z, e);
-            // `!(|k| <= km)` rather than `|k| > km`: a NaN curvature is clipped (to +km, the sign
-            // of a NaN is meaningless) and counted, never silently kept.
-            if (csfKappaDefined(br(i)) && !(Kokkos::fabs(kap(i)) <= km)) {
-              kap(i) = (kap(i) == kap(i)) ? Kokkos::copysign(km, kap(i)) : km;
+            if (csfKappaDefined(br(i)) && curvBound(kap(i), km))
               ++acc;
-            }
           },
           cnt);
     }

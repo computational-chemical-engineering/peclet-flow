@@ -146,6 +146,9 @@ for each inner cell i with csfKappaDefined(branch(i)):
   default `1/Δ_min`; `enabled=False` = the pre-clip cascade verbatim. Two justifications for the
   default, both resolution statements: `|κ| ≤ 1/Δ` is a sphere of `R ≥ 2Δ` (`D ≥ 4Δ`), the
   smallest the 7-cell height function can see at all; and the force bound of §4.
+- Since 2026-12-27 the tier-3 (PLIC fit) value also has a looser bound of its own, 16/Δ_min, on every
+  path including the single field (`kCurvFallbackMax`; register entry of that date). On the block path
+  this clip dominates it, so block results do not change while the clip is on.
 
 ### 5.2 Debris predicate
 

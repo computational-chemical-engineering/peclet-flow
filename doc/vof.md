@@ -63,7 +63,9 @@ Design: `doc/vof_momentum_second_order.md`; rung record `doc/history/vof_workord
 `set_surface_tension(sigma)` (force per length; default 0 = off) turns on the balanced-force
 continuum surface force at the faces with height-function curvature (PLIC-volumetric paraboloid
 fallback). `step()` enforces the capillary limit `capillary_dt()` times `set_capillary_cfl`
-(default **1.0**). `compute_vof_curvature()` evaluates κ on demand. The face form is the only
+(default **1.0**). `compute_vof_curvature()` evaluates κ on demand. The fallback fit is bounded at
+|κ| ≤ 16/Δ_min: beside a sub-cell gas remnant it is arbitrary (up to 1.4e6 per cell was measured after
+a break-up). The bound is off when `s.diagnostics.set_vof_interface_eps(0)` removes the wisp guard. The face form is the only
 production mode (`s.diagnostics.set_csf_mode('face')`, default; `'cell'` is a rejected ablation).
 Design record: `doc/history/vof_workorders_v34.md` (rungs V3, V4); collocated form
 `doc/collocated_varrho_forces.md`.

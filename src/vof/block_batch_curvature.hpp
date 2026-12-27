@@ -249,7 +249,8 @@ inline void vofCurvFallbackTeams(const VofCurvTable& T, LField list, LField star
           const long i = list(start(T.base + k) + (g - cum[k]));
           const long sy = J.e.x, sz = static_cast<long>(J.e.x) * J.e.y;
           curvFallbackTeam(tm, sc, i, VofPvCached{J.slot, T.cache}, VofRawField{J.kap},
-                           VofRawField{J.br}, sy, sz, kPvHalf, J.dW, J.cmin, J.gm);
+                           VofRawField{J.br}, sy, sz, kPvHalf, J.dW, J.cmin, J.gm,
+                           curvFallbackBound(J.gm, J.ieps));
           tm.team_barrier();  // the single lane is done with the scratch before the next entry's
                               // scan
         }
@@ -273,7 +274,8 @@ KOKKOS_INLINE_FUNCTION void vofCurvListEntry(const VofCurvTable& T, int pass, in
       return;
   }
   if (pass == 1 || all) {
-    curvFallbackCell(i, VofPvCached{J.slot, T.cache}, kap, br, sy, sz, kPvHalf, J.dW, J.cmin, J.gm);
+    curvFallbackCell(i, VofPvCached{J.slot, T.cache}, kap, br, sy, sz, kPvHalf, J.dW, J.cmin, J.gm,
+                     curvFallbackBound(J.gm, J.ieps));
     if (!all)
       return;
   }
@@ -281,12 +283,8 @@ KOKKOS_INLINE_FUNCTION void vofCurvListEntry(const VofCurvTable& T, int pass, in
   if (pass == 2 || all) {
     const double km = J.km;
     // km <= 0: this cascade's clip is off (VofCurvature::clipPass returns 0).
-    // `!(|k| <= km)` rather than `|k| > km`: a NaN curvature is clipped (to +km, the sign of
-    // a NaN is meaningless) and counted, never silently kept.
-    if (km > 0.0 && csfKappaDefined(br(i)) && !(Kokkos::fabs(kap(i)) <= km)) {
-      kap(i) = (kap(i) == kap(i)) ? Kokkos::copysign(km, kap(i)) : km;
+    if (km > 0.0 && csfKappaDefined(br(i)) && curvBound(kap(i), km))
       Kokkos::atomic_add(&ct[7], 1L);
-    }
     if (!all)
       return;
   }
