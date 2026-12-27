@@ -17,7 +17,8 @@
 ///   an anchor side counts as pocket m): bitwise on every rank and rank count. Coarse groups =
 ///   the connected components of the pocket graph, each factored by a dense host Cholesky in a
 ///   fixed loop order (a group above kMaxGroup pockets throws) and uploaded once; the group
-///   solves run on the device, one thread per group, in the host substitution's loop order.
+///   solves run on the device: a group of at most kMaxThreadGroup pockets on one thread, in the
+///   host substitution's loop order, a larger one on a team (same bits for every team size).
 /// - M_B q = Q q + (I - Q L_P) V (I - L_P Q) q (V = the caller's V-cycle). Lambda_1 = M_B;
 ///   Lambda_k = k FCG(1) iterations on L_P preconditioned by M_B from x = 0 (no stop decision).
 ///
@@ -54,6 +55,11 @@ namespace peclet::flow::steady {
 
 // The largest pocket group factored densely.
 constexpr int kMaxGroup = 4096;
+
+// The largest group solved by one thread: every group on a host backend; on a device a larger one
+// takes a team, 2 s barriers instead of s^2 dependent operations (RTX 5080, one thread against a
+// team: s = 9, 11 and 10 us; s = 32, 72 and 27 us; s = 2397, 436 and 13 ms).
+constexpr int kMaxThreadGroup = std::is_same_v<CCMem, Kokkos::HostSpace> ? kMaxGroup : 32;
 
 using EntryIndex = Kokkos::View<const long*, CCMem>;
 using PocketIds = Kokkos::View<int*, CCMem>;
@@ -316,9 +322,9 @@ struct DotPair {
 
 // The pocket groups' lower Cholesky factors packed for the device: group g holds the pockets
 // mem(goff(g)) .. mem(goff(g + 1) - 1) (ascending) and its s x s factor, row-major, from
-// fac(foff(g)).
+// fac(foff(g)). teamed = the groups above kMaxThreadGroup pockets.
 struct CoarseGroupsView {
-  Kokkos::View<const int*, CCMem> goff, mem;
+  Kokkos::View<const int*, CCMem> goff, mem, teamed;
   Kokkos::View<const long*, CCMem> foff;
   Kokkos::View<const double*, CCMem> fac;
 
@@ -337,8 +343,8 @@ KOKKOS_INLINE_FUNCTION double subProduct(double a, double b, double c) {
 #endif
 }
 
-// y = A_c^-1 c, one thread per group: the forward and back substitution in CoarseGroups'
-// (host) loop order, the group's solution held in y at its pockets.
+// y = A_c^-1 c, one thread per group of at most kMaxThreadGroup pockets: the forward and back
+// substitution in CoarseGroups' (host) loop order, the group's solution held in y at its pockets.
 struct GroupSolve {
   CoarseGroupsView g;
   CCConst c;
@@ -349,6 +355,8 @@ struct GroupSolve {
   }
   KOKKOS_INLINE_FUNCTION void operator()(long q) const {
     const int b = g.goff(q), s = g.goff(q + 1) - b;
+    if (s > kMaxThreadGroup)
+      return;
     const long f = g.foff(q);
     for (int i = 0; i < s; ++i) {  // L y = c
       double v = c(g.mem(b + i));
@@ -361,6 +369,45 @@ struct GroupSolve {
       for (int k = i + 1; k < s; ++k)
         v = subProduct(v, l(f, s, k, i), y(g.mem(b + k)));
       y(g.mem(b + i)) = v / l(f, s, i, i);
+    }
+  }
+};
+
+// y = A_c^-1 c on the groups above kMaxThreadGroup pockets, one team per group: the same two
+// substitutions by columns. Once unknown k is final, its term leaves every open row in parallel,
+// and the next unknown is divided in the same pass (one barrier per column). A row takes its terms
+// in ascending k forward, as GroupSolve does (bitwise the same L^-1 c), and in descending k
+// backward, for any team size.
+struct GroupTeamSolve {
+  using Member = Kokkos::TeamPolicy<CCExec>::member_type;
+  CoarseGroupsView g;
+  CCConst c;
+  CCField y;
+
+  KOKKOS_INLINE_FUNCTION void operator()(const Member& t) const {
+    const int q = g.teamed(t.league_rank()), b = g.goff(q), s = g.goff(q + 1) - b;
+    const double* const l = g.fac.data() + g.foff(q);
+    const auto x = [&](int i) -> double& { return y(g.mem(b + i)); };
+    Kokkos::parallel_for(Kokkos::TeamThreadRange(t, s),
+                         [&](int i) { x(i) = i == 0 ? c(g.mem(b)) / l[0] : c(g.mem(b + i)); });
+    t.team_barrier();
+    for (int k = 0; k + 1 < s; ++k) {  // L y = c
+      const double yk = x(k);
+      Kokkos::parallel_for(Kokkos::TeamThreadRange(t, k + 1, s), [&](int i) {
+        const double v = subProduct(x(i), l[(long)i * s + k], yk);
+        x(i) = i == k + 1 ? v / l[(long)i * s + i] : v;
+      });
+      t.team_barrier();
+    }
+    Kokkos::single(Kokkos::PerTeam(t), [&]() { x(s - 1) /= l[(long)s * s - 1]; });
+    t.team_barrier();
+    for (int k = s - 1; k > 0; --k) {  // L^T x = y
+      const double xk = x(k);
+      Kokkos::parallel_for(Kokkos::TeamThreadRange(t, k), [&](int i) {
+        const double v = subProduct(x(i), l[(long)k * s + i], xk);
+        x(i) = i == k - 1 ? v / l[(long)i * s + i] : v;
+      });
+      t.team_barrier();
     }
   }
 };
@@ -473,7 +520,7 @@ inline int CoarseGroups::largest() const {
 }
 
 inline CoarseGroupsView CoarseGroups::upload() const {
-  std::vector<int> goff(1, 0), mem;
+  std::vector<int> goff(1, 0), mem, teamed;
   std::vector<long> foff(1, 0);
   std::vector<double> fac;
   for (std::size_t g = 0; g < members_.size(); ++g) {
@@ -481,6 +528,8 @@ inline CoarseGroupsView CoarseGroups::upload() const {
     fac.insert(fac.end(), factor_[g].begin(), factor_[g].end());
     goff.push_back((int)mem.size());
     foff.push_back((long)fac.size());
+    if ((int)members_[g].size() > kMaxThreadGroup)
+      teamed.push_back((int)g);
   }
   const auto up = [](const auto& h, const char* name) {
     using T = typename std::decay_t<decltype(h)>::value_type;
@@ -489,7 +538,8 @@ inline CoarseGroupsView CoarseGroups::upload() const {
     return Kokkos::View<const T*, CCMem>(d);
   };
   return {up(goff, "steady_defl_group_off"), up(mem, "steady_defl_group_mem"),
-          up(foff, "steady_defl_group_fac_off"), up(fac, "steady_defl_group_fac")};
+          up(teamed, "steady_defl_group_teamed"), up(foff, "steady_defl_group_fac_off"),
+          up(fac, "steady_defl_group_fac")};
 }
 
 // The pocket coarse space of one region and the maps built on it (file comment). Built once
@@ -730,6 +780,10 @@ inline void PocketDeflation::coarseSolve(CCConst v, CCField y) {
   Kokkos::parallel_for("peclet::flow::steady_defl_group_solve",
                        Kokkos::RangePolicy<CCExec>(0, groups_.count()),
                        detail::GroupSolve{groups_, c, y});
+  if (const int teamed = (int)groups_.teamed.extent(0); teamed > 0)
+    Kokkos::parallel_for("peclet::flow::steady_defl_group_team_solve",
+                         Kokkos::TeamPolicy<CCExec>(teamed, Kokkos::AUTO),
+                         detail::GroupTeamSolve{groups_, c, y});
 }
 
 // The allreduce of the m pocket sums in place, staged through the host (one D2H, one H2D).
