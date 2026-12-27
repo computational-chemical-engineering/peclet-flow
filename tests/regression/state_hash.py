@@ -15,7 +15,8 @@ scalar transport, the porous (volume-averaged) continuity with implicit drag, an
 with a moving instance (set_instance_motion + set_instance_transform + rebuild_geometry), the
 collocated variable-rho balanced-force projection under the single-rank MG-PCG, the velocity
 multigrid selected explicitly at mu dt/(rho h^2) = 10 and 1e4 in the sphere bed, in that bed between
-two walls, and with implicit advection, and the distributed step at np = 2 (flow.mpi_block + init_mpi). Each prints one line: the case, the
+two walls, and with implicit advection, and the distributed step at np = 2 (flow.mpi_block + init_mpi; also
+with the velocity multigrid in the bed at 10 and 1e4, between walls, and with implicit advection). Each prints one line: the case, the
 SHA-256 over the per-field hashes, and the first 12 hex digits of each field's hash (get_u/v/w/p,
 plus get_vof and the scalar where present), taken over the contiguous float64 bytes.
 
@@ -89,8 +90,14 @@ def case_staggered_bed():
     return stokes_bed(pf.Solver)
 
 
-def vmg_bed(beta, N=32, steps=3, walls=False, advect=False):
-    s = pf.Solver(N, N, N)
+def vmg_bed(beta, N=32, steps=3, walls=False, advect=False, mpi=False):
+    block = (slice(None),) * 3
+    if mpi:
+        block = tuple(slice(o, o + n) for o, n in zip(*pf.mpi_block(N, N, N), strict=True))
+    sdf = np.asfortranarray(packing_sdf(N)[block])
+    s = pf.Solver(*sdf.shape)
+    if mpi:
+        s.init_mpi(N, N, N)
     s.set_rho(1.0); s.set_mu(0.1); s.set_dt(beta / 0.1); s.set_body_force((1e-3, 2e-4, 0.0))
     s.set_advection(advect)
     if advect:
@@ -100,7 +107,7 @@ def vmg_bed(beta, N=32, steps=3, walls=False, advect=False):
     s.set_velocity_multigrid(True, levels=3, vcycles=40)
     s.set_pressure_multigrid(True, 3)
     s.set_pressure_pcg(True, 200, 1e-9)
-    s.set_solid(packing_sdf(N), cutcell_pressure=True)
+    s.set_solid(sdf, cutcell_pressure=True)
     for _ in range(steps):
         s.step()
     if s.diagnostics.velocity_solver() != "multigrid":
@@ -339,11 +346,19 @@ def case_mpi():
     s.set_solid(lsdf, cutcell_pressure=True)
     for _ in range(5):
         s.step()
+    report_gathered(comm, "mpi", s)
+    for beta in (10.0, 1e4):
+        report_gathered(comm, f"mpi_vmg_bed_beta{beta:g}", vmg_bed(beta, mpi=True))
+    report_gathered(comm, "mpi_vmg_bed_walls", vmg_bed(100.0, walls=True, mpi=True))
+    report_gathered(comm, "mpi_vmg_bed_advect", vmg_bed(10.0, advect=True, mpi=True))
+
+
+def report_gathered(comm, name, s):
     loc = {k: np.ascontiguousarray(v, dtype=np.float64) for k, v in fields(s).items()}
     allf = comm.gather(loc, root=0)
     if comm.Get_rank() == 0:
         d = {k: np.concatenate([np.asarray(r[k]).ravel() for r in allf]) for k in loc}
-        report(f"mpi_np{comm.Get_size()}", d)
+        report(f"{name}_np{comm.Get_size()}", d)
 
 
 if __name__ == "__main__":
