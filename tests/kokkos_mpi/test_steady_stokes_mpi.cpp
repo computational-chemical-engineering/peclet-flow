@@ -404,7 +404,8 @@ int main(int argc, char** argv) {
           size, k, theta, pockets, sr.preconditioner().deflationInfo().pockets, ncd,
           sr.region().numComponents(), sameComp ? "identical" : "DIFFER", rd.iterations,
           rr.iterations, rd.reason.c_str(), rr.reason.c_str(), rd.residual);
-      std::printf("  unknowns per rank: %ld to %ld\n", -owned[1], owned[0]);
+      std::printf("  unknowns per rank: %ld to %ld; largest pocket group %d\n", -owned[1], owned[0],
+                  sr.preconditioner().deflationInfo().groupMax);
       double umax = 0.0;
       for (int t = 0; t < 3; ++t)
         for (const double x : fr[t])
