@@ -251,6 +251,20 @@ static int redistributed(IbmSolver& s, SteadyStokes<Staggered>& st, const Steady
   return refused && r.converged && eu <= 1e-9 && ep <= 1e-9 ? 0 : 1;
 }
 
+// FNV-1a over the bits of the four fields: equal prints mean a bitwise equal state (for comparing
+// builds; not a gate).
+static unsigned long long fingerprint(const std::array<std::vector<double>, 4>& f) {
+  std::uint64_t h = 14695981039346656037ull;
+  for (const std::vector<double>& v : f)
+    for (const double x : v) {
+      std::uint64_t b = 0;
+      std::memcpy(&b, &x, sizeof b);
+      for (int s = 0; s < 64; s += 8)
+        h = (h ^ ((b >> s) & 0xffu)) * 1099511628211ull;
+    }
+  return h;
+}
+
 // The case on this rank's block.
 static std::unique_ptr<IbmSolver> distributedCase(const Block& b, const std::vector<double>& gsdf) {
   auto s = std::make_unique<IbmSolver>(b.ln[0], b.ln[1], b.ln[2]);
@@ -398,6 +412,8 @@ int main(int argc, char** argv) {
       std::printf(
           "  max rel diff vs serial: velocity %.3e, pressure %.3e (max|u| %.3e); rerun %s\n", eu,
           ep, umax, anyDiffer ? "DIFFERS" : "bitwise");
+      std::printf("  state: distributed %016llx, serial %016llx\n", fingerprint(zg),
+                  fingerprint(fr));
       if (!(rd.converged && rr.converged && eu <= 1e-9 && ep <= 1e-9 && sameComp &&
             std::abs(rd.iterations - rr.iterations) <= 3 && !anyDiffer))
         fail = 1;
