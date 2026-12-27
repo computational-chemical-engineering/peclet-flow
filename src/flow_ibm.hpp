@@ -457,6 +457,16 @@ class Solver {
   void setVelocityMgChebyshev(bool on, int degree = 0, double eig_ratio = 10.0);
   bool velocityMgChebyshev() const;
 
+  // Coarse operator of the velocity multigrid with an immersed solid: the staircase (default) or
+  // the cut-cell closure on the coarse signed distance (doc/velocity_mg_sw_design.md) with
+  // `maxLevels` levels, fewer when the grid does not coarsen that far. It sets the rate, not the
+  // solution, and it does not select the solver. keepMask = false (experimental, branch vmg-sw):
+  // the cut points of level 0 take part in both transfers.
+  void setVelocityMgCoarse(bool cutCell, int maxLevels, bool keepMask);
+
+  // Why the cut-cell coarse levels cannot run in the present configuration; empty = they can.
+  std::string velocityMgCutCellRefusal() const;
+
 
   // The tolerance actually in force (resolves the follow-the-pressure default).
   double velocityResidualTolerance() const;
@@ -5584,12 +5594,15 @@ class Solver {
                                   // (1 + 12 D; measured crossover D ~ 1)
   bool vmgNotice_ = false;   // the "selected multigrid is replaced" notice was printed
   bool vmgDecided_ = false;  // the momentum-solver choice has been made (and the MG built)
-  int vmgBuiltLevels_ = 0;   // the vmgLevels_ of the hierarchy in vmg_; 0 = none for this block
+  int vmgBuiltLevels_ = 0;   // the depth asked of the hierarchy in vmg_; 0 = none for this block
   int vmgLevels_ = 4, vmgVcycles_ = 8;  // IBM velocity multigrid (staircase)
   bool useVelocityCheb_ = false;  // Chebyshev momentum solver (setVelocityChebyshev)
   bool vmgCheb_ = false;         // Chebyshev smoother INSIDE the velocity MG
   int vmgChebDegree_ = 0;
   double vmgChebEigRatio_ = 10.0;
+  bool vmgCutCell_ = false;   // cut-cell instead of staircase coarse levels (setVelocityMgCoarse)
+  int vmgCutCellLevels_ = 0;  // levels of a V-cycle with them
+  bool vmgKeepMask_ = true;   // ... and the clean-fluid mask of level 0
   int velChebMaxit_ = 400;
   VelocityMG vmg_;
   CCField vmgTheta_, vmgClean_;

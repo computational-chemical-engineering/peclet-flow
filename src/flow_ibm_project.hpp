@@ -111,6 +111,11 @@ void Solver<Grid>::stepPrechecks() {
   else if (fullStress_ && varProps_)
     requireFullStressScope("step");
   resolveSharpViscous();  // the sharp interface (inert unless requested; refusals here)
+  if (vmgCutCell_) {
+    const std::string reason = velocityMgCutCellRefusal();
+    if (!reason.empty())
+      throw std::invalid_argument("set_velocity_mg_coarse('cut_cell') does not support " + reason);
+  }
 }
 
 template <class Grid>

@@ -449,6 +449,45 @@ bool Solver<Grid>::velocityMgChebyshev() const {
 }
 
 template <class Grid>
+void Solver<Grid>::setVelocityMgCoarse(bool cutCell, int maxLevels, bool keepMask) {
+  if (cutCell && maxLevels < 2)
+    throw std::invalid_argument(
+        "set_velocity_mg_coarse('cut_cell'): give max_levels >= 2; the number of levels is not "
+        "chosen automatically yet");
+  vmgCutCell_ = cutCell;
+  vmgCutCellLevels_ = maxLevels;
+  vmgKeepMask_ = keepMask;
+  vmgDecided_ = false;  // the next step() builds the hierarchy at the depth this needs
+}
+
+template <class Grid>
+std::string Solver<Grid>::velocityMgCutCellRefusal() const {
+  if (Grid::collocated)
+    return "SolverColocated";
+  if (hasBc_)
+    return "domain boundary conditions (set_domain_bc)";
+  if (distributed_)
+    return "a distributed solver (init_mpi)";
+  if (u_.aniso)
+    return "unequal cell sizes";
+  if (implicitFou_ && advectsMomentum())
+    return "implicit advection (set_implicit_advection)";
+  if (varProps_)
+    return "a variable viscosity";
+  if (varRho_)
+    return "a variable density";
+  if (hasDrag_)
+    return "implicit drag (enable_drag)";
+  if (porous_)
+    return "the porous continuity (set_porous_continuity)";
+  if (wallSlip_)
+    return "a wall slip length";
+  if (vmgCheb_)
+    return "the Chebyshev smoother (set_velocity_mg_smoother)";
+  return "";
+}
+
+template <class Grid>
 double Solver<Grid>::velocityResidualTolerance() const {
   if (velResTol_ >= 0.0)
     return velResTol_;
@@ -2064,6 +2103,15 @@ void Solver<Grid>::smoothComp(int c) {
       // from the restricted advecting velocity (restrictAdvVelocities ran once in step()). No pin
       // / no exclude mask.
       vmg_.buildUpwindCoarse(c, mu_, rho_ / dt_, rho_);
+    } else if (vmgCutCell_) {
+      // CUT-CELL coarse op: level 0 exactly as with the staircase (same pin, same mask).
+      const Off3 off = Grid::offset(c);
+      if (vmgKeepMask_)
+        ibmCleanFluidMask(vmgClean_, CCConst(sdf_), e_, off);
+      else
+        thresholdMask(vmgClean_, CCConst(C[c].mask), 0.5);  // 1 - pin: the cut points take part
+      vmg_.setCoarseDistance(c, CCConst(sdf_), off);
+      vmg_.setCutCell(c, CCConst(C[c].mask), CCConst(vmgClean_), mu_, rho_ / dt_);
     } else {
       // STAIRCASE coarse op (diffusion-only): theta classification + clean-fluid exclude (exact
       // == RB-GS).

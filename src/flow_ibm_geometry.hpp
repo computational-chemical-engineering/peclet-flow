@@ -360,7 +360,10 @@ void Solver<Grid>::initVelocityMg() {
   // Velocity-MG hierarchy: IBM (staircase/upwind), domain-BC (const-coeff) or mixed (staircase +
   // folds) mode. Kept across a geometry rebuild (a moving body rebuilds every step); built anew for
   // another block or decomposition (vmgBuiltLevels_ = 0) or another depth.
-  if (vmgBuiltLevels_ != vmgLevels_) {
+  // The cut-cell coarse levels use the first vmgCutCellLevels_ levels of the full table.
+  constexpr int kFullTable = 32;  // more than a grid of int size can be halved
+  const int depth = vmgCutCell_ ? kFullTable : vmgLevels_;
+  if (vmgBuiltLevels_ != depth) {
     // The per-axis metric BEFORE the hierarchy is built (doc/anisotropic_metric.md trap 5):
     // every level's b_a^L = mu' * w_a / cfac_a^2, and C3's aspect-ratio level rule reads it too.
     vmg_.setMetric(u_.w, u_.hp);
@@ -369,14 +372,15 @@ void Solver<Grid>::initVelocityMg() {
     // levels coarsened in place with the even-block gate (no telescoping here yet -- measured
     // first, see docs/SCALING_ISSUES.md issue 5).
     if (distributed_)
-      vmg_.initMpi(*dec_, vmgLevels_, comm_);
+      vmg_.initMpi(*dec_, depth, comm_);
     else
 #endif
-      vmg_.init(nx_, ny_, nz_, vmgLevels_);
+      vmg_.init(nx_, ny_, nz_, depth);
     if (hasBc_)
       vmg_.setBC(bc_);
-    vmgBuiltLevels_ = vmgLevels_;
+    vmgBuiltLevels_ = depth;
   }
+  vmg_.setActiveLevels(vmgCutCell_ ? vmgCutCellLevels_ : 0);
   if ((!hasBc_ || hasSolid_) &&
       vmgTheta_.extent(0) != n_) {  // the staircase (IBM / mixed) paths classify by volume fraction
     vmgTheta_ = CCField("vmgTheta", n_);

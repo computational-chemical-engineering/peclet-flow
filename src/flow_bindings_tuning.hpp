@@ -258,6 +258,24 @@ inline void bindDiagnosticsSolverOptions(C& cls) {
       "because it is the apparatus for a question that gets asked repeatedly. degree=0 "
       "follows the V-cycle's own pre/post/bottom counts.");
   cls.def(
+      "set_velocity_mg_coarse",
+      [](D& diag, const std::string& mode, int max_levels, bool keep_mask) {
+        if (mode != "staircase" && mode != "cut_cell")
+          throw std::invalid_argument(
+              "set_velocity_mg_coarse: expected 'staircase' or 'cut_cell', got '" + mode + "'");
+        diag.s->setVelocityMgCoarse(mode == "cut_cell", max_levels, keep_mask);
+      },
+      nb::arg("mode"), nb::arg("max_levels") = 0, nb::arg("keep_mask") = true,
+      "EXPERIMENTAL. How the coarse levels of the velocity multigrid see an immersed solid. "
+      "'staircase' (DEFAULT) pins the cells that are at least half solid; its depth is the "
+      "`levels` of set_velocity_multigrid, and max_levels and keep_mask are not read. 'cut_cell' "
+      "places the walls by the signed distance at the coarse velocity points and uses max_levels "
+      "levels, fewer when the grid does not coarsen that far. The solution is the same within "
+      "the tolerance; the number of V-cycles changes. It does not select the multigrid (see "
+      "set_velocity_solver). Staggered grid, periodic box, cubic cells, one rank and constant "
+      "properties only; step() raises ValueError otherwise. keep_mask=False lets the cut cells "
+      "of the finest level take part in the transfers.");
+  cls.def(
       "velocity_solver",
       [](D& diag) {
         return diag.s->velocityChebyshevActive()   ? std::string("chebyshev")
