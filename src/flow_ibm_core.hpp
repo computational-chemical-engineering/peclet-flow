@@ -449,19 +449,19 @@ bool Solver<Grid>::velocityMgChebyshev() const {
 }
 
 template <class Grid>
-void Solver<Grid>::setVelocityMgCoarse(bool cutCell, int maxLevels, bool keepMask) {
-  if (cutCell && maxLevels < 2)
+void Solver<Grid>::setVelocityMgCoarse(bool cutCell, int maxLevels, bool keepMask, bool recombine) {
+  if ((cutCell || recombine) && maxLevels != 0 && maxLevels < 2)
     throw std::invalid_argument(
-        "set_velocity_mg_coarse('cut_cell'): give max_levels >= 2; the number of levels is not "
-        "chosen automatically yet");
+        "set_velocity_mg_coarse: max_levels must be 0 (chosen from the time step) or at least 2");
   vmgCutCell_ = cutCell;
-  vmgCutCellLevels_ = maxLevels;
+  vmgRecombine_ = recombine;
+  vmgMaxLevels_ = maxLevels;
   vmgKeepMask_ = keepMask;
   vmgDecided_ = false;  // the next step() builds the hierarchy at the depth this needs
 }
 
 template <class Grid>
-std::string Solver<Grid>::velocityMgCutCellRefusal() const {
+std::string Solver<Grid>::velocityMgCoarseRefusal() const {
   if (Grid::collocated)
     return "SolverColocated";
   if (hasBc_)
@@ -1757,6 +1757,7 @@ void Solver<Grid>::solveVelocityMg(int c) {
   lastMomentumResid_ = std::max(lastMomentumResid_, vmg_.lastResidualRatio());
   momentumStall_ = vmg_.lastStallResidual();
   momentumStallRatio_ = vmg_.lastResidualRatio();
+  vmgLevelsUsed_[c] = vmg_.activeLevels();
 }
 
 template <class Grid>
@@ -1983,6 +1984,7 @@ void Solver<Grid>::chebSolveComp(int c) {
 
 template <class Grid>
 void Solver<Grid>::smoothComp(int c) {
+  vmgLevelsUsed_[c] = 0;
   if constexpr (Grid::collocated) {
     if (hasBc_) {  // collocated domain BC: the (all-fluid) IBM diffusion stencil + cell-centered
                    // wall
@@ -2103,15 +2105,16 @@ void Solver<Grid>::smoothComp(int c) {
       // from the restricted advecting velocity (restrictAdvVelocities ran once in step()). No pin
       // / no exclude mask.
       vmg_.buildUpwindCoarse(c, mu_, rho_ / dt_, rho_);
-    } else if (vmgCutCell_) {
+    } else if (vmgCutCell_ && vmgDeep_) {
       // CUT-CELL coarse op: level 0 exactly as with the staircase (same pin, same mask).
       const Off3 off = Grid::offset(c);
       if (vmgKeepMask_)
         ibmCleanFluidMask(vmgClean_, CCConst(sdf_), e_, off);
       else
         thresholdMask(vmgClean_, CCConst(C[c].mask), 0.5);  // 1 - pin: the cut points take part
-      vmg_.setCoarseDistance(c, CCConst(sdf_), off);
-      vmg_.setCutCell(c, CCConst(C[c].mask), CCConst(vmgClean_), mu_, rho_ / dt_);
+      if (vmg_.coarseDistanceStale(c))
+        vmg_.setCoarseDistance(c, CCConst(sdf_), off);
+      vmg_.setCutCell(c, CCConst(C[c].mask), CCConst(vmgClean_), mu_, rho_ / dt_, vmgRecombine_);
     } else {
       // STAIRCASE coarse op (diffusion-only): theta classification + clean-fluid exclude (exact
       // == RB-GS).
@@ -2121,7 +2124,7 @@ void Solver<Grid>::smoothComp(int c) {
                  u_.w[1], u_.w[2]);
       ibmCleanFluidMask(vmgClean_, CCConst(sdf_), e_, off);
       vmg_.setStaircase(CCConst(vmgTheta_), CCConst(C[c].mask), CCConst(vmgClean_), mu_, rho_ / dt_,
-                        0.5);
+                        0.5, /*recombine=*/vmgRecombine_ && vmgDeep_);
     }
     addCoarseDrag(c);
     solveVelocityMg(c);

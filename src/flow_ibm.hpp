@@ -458,14 +458,20 @@ class Solver {
   bool velocityMgChebyshev() const;
 
   // Coarse operator of the velocity multigrid with an immersed solid: the staircase (default) or
-  // the cut-cell closure on the coarse signed distance (doc/velocity_mg_sw_design.md) with
-  // `maxLevels` levels, fewer when the grid does not coarsen that far. It sets the rate, not the
-  // solution, and it does not select the solver. keepMask = false (experimental, branch vmg-sw):
-  // the cut points of level 0 take part in both transfers.
-  void setVelocityMgCoarse(bool cutCell, int maxLevels, bool keepMask);
+  // the cut-cell closure on the coarse signed distance, and whether its V-cycles are recombined
+  // (doc/velocity_mg_sw_design.md). It sets the rate, not the solution, and it does not select the
+  // solver. With either one selected the number of levels follows from mu dt/(rho h^2) in every
+  // step, at most `maxLevels` when that is not 0; at 16 or below the released three-level staircase
+  // runs instead. Experimental, branch vmg-sw: recombine = false with the cut-cell operator and true
+  // with the staircase; keepMask = false (cut-cell): the cut points of level 0 take part in both
+  // transfers.
+  void setVelocityMgCoarse(bool cutCell, int maxLevels, bool keepMask, bool recombine);
 
-  // Why the cut-cell coarse levels cannot run in the present configuration; empty = they can.
-  std::string velocityMgCutCellRefusal() const;
+  // Why that option cannot run in the present configuration; empty = it can.
+  std::string velocityMgCoarseRefusal() const;
+
+  // Levels of the V-cycle in the last momentum solve per component, 0 = no multigrid.
+  std::array<int, 3> velocityMgLevelsUsed() const { return vmgLevelsUsed_; }
 
 
   // The tolerance actually in force (resolves the follow-the-pressure default).
@@ -1288,6 +1294,8 @@ class Solver {
 
 
   void initVelocityMg();
+  bool velocityMgCoarseOption() const { return vmgCutCell_ || vmgRecombine_; }
+  int velocityMgLevelsFromDiffusion() const;
 
 
   void setSolidBuildOpenness();
@@ -5595,14 +5603,18 @@ class Solver {
   bool vmgNotice_ = false;   // the "selected multigrid is replaced" notice was printed
   bool vmgDecided_ = false;  // the momentum-solver choice has been made (and the MG built)
   int vmgBuiltLevels_ = 0;   // the depth asked of the hierarchy in vmg_; 0 = none for this block
+  int vmgBuiltMinPoints_ = 0;  // ... and the points per axis its coarsest level must keep
   int vmgLevels_ = 4, vmgVcycles_ = 8;  // IBM velocity multigrid (staircase)
   bool useVelocityCheb_ = false;  // Chebyshev momentum solver (setVelocityChebyshev)
   bool vmgCheb_ = false;         // Chebyshev smoother INSIDE the velocity MG
   int vmgChebDegree_ = 0;
   double vmgChebEigRatio_ = 10.0;
-  bool vmgCutCell_ = false;   // cut-cell instead of staircase coarse levels (setVelocityMgCoarse)
-  int vmgCutCellLevels_ = 0;  // levels of a V-cycle with them
-  bool vmgKeepMask_ = true;   // ... and the clean-fluid mask of level 0
+  bool vmgCutCell_ = false;    // cut-cell instead of staircase coarse levels (setVelocityMgCoarse)
+  bool vmgRecombine_ = false;  // recombined V-cycles (setVelocityMgCoarse)
+  int vmgMaxLevels_ = 0;       // limit on the levels of either; 0 = none
+  bool vmgKeepMask_ = true;    // the clean-fluid mask of level 0 with the cut-cell levels
+  bool vmgDeep_ = false;       // either one runs: selected, and mu dt/(rho h^2) asks for > 3 levels
+  std::array<int, 3> vmgLevelsUsed_{0, 0, 0};  // velocityMgLevelsUsed
   int velChebMaxit_ = 400;
   VelocityMG vmg_;
   CCField vmgTheta_, vmgClean_;

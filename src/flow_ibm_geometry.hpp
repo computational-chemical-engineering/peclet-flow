@@ -144,6 +144,7 @@ void Solver<Grid>::setSolidDevice(CCField din, bool cutcellPressure) {
   // set_solid changes eligibility (hasSolid_), so re-decide at the next step(),
   // where dt/mu/rho are final. Deciding HERE would read a dt the caller has not set yet.
   vmgDecided_ = false;
+  vmg_.markCoarseDistanceStale();
   if (cutcellPressure_) {
     setSolidBuildOpenness();
     setSolidStarOverlay();
@@ -349,6 +350,19 @@ void Solver<Grid>::setSolidVelocityMgAuto() {
   }
 }
 
+// The smallest number of levels >= 2 whose coarsest one is dominated by the time term: mu w_a /
+// 4^(n-1) <= rho/dt (doc/velocity_mg_sw_design.md §3.5). A function of the time step alone; the
+// grid may allow fewer. Equal cells only (the option refuses others).
+template <class Grid>
+int Solver<Grid>::velocityMgLevelsFromDiffusion() const {
+  const double idiag = rho_ / dt_;
+  double b = mu_ * std::max({u_.w[0], u_.w[1], u_.w[2]}) / 4.0;
+  int n = 2;
+  for (; b > idiag && n < 32; ++n)
+    b /= 4.0;
+  return n;
+}
+
 template <class Grid>
 void Solver<Grid>::initVelocityMg() {
   // Nothing here needs the solid: the hierarchy is a property of the grid, the metric and the
@@ -360,10 +374,15 @@ void Solver<Grid>::initVelocityMg() {
   // Velocity-MG hierarchy: IBM (staircase/upwind), domain-BC (const-coeff) or mixed (staircase +
   // folds) mode. Kept across a geometry rebuild (a moving body rebuilds every step); built anew for
   // another block or decomposition (vmgBuiltLevels_ = 0) or another depth.
-  // The cut-cell coarse levels use the first vmgCutCellLevels_ levels of the full table.
+  // With setVelocityMgCoarse: the first levels of the full table, their number from the time step;
+  // three or fewer -> the table of the release (its last level may keep 2 or 3 points).
   constexpr int kFullTable = 32;  // more than a grid of int size can be halved
-  const int depth = vmgCutCell_ ? kFullTable : vmgLevels_;
-  if (vmgBuiltLevels_ != depth) {
+  const bool option = velocityMgCoarseOption();
+  const int wanted = option ? velocityMgLevelsFromDiffusion() : 0;
+  vmgDeep_ = wanted > 3;
+  const int depth = vmgDeep_ ? kFullTable : option ? 3 : vmgLevels_;
+  const int minPoints = vmgDeep_ ? 4 : 2;
+  if (vmgBuiltLevels_ != depth || vmgBuiltMinPoints_ != minPoints) {
     // The per-axis metric BEFORE the hierarchy is built (doc/anisotropic_metric.md trap 5):
     // every level's b_a^L = mu' * w_a / cfac_a^2, and C3's aspect-ratio level rule reads it too.
     vmg_.setMetric(u_.w, u_.hp);
@@ -372,15 +391,19 @@ void Solver<Grid>::initVelocityMg() {
     // levels coarsened in place with the even-block gate (no telescoping here yet -- measured
     // first, see docs/SCALING_ISSUES.md issue 5).
     if (distributed_)
-      vmg_.initMpi(*dec_, depth, comm_);
+      vmg_.initMpi(*dec_, depth, comm_, /*inPlace=*/true, minPoints);
     else
 #endif
-      vmg_.init(nx_, ny_, nz_, depth);
+      vmg_.init(nx_, ny_, nz_, depth, minPoints);
     if (hasBc_)
       vmg_.setBC(bc_);
     vmgBuiltLevels_ = depth;
+    vmgBuiltMinPoints_ = minPoints;
   }
-  vmg_.setActiveLevels(vmgCutCell_ ? vmgCutCellLevels_ : 0);
+  int active = 0;  // all levels built
+  if (vmgDeep_)
+    active = vmgMaxLevels_ > 0 ? std::min(vmgMaxLevels_, wanted) : wanted;
+  vmg_.setActiveLevels(active);
   if ((!hasBc_ || hasSolid_) &&
       vmgTheta_.extent(0) != n_) {  // the staircase (IBM / mixed) paths classify by volume fraction
     vmgTheta_ = CCField("vmgTheta", n_);

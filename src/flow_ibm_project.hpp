@@ -27,6 +27,8 @@ void Solver<Grid>::step() {
     setSolidVelocityMgAuto();
     initVelocityMg();
     vmgDecided_ = true;
+  } else if (velocityMgCoarseOption()) {
+    initVelocityMg();  // the number of levels follows dt, mu and rho
   }
   stepVelocityMgNotice();
   const double ts0 = phaseTick();
@@ -111,10 +113,12 @@ void Solver<Grid>::stepPrechecks() {
   else if (fullStress_ && varProps_)
     requireFullStressScope("step");
   resolveSharpViscous();  // the sharp interface (inert unless requested; refusals here)
-  if (vmgCutCell_) {
-    const std::string reason = velocityMgCutCellRefusal();
+  if (velocityMgCoarseOption()) {
+    const std::string reason = velocityMgCoarseRefusal();
     if (!reason.empty())
-      throw std::invalid_argument("set_velocity_mg_coarse('cut_cell') does not support " + reason);
+      throw std::invalid_argument(std::string("set_velocity_mg_coarse(") +
+                                  (vmgCutCell_ ? "'cut_cell'" : "'staircase', recombine=True") +
+                                  ") does not support " + reason);
   }
 }
 
