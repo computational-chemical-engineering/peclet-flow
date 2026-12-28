@@ -906,7 +906,7 @@ class VelocityMG {
       prev_ = CCField("vmg_prev", l0.n);
     double du0 = 0.0, bnorm = 0.0;
     int used = nvc;
-    lastResRatio_ = -1.0;
+    lastResRatio_ = lastStallResidual_ = -1.0;
     if (useRes) {  // scale only; at least one cycle always runs (see IbmSolver::velSweepLoop)
       const double r0 = level0Residual(comm);
       bnorm =
@@ -926,6 +926,7 @@ class VelocityMG {
         const bool floor = r <= 1e-14 * bnorm || (rPrev >= 0.0 && r >= rPrev);
         rPrev = r;
         if (r <= resTol * bnorm || floor) {
+          lastStallResidual_ = stallResidual(r, resTol * bnorm);
           used = v + 1;
           break;
         }
@@ -944,6 +945,10 @@ class VelocityMG {
     return used;
   }
   double lastResidualRatio() const { return lastResRatio_; }
+  // max|r| of the last solve if the round-off / stagnation guard ended it above resTol, else -1.
+  double lastStallResidual() const { return lastStallResidual_; }
+  // the residual a guard stopped at if it is above the bound asked for, else -1
+  static double stallResidual(double r, double bound) { return r <= bound ? -1.0 : r; }
 
  public:  // (public for nvcc extended-lambda)
   void vcycle(int L) {
@@ -1116,6 +1121,7 @@ class VelocityMG {
   bool distributed_ = false;                // multi-rank (initMpi); fill() exchanges on every level
   CCField prev_;                // previous iterate for the update-tolerance stop (solve tol > 0)
   double lastResRatio_ = -1.0;  // max|r|/max|b| at exit of the last resTol-mode solve
+  double lastStallResidual_ = -1.0;
   int heldComp_ = -1;  // component of the last domain-BC operator build (held-face exclude)
 };
 

@@ -148,6 +148,32 @@ struct BoundAccelerator final : peclet::flow::AndersonAccelerator<Grid>,
   void release() noexcept override { peclet::core::python::destruct_bound_instance(this); }
 };
 
+/// The category of a solver warning on this rank. All ranks raise it at the same point, so a filter
+/// that makes it an error stops all of them, and none waits for the others in the next exchange. To
+/// print it once, ranks other than 0 use a subclass of RuntimeWarning that the LAST filter ignores:
+/// with Python's default filters nothing before that one matches it, while every filter the user
+/// sets for RuntimeWarning (or for all warnings) comes first and acts on every rank alike.
+inline PyObject* solver_warning_category(bool root) {
+  if (root)
+    return PyExc_RuntimeWarning;
+  static PyObject* other =
+      PyErr_NewException("peclet.flow.OtherRankWarning", PyExc_RuntimeWarning, nullptr);
+  if (!other)
+    throw nb::python_error();
+  nb::module_::import_("warnings")
+      .attr("simplefilter")("ignore", nb::handle(other), nb::arg("append") = true);
+  return other;
+}
+
+/// Hand a warning the solver left during the call (Solver::takeWarning) to Python's `warnings`.
+template <class Grid>
+inline void raise_solver_warning(peclet::flow::Solver<Grid>& s) {
+  const std::string w = s.takeWarning();
+  if (!w.empty() && PyErr_WarnEx(solver_warning_category(s.scalarRootRank()),
+                                 ("peclet.flow: " + w).c_str(), 1) < 0)
+    throw nb::python_error();  // the caller's filter turned it into an error
+}
+
 /// The reconstructed-traction loads as the (4, n_instances, 3) array that both of its Python names
 /// return: `diagnostics.hydro_force_torque_traction()` (canonical) and the deprecated
 /// `hydro_force_torque()`. One helper, so the two stay bit-identical.

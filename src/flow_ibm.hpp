@@ -30,6 +30,7 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "peclet/core/geom/device_scene.hpp"
@@ -463,6 +464,16 @@ class Solver {
   // max over components of max|r|/max|b| at exit of the last step's momentum solves (residual
   // mode only; -1 otherwise).
   double lastMomentumResidual() const;
+
+
+  // Momentum solves since construction that the round-off / stagnation guard ended with a residual
+  // above the asked tolerance and above round-off (checkMomentumExit). Identical on every rank.
+  long numMomentumStalledSolves() const;
+
+
+  // The warning the last call left for the caller's language, once ("" = none); the same on every
+  // rank. The Python bindings raise it as a RuntimeWarning after step().
+  std::string takeWarning();
 
 
   // Pressure-solve mean-removal scope: "fine" (default — drops the interior-level / post-matvec
@@ -2840,6 +2851,31 @@ class Solver {
 
 
   void smoothComp(int c);
+
+
+  // After smoothComp(c): count and report (once per solver) a solve that the round-off / stagnation
+  // guard ended above the asked tolerance AND above round-off. Reads only; costs one reduction, and
+  // only when the guard ended the solve.
+  void checkMomentumExit(int c);
+
+
+  // The exit of the red-black momentum sweeps: keep the residual `r` (and r / its scale) for
+  // checkMomentumExit if the guard ended them (`guard`) above `bound`, the asked tolerance.
+  void noteMomentumExit(bool guard, double r, double bound, double ratio);
+
+
+  // One velocity-multigrid solve of component c on the operators set up before the call: the solve
+  // and its records (V-cycles, exit residual, a stall for checkMomentumExit).
+  void solveVelocityMg(int c);
+
+
+  // max |P(i)| + |P(i - s_c)| over this rank's unpinned unknowns of component c (internal units).
+  double pressureSumMax(int c) const;
+
+
+  // max over this rank's inner, unpinned rows of |b| + sum_j |a_ij| |x_j| of component c's momentum
+  // stencil: the size of the terms its residual is formed from.
+  double rowMagnitudeMax(int c) const;
   // Chebyshev momentum solve for one component (IBM/periodic path). Same stop criterion,
   // scale and counters as velSweepLoop, so the two solvers are interchangeable.
   void chebSolveComp(int c);
@@ -5298,6 +5334,12 @@ class Solver {
   // (DEFAULT since 2026-09-02), 0 = the update criterion, > 0 = a fixed tolerance.
   double velResTol_ = -1.0;
   double lastMomentumResid_ = -1.0;  // max_c max|r|/max|b| at exit (residual mode)
+  // max|r| of the present component's solve if the guard ended it above the tolerance, else -1, and
+  // that solve's max|r|/max|b|; the solves counted by checkMomentumExit; its message until
+  // takeWarning() hands it over.
+  double momentumStall_ = -1.0, momentumStallRatio_ = -1.0;
+  long numMomentumStalledSolves_ = 0;
+  std::string pendingWarning_;
   CCField velRes_;                 // scratch for the stencil-path residual
   CCField chebD_;                  // scratch: the Chebyshev search direction (see chebSolveComp)
   double lastAxNorm_ = 0.0;        // max|A u| of the last residual evaluation (scale)

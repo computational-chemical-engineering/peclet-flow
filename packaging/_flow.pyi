@@ -356,6 +356,12 @@ class SolverDiagnostics:
         Per-phase wall times (seconds, THIS rank, device-fenced) of the last step(): 'predictor' (ghost fills + RHS/advection/stencil builds), 'momentum' (implicit-diffusion solves), 'projection' (cut-cell pressure projection), 'step' (whole step). 'pressure_allreduce'/'pressure_allreduce_count' = time in / number of global reductions (MPI_Allreduce) inside the pressure solve — the latency-bound term of the distributed solve (0 on a single rank).
         """
 
+    @property
+    def num_momentum_stalled_solves(self) -> int:
+        """
+        How many momentum solves (one per velocity component and Picard iteration) since construction were ended by the solver's round-off / stagnation guard -- the residual no longer decreased between two checks -- while it was still above the asked tolerance (set_velocity_residual_tolerance) and above the round-off of its own terms. Such a velocity does not solve the momentum equation. The first one raises a RuntimeWarning from step(), on every rank (Python's default filters print it on rank 0 only). A solve that used up its sweeps or V-cycles is not counted: last_momentum_residual() shows it. Reads only: the results are the same with and without the count. Identical on every rank.
+        """
+
     def set_exact_crossings_from_scene(self) -> None:
         """
         Compute EXACT wall crossings from the installed scene, on device, on every rank -- the in-solver replacement for set_exact_crossings + scripts/exact_apertures_spheres.py. Bisection, not Newton: only SIGN correctness is guaranteed for bound-only leaves.
@@ -2169,6 +2175,12 @@ class SolverColocatedDiagnostics:
     def last_step_timers(self) -> dict:
         """
         Per-phase wall times (seconds, THIS rank, device-fenced) of the last step(): 'predictor' (ghost fills + RHS/advection/stencil builds), 'momentum' (implicit-diffusion solves), 'projection' (cut-cell pressure projection), 'step' (whole step). 'pressure_allreduce'/'pressure_allreduce_count' = time in / number of global reductions (MPI_Allreduce) inside the pressure solve — the latency-bound term of the distributed solve (0 on a single rank).
+        """
+
+    @property
+    def num_momentum_stalled_solves(self) -> int:
+        """
+        How many momentum solves (one per velocity component and Picard iteration) since construction were ended by the solver's round-off / stagnation guard -- the residual no longer decreased between two checks -- while it was still above the asked tolerance (set_velocity_residual_tolerance) and above the round-off of its own terms. Such a velocity does not solve the momentum equation. The first one raises a RuntimeWarning from step(), on every rank (Python's default filters print it on rank 0 only). A solve that used up its sweeps or V-cycles is not counted: last_momentum_residual() shows it. Reads only: the results are the same with and without the count. Identical on every rank.
         """
 
     def set_exact_crossings_from_scene(self) -> None:

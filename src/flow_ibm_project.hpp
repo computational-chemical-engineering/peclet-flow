@@ -370,8 +370,11 @@ void Solver<Grid>::stepPredictorCoarseAdvection() {
 
 template <class Grid>
 void Solver<Grid>::stepMomentumSolve() {
-  for (int c = 0; c < 3; ++c)
+  for (int c = 0; c < 3; ++c) {
+    momentumStall_ = -1.0;
     smoothComp(c);  // per-component IBM implicit-diffusion solve
+    checkMomentumExit(c);
+  }
   // Route (b): stash u* for the reaction-force budget. Every Picard iteration overwrites, so
   // what survives is the LAST momentum solve -- the one whose viscous fluxes, together with
   // the last projection, actually produced u^{n+1} (the time base is u^n for every iteration,

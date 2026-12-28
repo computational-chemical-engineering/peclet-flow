@@ -540,6 +540,24 @@ if(PECLET_FLOW_BUILD_TESTS)
            WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
   set_tests_properties(time_step_required PROPERTIES ENVIRONMENT "${_flow_py_env}"
                        LABELS verify SKIP_RETURN_CODE 77)
+  # A momentum solve that the stagnation guard ends above its tolerance warns once and is counted; the
+  # guard's round-off exits (hydrostatic balance) do not.
+  add_test(NAME momentum_stall_warning
+           COMMAND ${Python_EXECUTABLE}
+                   ${CMAKE_CURRENT_SOURCE_DIR}/tests/python/test_momentum_stall_warning.py
+           WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
+  set_tests_properties(momentum_stall_warning PROPERTIES ENVIRONMENT "${_flow_py_env}"
+                       LABELS verify SKIP_RETURN_CODE 77)
+  # Under MPI every rank gets that warning at the same point (a filter that makes it an error stops all of
+  # them, not rank 0 alone); the default filters print it on rank 0 only.
+  if(PECLET_FLOW_MPI)
+    add_test(NAME momentum_stall_warning_np2
+             COMMAND ${MPIEXEC_EXECUTABLE} -np 2 ${MPIEXEC_PREFLAGS} ${Python_EXECUTABLE}
+                     ${CMAKE_CURRENT_SOURCE_DIR}/tests/python/test_momentum_stall_warning_mpi.py
+             WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
+    set_tests_properties(momentum_stall_warning_np2 PROPERTIES ENVIRONMENT "${_flow_py_env}"
+                         LABELS verify PROCESSORS 2 TIMEOUT 300 SKIP_RETURN_CODE 77)
+  endif()
   # Walls without a solid: a selected velocity multigrid gives way to 'gauss_seidel' under drag, variable
   # density or implicit advection (its folded operator holds none of them): bitwise.
   add_test(NAME velocity_mg_walls_fallback

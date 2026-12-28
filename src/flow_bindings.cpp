@@ -85,7 +85,12 @@ static void bind_accelerator(nb::module_& m, const char* name) {
       "public driver is peclet.flow.march_to_steady. step(accelerate) is ONE call of the solver's "
       "step() (preceded by the lazy mix when accelerate and a mix is pending); between calls the "
       "solver always holds a genuine step output.")
-      .def("step", &A::step, nb::arg("accelerate") = true,
+      .def("step",
+           [](A& a, bool accelerate) {
+             a.step(accelerate);
+             peclet::flow::bindings::raise_solver_warning<Grid>(a.solver());
+           },
+           nb::arg("accelerate") = true,
            "One map evaluation: when accelerate and a mix is pending, the solver's state is "
            "replaced by the Anderson mix first; then one solver.step(). accelerate=False is a "
            "plain step that still records history. Raises if the configuration became "
@@ -130,6 +135,7 @@ static void bind_diagnostics(nb::module_& m, const char* name) {
   fb::bindDiagnosticsSolverOptions<Grid>(cls);
   fb::bindDiagnosticsScalar<Grid>(cls);
   fb::bindDiagnosticsPressure<Grid>(cls);
+  fb::bindDiagnosticsMomentum<Grid>(cls);
   fb::bindDiagnosticsGeometry<Grid>(cls);
   fb::bindDiagnosticsVof<Grid>(cls);
   fb::bindDiagnosticsVofBlocks<Grid>(cls);
@@ -161,6 +167,7 @@ static void bind_solver(nb::module_& m, const char* name, const char* diag_name)
   fb::bindSolverReadback<Grid>(cls);
   fb::bindSolverControls<Grid>(cls);
   fb::bindSolverGeometry<Grid>(cls);
+  fb::bindSolverStepping<Grid>(cls);
   fb::bindSolverState<Grid>(cls);
   fb::bindSolverScalar<Grid>(cls);
   fb::bindSolverVof<Grid>(cls);

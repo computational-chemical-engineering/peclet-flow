@@ -693,4 +693,21 @@ inline void bindDiagnosticsPressure(C& cls) {
       "solve (0 on a single rank).");
 }
 
+/// `SolverDiagnostics` (and its collocated twin): momentum solves that ended above their tolerance.
+template <class Grid, class C>
+inline void bindDiagnosticsMomentum(C& cls) {
+  using D = Diagnostics<Grid>;
+  cls.def_prop_ro(
+      "num_momentum_stalled_solves", [](D& diag) { return diag.s->numMomentumStalledSolves(); },
+      "How many momentum solves (one per velocity component and Picard iteration) since "
+      "construction were ended by the solver's round-off / stagnation guard -- the residual no "
+      "longer decreased between two checks -- while it was still above the asked tolerance "
+      "(set_velocity_residual_tolerance) and above the round-off of its own terms. Such a velocity "
+      "does not solve the momentum equation. The first one raises a RuntimeWarning from step(), "
+      "on every rank (Python's default filters print it on rank 0 only). A "
+      "solve that used up its sweeps or V-cycles is not counted: last_momentum_residual() shows "
+      "it. Reads only: the results are the same with and without the count. Identical on every "
+      "rank.");
+}
+
 }  // namespace peclet::flow::bindings

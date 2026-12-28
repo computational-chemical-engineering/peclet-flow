@@ -56,6 +56,8 @@ class AndersonAccelerator {
   /// solver.step(). Collective under MPI.
   void step(bool accelerate);
 
+  Solver<Grid>& solver() { return s_; }
+
   // ---- status (forwarded from the core) ----
   const char* statusName() const { return core_.statusName(); }
   const std::string& reason() const { return core_.reason(); }

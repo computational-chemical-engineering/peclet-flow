@@ -440,9 +440,9 @@ inline void bindSolverControls(C& cls) {
           "Enable velocity (momentum) multigrid for the implicit diffusion solve.");
 }
 
-/// `Solver` (and its collocated twin): state, stepping, velocity and field read-outs.
+/// `Solver` (and its collocated twin): the initial state and stepping.
 template <class Grid, class C>
-inline void bindSolverState(C& cls) {
+inline void bindSolverStepping(C& cls) {
   using S = BoundSolver<Grid>;
   cls.def(
       "set_state",
@@ -454,20 +454,27 @@ inline void bindSolverState(C& cls) {
       "Upload an initial velocity field (u,v,w each a Fortran-order (nx,ny,nz) float64 array, in "
       "the caller's velocity units). With an extent it raises before the first set_dt, which pins "
       "the scale the field is converted with.");
-  cls.def("step", &S::step,
-          "Advance the solver one time step (semi-implicit: diffusion + projection). Raises "
-          "until a time step was given (set_dt).\n\n"
-          "ATOMIC across the two explicit two-phase stability caps: the Weymouth-Yue "
-          "boundedness cap and the Brackbill capillary limit are evaluated at the HEAD of the "
-          "call, so a rejected dt leaves every field bitwise as it was and a retry at a smaller "
-          "dt is exact. (Before 2026-09-04 the momentum half had already advanced by the "
-          "rejected dt, so catch-and-halve desynchronised colour and momentum.) The WY "
-          "pre-check reads the field the call starts from; where the projection itself "
-          "accelerates the field inside the step, use step_adaptive().");
+  cls.def(
+      "step",
+      [](S& s) {
+        s.step();
+        raise_solver_warning<Grid>(s);
+      },
+      "Advance the solver one time step (semi-implicit: diffusion + projection). Raises "
+      "until a time step was given (set_dt).\n\n"
+      "ATOMIC across the two explicit two-phase stability caps: the Weymouth-Yue "
+      "boundedness cap and the Brackbill capillary limit are evaluated at the HEAD of the "
+      "call, so a rejected dt leaves every field bitwise as it was and a retry at a smaller "
+      "dt is exact. (Before 2026-09-04 the momentum half had already advanced by the "
+      "rejected dt, so catch-and-halve desynchronised colour and momentum.) The WY "
+      "pre-check reads the field the call starts from; where the projection itself "
+      "accelerates the field inside the step, use step_adaptive().");
   cls.def(
       "step_adaptive",
       [](S& s, double cfl, double capCfl, double dtMax) {
-        return s.stepAdaptive(cfl, capCfl, dtMax);
+        const double dt = s.stepAdaptive(cfl, capCfl, dtMax);
+        raise_solver_warning<Grid>(s);
+        return dt;
       },
       nb::arg("cfl_target") = 0.4, nb::arg("capillary_cfl") = 0.4,
       nb::arg("dt_max") = std::numeric_limits<double>::infinity(),
@@ -486,6 +493,12 @@ inline void bindSolverState(C& cls) {
       "f*min(a,b) == min(f*a,f*b)). set_dt/step semantics are unchanged. "
       "cfl_target and capillary_cfl are dimensionless; dt_max and the returned dt are in the "
       "caller's time units.");
+}
+
+/// `Solver` (and its collocated twin): velocity and field access.
+template <class Grid, class C>
+inline void bindSolverState(C& cls) {
+  using S = BoundSolver<Grid>;
   cls.def(
       "set_velocity",
       [](S& s, int c, nb::ndarray<double, nb::f_contig> a) { s.setVelocity(c, grid_in(a)); },
