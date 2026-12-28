@@ -126,8 +126,8 @@ void gateSphere() {
     SField c0 = vofscene::copyOf(cs.c(), "sph0");
     const auto d0 = cs.adv.diagnostics();
 
-    const double dt = 0.25 * h;  // CFL 0.25 on each component
-    const long steps = 4L * nx;  // one full diagonal lap: steps*dt*1 = 1.0 exactly
+    const double dt = 0.125 * h;  // CFL 0.125 on each component, 0.375 summed over the axes
+    const long steps = 8L * nx;   // one full diagonal lap: steps*dt*1 = 1.0 exactly
     vofscene::fillUniform(cs.adv, cs.blk, 1.0, 1.0, 1.0);
     for (long s = 0; s < steps; ++s)
       cs.adv.advect(dt, s);
@@ -147,7 +147,7 @@ void gateSphere() {
   CHECK(o1 > 1.5);
 
   // long run: the conservation gate proper (>= 1000 steps)
-  std::printf("  -- long run, 32^3, 1024 steps (8 laps)\n");
+  std::printf("  -- long run, 32^3, 2048 steps (8 laps)\n");
   const int nx = 32;
   const double h = 1.0 / nx;
   Case cs;
@@ -157,11 +157,11 @@ void gateSphere() {
   SField c0 = vofscene::copyOf(cs.c(), "sphL0");
   const auto d0 = cs.adv.diagnostics();
   vofscene::fillUniform(cs.adv, cs.blk, 1.0, 1.0, 1.0);
-  const double dt = 0.25 * h;
+  const double dt = 0.125 * h;
   double worstDrift = 0.0;
-  for (long s = 0; s < 1024; ++s) {
+  for (long s = 0; s < 2048; ++s) {
     cs.adv.advect(dt, s);
-    if ((s + 1) % 128 == 0) {
+    if ((s + 1) % 256 == 0) {
       const auto d = cs.adv.diagnostics();
       worstDrift = std::fmax(worstDrift, std::fabs(d.sumC - d0.sumC) / d0.sumC);
     }
@@ -199,6 +199,9 @@ void gateZalesak() {
   // over interface-adjacent cells, not the whole domain, or quiescent far-field corners will
   // throttle the step for nothing.)
   cs.adv.cflLimit = 0.5;
+  // The axis sum is measured over the interface band; without the wisp tolerance the round-off wake
+  // of the disk widens that band until the sum exceeds 1/2 (gate C2).
+  cs.adv.wispEps = 1e-8;
   long steps = 1000;
   if (const char* v = std::getenv("PECLET_VOF_ZALESAK_STEPS"); v && std::atol(v) > 0)
     steps = std::atol(v);
@@ -220,7 +223,7 @@ void gateZalesak() {
               cs.adv.lastCfl(), l1, rel, l1 * h * h / nz);
   std::printf("  drift %.3e   C[%.3e,%.6f]   mixed %ld   wisps %ld\n",
               std::fabs(d1.sumC - d0.sumC) / d0.sumC, d1.minC, d1.maxC, d1.mixed, d1.wisps);
-  CHECK(std::fabs(d1.sumC - d0.sumC) / d0.sumC < 1e-13);
+  CHECK(std::fabs(d1.sumC - d0.sumC) / d0.sumC < 1e-12);  // the wisp clip leaks 1.6e-13 (gate C2)
   // published geometric-VoF relative shape errors for this case are ~0.01-0.02; a 10x miss is a bug
   CHECK(rel > 0.002 && rel < 0.2);
 }
@@ -238,7 +241,7 @@ void gateZalesakBand() {
   std::printf("\n=== C2 interface Courant band on Zalesak: the wisp tolerance (WO-R2 item 4b)\n");
   const int nx = 100, nz = 4;
   const double h = 1.0 / nx;
-  const long steps = 1000;
+  const long steps = 1300;  // the widened band of wispEps = 0 then stays at S < 1/2
   const double T = 1.0, omega = 2.0 * M_PI / T, dt = T / steps;
   double first[2] = {0, 0}, last[2] = {0, 0}, worst[2] = {0, 0}, drift[2] = {0, 0};
   for (int k = 0; k < 2; ++k) {

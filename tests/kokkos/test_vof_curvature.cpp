@@ -429,10 +429,10 @@ void gateTranslating() {
     // curvature of the EXACT initial field, for reference
     cs.curv.compute(cs.c());
     l1e[q] = curvError(cs, 2.0 * h / R).l1;
-    // transport it one full diameter along the diagonal at CFL 0.25
-    const double dt = 0.25 * h;
+    // transport it one full diameter along the diagonal at CFL 0.125 (0.375 summed over the axes)
+    const double dt = 0.125 * h;
     vofscene::fillUniform(cs.adv, cs.blk, 1.0, 1.0, 1.0);
-    const long steps = static_cast<long>(std::lround(2.0 * R / (0.25 * h)));
+    const long steps = static_cast<long>(std::lround(2.0 * R / (0.125 * h)));
     for (long s = 0; s < steps; ++s)
       cs.adv.advect(dt, s);
     const auto st = cs.curv.compute(cs.c());
