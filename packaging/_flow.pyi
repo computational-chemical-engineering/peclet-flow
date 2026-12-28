@@ -176,6 +176,16 @@ class SolverDiagnostics:
         Whether the velocity (momentum) solve uses the multigrid V-cycle rather than plain RB-GS. Reads back the OUTCOME, not the setting: an explicit set_velocity_multigrid(on=...) call always wins, but absent one the AUTO rule (set_velocity_multigrid_auto) decides it when the geometry is built (set_solid / set_pressure_geometry / set_solid_from_scene) -- on for a distributed run (np > 1) in an eligible operator mode with a global problem of at least min_global_cells (default 8M) and fewer than cells_per_rank (default 65536) cells per rank, off otherwise. So the value can differ from what the caller last set explicitly, and is only meaningful after geometry has been installed (False on a fresh solver). Also False where 'gauss_seidel' replaces a selected multigrid (see set_velocity_solver).
         """
 
+    def set_velocity_mg_coarse(self, mode: str, max_levels: int = 0, keep_mask: bool = True, recombine: bool | None = None) -> None:
+        """
+        EXPERIMENTAL. How the coarse levels of the velocity multigrid see an immersed solid. 'staircase' (DEFAULT) pins the cells that are at least half solid; its depth is the `levels` of set_velocity_multigrid. 'cut_cell' places the walls by the signed distance at the coarse velocity points, combines the last few V-cycles so that the iteration cannot diverge, and takes the number of levels from mu dt/(rho h^2) in every step, at most max_levels when that is not 0; at 16 or below it runs the three-level staircase. The solution is the same within the tolerance; the number of V-cycles changes. It does not select the multigrid (see set_velocity_solver). Staggered grid and constant properties only, on any number of ranks; 'cut_cell' also on stretched cells and with domain boundary conditions, except an outflow on the low side of an axis; step() raises ValueError otherwise. For tests: recombine=False leaves out the combination, recombine=True adds it to the staircase, on the same levels; keep_mask=False lets the cut cells of the finest level take part in the transfers of 'cut_cell'.
+        """
+
+    def velocity_multigrid_levels(self) -> list[int]:
+        """
+        Levels of the velocity multigrid in the last momentum solve, per component; 0 where another solver ran.
+        """
+
     def scalar_geometry(self, name: str) -> dict:
         """
         The cut-cell scalar geometry record (doc/scalar_ibm_design.md §2) as F-order (nx, ny, nz) arrays of this rank's block: 'kappa' (fluid fraction of the fan-tetrahedron PL model), 'aperture_x/y/z' (the SNAPPED, ungated scalar aperture of the -x/-y/-z face of each cell -- the scalar's own, never the pressure openness), 'unknown' (1 where the cell is a fluid unknown: kappa > 1e-14 with an open face). Built on first use after the geometry; shared by every cut-cell scalar. A scalar with a solid field (set_scalar_solid) also gets 'kappa_solid' (1 - kappa) and 'solid_unknown' (1 where the cell is a solid unknown: kappa_solid > 0 and the cell's material conjugate, §2.7).
@@ -1995,6 +2005,16 @@ class SolverColocatedDiagnostics:
     def velocity_multigrid_active(self) -> bool:
         """
         Whether the velocity (momentum) solve uses the multigrid V-cycle rather than plain RB-GS. Reads back the OUTCOME, not the setting: an explicit set_velocity_multigrid(on=...) call always wins, but absent one the AUTO rule (set_velocity_multigrid_auto) decides it when the geometry is built (set_solid / set_pressure_geometry / set_solid_from_scene) -- on for a distributed run (np > 1) in an eligible operator mode with a global problem of at least min_global_cells (default 8M) and fewer than cells_per_rank (default 65536) cells per rank, off otherwise. So the value can differ from what the caller last set explicitly, and is only meaningful after geometry has been installed (False on a fresh solver). Also False where 'gauss_seidel' replaces a selected multigrid (see set_velocity_solver).
+        """
+
+    def set_velocity_mg_coarse(self, mode: str, max_levels: int = 0, keep_mask: bool = True, recombine: bool | None = None) -> None:
+        """
+        EXPERIMENTAL. How the coarse levels of the velocity multigrid see an immersed solid. 'staircase' (DEFAULT) pins the cells that are at least half solid; its depth is the `levels` of set_velocity_multigrid. 'cut_cell' places the walls by the signed distance at the coarse velocity points, combines the last few V-cycles so that the iteration cannot diverge, and takes the number of levels from mu dt/(rho h^2) in every step, at most max_levels when that is not 0; at 16 or below it runs the three-level staircase. The solution is the same within the tolerance; the number of V-cycles changes. It does not select the multigrid (see set_velocity_solver). Staggered grid and constant properties only, on any number of ranks; 'cut_cell' also on stretched cells and with domain boundary conditions, except an outflow on the low side of an axis; step() raises ValueError otherwise. For tests: recombine=False leaves out the combination, recombine=True adds it to the staircase, on the same levels; keep_mask=False lets the cut cells of the finest level take part in the transfers of 'cut_cell'.
+        """
+
+    def velocity_multigrid_levels(self) -> list[int]:
+        """
+        Levels of the velocity multigrid in the last momentum solve, per component; 0 where another solver ran.
         """
 
     def scalar_geometry(self, name: str) -> dict:

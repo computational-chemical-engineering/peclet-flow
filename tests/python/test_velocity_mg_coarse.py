@@ -11,12 +11,15 @@
             velocity of Gauss-Seidel within 1e-9
   walls     cut-cell levels between domain faces (inflow, outflow, walls; walls on all sides): the velocity of
             Gauss-Seidel within 1e-9; at mu dt/(rho h^2) = 16 bitwise the release
-  refusals  ValueError at step(), no field changed
+  stall     no stall is reported by a solve that converges, nor by one that ends at round-off above a tolerance of
+            1e-15; a solve given up far above round-off: tests/kokkos/test_velocitymg_cutcell.cpp
+  refusals  ValueError at step(), no field changed: implicit advection, drag, the Chebyshev smoother
 
 Run: OMP_NUM_THREADS=4 PYTHONPATH=<build> python tests/python/test_velocity_mg_coarse.py
 Exit 0 pass, 1 fail, 77 skipped (no module).
 """
 import sys
+import warnings
 
 import numpy as np
 
@@ -140,6 +143,20 @@ for name, faces in {"channel": CHANNEL, "closed box": BOX}.items():
     check(f"walls solution {name}", difference <= 1e-9, f"difference {difference:.1e}, momentum cycles "
           f"{s.diagnostics.last_step_timers()['momentum_sweeps']}")
 
+for name, option in MODES.items():
+    for tol in (1e-10, 1e-15):
+        s = solver(A, 1e4, option, project=False)
+        s.set_velocity_residual_tolerance(tol)
+        with warnings.catch_warnings(record=True) as seen:
+            warnings.simplefilter("always")
+            s.step()
+        told = sum(issubclass(w.category, RuntimeWarning) and "momentum solve" in str(w.message) for w in seen)
+        residual, count = s.diagnostics.last_momentum_residual(), s.diagnostics.num_momentum_stalled_solves
+        cycles = s.diagnostics.last_step_timers()["momentum_sweeps"]
+        ended = residual <= tol if tol == 1e-10 else tol < residual < 1e-11 and cycles < 180  # 60 per component
+        check(f"stall tolerance {tol:g} {name}", ended and told == 0 and count == 0,
+              f"{told} warning(s), {count} counted, residual {residual:.1e}, cycles {cycles}")
+
 for option, faces in ((MODES["cut-cell"], {"-x": ("outflow",), "+x": ("inflow", (-1.0, 0.0, 0.0))}), (MODES["staircase, recombined"], CHANNEL)):
     s = solver(small, 1e3, option, project=False, faces=faces)
     try:
@@ -148,10 +165,18 @@ for option, faces in ((MODES["cut-cell"], {"-x": ("outflow",), "+x": ("inflow", 
     except ValueError as e:
         check("refusal of domain faces", True, str(e))
 
+
+def add_drag(s):
+    s.enable_drag()
+    s.set_field("drag_beta", np.full(A.shape, 5.0, order="F"))
+
+
 for name, option in MODES.items():
     for reason, change in {"implicit advection": lambda s: (s.set_advection(True), s.set_implicit_advection(True)),
+                           "drag": add_drag,
                            "Chebyshev": lambda s: s.diagnostics.set_velocity_mg_smoother("chebyshev")}.items():
         s = solver(A, 10.0, option, project=False)
+        s.step()  # fields that are not zero
         change(s)
         before = state(s)
         try:

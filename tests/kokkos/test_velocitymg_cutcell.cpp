@@ -24,6 +24,9 @@
 //                   fraction 0.01 at 64^3, mu dt/(rho h^2) = 1e4: the solve must restart its
 //                   recombination and reach 1e-10. Ended at the first 4 cycles without a new
 //                   minimum, it stays above.
+//   stall         — an exit above the tolerance (given up after the restart; the round-off floor)
+//   is
+//                   in lastStallResidual, an exit within it or out of cycles is not.
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
@@ -382,6 +385,52 @@ void testWarmStart() {
   const int cycles = mg.solve(CCConst(b), x, 120, 2, 2, 8, 0.0, VelocityMG::nullComm(), 1e-10);
   std::printf("; from 1.01 x* on 2 levels %d cycles to %.1e\n", cycles, mg.lastResidualRatio());
   CHECK(mg.lastResidualRatio() <= 1e-10);
+  CHECK(mg.lastStallResidual() < 0.0);
+  // The exits above the tolerance: given up after the restart, and the round-off floor of 1e-14.
+  Kokkos::deep_copy(x, 0.0);
+  const int given = mg.solve(CCConst(b), x, 400, 2, 2, 8, 0.0, VelocityMG::nullComm(), 1e-15);
+  std::printf("stall: given up after %d cycles at %.1e, reported %.1e", given,
+              mg.lastResidualRatio(), mg.lastStallResidual());
+  CHECK(given < 400 && mg.lastResidualRatio() > 1e-14 && mg.lastStallResidual() > 0.0);
+  // A genuine failure: coarse rows 1000 times too small, so every coarse correction is 1000 times
+  // too large and the combination of a few cycles cannot make up for it.
+  mg.setCutCell(0, CCConst(solid), CCConst(clean), 1e-3, 1e-3 / beta, /*recombine=*/true);
+  Kokkos::deep_copy(x, 0.0);
+  const int bad = mg.solve(CCConst(b), x, 400, 2, 2, 8, 0.0, VelocityMG::nullComm(), 1e-10);
+  std::printf("; bad coarse rows: %d cycles, %.1e, reported %.1e", bad, mg.lastResidualRatio(),
+              mg.lastStallResidual());
+  CHECK(bad < 400 && mg.lastResidualRatio() > 1.0 && mg.lastStallResidual() > 0.0);
+  Kokkos::deep_copy(x, 0.0);
+  const int capped = mg.solve(CCConst(b), x, 2, 2, 2, 8, 0.0, VelocityMG::nullComm(), 1e-15);
+  CHECK(capped == 2 && mg.lastStallResidual() < 0.0);  // out of cycles is not a stall
+}
+
+// Round-off floor: a residual of 1e-14 or less ends the solve; above the tolerance it is reported.
+void testFloor() {
+  const int N = 16;
+  VelocityMG mg;
+  mg.init(N, N, N, 3, 4);
+  const C3 e = mg.level(0).ext;
+  const std::size_t n = mg.level(0).n;
+  CCField sdf("sdf", n), solid("solid", n), clean("clean", n), b("b", n), x("x", n);
+  Kokkos::deep_copy(sdf, 100.0);
+  Kokkos::deep_copy(clean, 1.0);
+  auto h = Kokkos::create_mirror_view(b);
+  std::mt19937 rng(3);
+  std::uniform_real_distribution<double> uniform(-1.0, 1.0);
+  for (std::size_t i = 0; i < n; ++i)
+    h(i) = uniform(rng);
+  Kokkos::deep_copy(b, h);
+  Rows row(n);
+  ibmBuildDiffusion(row.a[0], row.a[1], row.a[2], row.a[3], row.a[4], row.a[5], row.a[6], e.x, e.y,
+                    e.z, 0.1, 1.0);
+  mg.setFineStencil(row.a[0], row.a[1], row.a[2], row.a[3], row.a[4], row.a[5], row.a[6]);
+  mg.setCoarseDistance(0, CCConst(sdf), Off3{-0.5f, 0.0f, 0.0f});
+  mg.setCutCell(0, CCConst(solid), CCConst(clean), 0.1, 1.0, /*recombine=*/true);
+  const int cycles = mg.solve(CCConst(b), x, 100, 2, 2, 8, 0.0, VelocityMG::nullComm(), 1e-18);
+  std::printf("; floor after %d cycles at %.1e, reported %.1e\n", cycles, mg.lastResidualRatio(),
+              mg.lastStallResidual());
+  CHECK(cycles < 100 && mg.lastResidualRatio() <= 1e-14 && mg.lastStallResidual() > 0.0);
 }
 }  // namespace
 
@@ -394,6 +443,7 @@ int main(int argc, char** argv) {
     testWalls();
     testDepth();
     testWarmStart();
+    testFloor();
   }
   Kokkos::finalize();
   if (failures) {

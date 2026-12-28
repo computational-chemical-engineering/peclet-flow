@@ -1060,6 +1060,7 @@ class VelocityMG {
       if (recombine_ && v + 1 < nvc &&
           (sinceMin >= kCyclesWithoutMinimum || !recombination_.step(l0.x))) {
         if (useRes && restarted) {  // not converged
+          lastStallResidual_ = stallResidual(rPrev, resTol * bnorm);
           used = v + 1;
           break;
         }
@@ -1073,7 +1074,8 @@ class VelocityMG {
     return used;
   }
   double lastResidualRatio() const { return lastResRatio_; }
-  // max|r| of the last solve if the round-off / stagnation guard ended it above resTol, else -1.
+  // max|r| of the last solve if the round-off / stagnation guard, or that of the recombined cycles,
+  // ended it above resTol, else -1.
   double lastStallResidual() const { return lastStallResidual_; }
   // the residual a guard stopped at if it is above the bound asked for, else -1
   static double stallResidual(double r, double bound) { return r <= bound ? -1.0 : r; }
