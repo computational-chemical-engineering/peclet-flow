@@ -8,6 +8,8 @@
 //             reports it and restart() must take the start of the second cycle as its point. The
 //             iteration then goes over to the diagonal map (one more restart) and must converge as
 //             before. From the solution itself: nothing moves.
+//   idle    — arrays lent to begin(), filled with NaN, one too small and one larger than needed:
+//             the same errors bit for bit, and the lent ones are really used.
 #include <cmath>
 #include <cstdio>
 #include <Kokkos_Core.hpp>
@@ -58,10 +60,10 @@ struct Run {
   std::vector<double> error, correction;  // max|G(x) - x*| per cycle, |f|_2 per step
 };
 
-Run iterate(int cycles, bool recombine) {
+Run iterate(int cycles, bool recombine, const std::vector<CCField>& idle = {}) {
   CCField x("x", (std::size_t)kExt.x * kExt.y * kExt.z);
   CycleRecombination rec;
-  rec.begin(CCConst(x), kExt, G);
+  rec.begin(CCConst(x), kExt, G, CycleRecombination::nullComm(), idle);
   Run run;
   for (int c = 0; c < cycles; ++c) {
     cycle(x, false);
@@ -72,10 +74,27 @@ Run iterate(int cycles, bool recombine) {
     auto f = Kokkos::create_mirror_view_and_copy(Kokkos::HostSpace(), rec.correction());
     double s = 0.0;
     for (int k = 0; k < kCells; ++k)
-      s += f(cell(k)) * f(cell(k));
+      s += f(k) * f(k);  // stored without ghosts
     run.correction.push_back(std::sqrt(s));
   }
   return run;
+}
+
+void testIdleArrays(const Run& own) {
+  const std::size_t sizes[4] = {kCells, kCells - 1, (N + 2) * (N + 2) * (N + 2), kCells};
+  std::vector<CCField> idle;
+  for (std::size_t n : sizes) {
+    idle.emplace_back("idle", n);
+    Kokkos::deep_copy(idle.back(), std::nan(""));
+  }
+  const Run lent = iterate((int)own.error.size(), true, idle);
+  CHECK(lent.error == own.error);
+  CHECK(lent.correction == own.correction);
+  for (int k = 0; k < 4; ++k) {
+    double first = 0.0;
+    Kokkos::deep_copy(first, Kokkos::subview(idle[k], 0));
+    CHECK(std::isnan(first) == (k == 1));  // the one that is too small is left alone
+  }
 }
 
 void testRestart() {
@@ -139,6 +158,7 @@ int main(int argc, char** argv) {
     const double plain = iterate(12, false).error.back();
     std::printf("plain cycles: %.1e after 12\n", plain);
     CHECK(plain > 4.4e5 && plain < 4.6e5);
+    testIdleArrays(r);
     testRestart();
   }
   Kokkos::finalize();

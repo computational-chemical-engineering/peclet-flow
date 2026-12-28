@@ -1750,8 +1750,10 @@ void Solver<Grid>::noteMomentumExit(bool guard, double r, double bound, double r
 
 template <class Grid>
 void Solver<Grid>::solveVelocityMg(int c) {
+  vmg_.lendIdleArrays({r_, z_, pp_, Ap_});  // scratch of one pressure solve, written before read
   lastMomentumSweeps_ += vmg_.solve(CCConst(C[c].b), C[c].u, vmgVcycles_, 2, 2, 8, velTol_,
                                     vmgComm(), velocityResidualTolerance());
+  vmg_.lendIdleArrays({});
   lastMomentumResid_ = std::max(lastMomentumResid_, vmg_.lastResidualRatio());
   momentumStall_ = vmg_.lastStallResidual();
   momentumStallRatio_ = vmg_.lastResidualRatio();

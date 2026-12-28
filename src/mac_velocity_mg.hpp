@@ -1077,7 +1077,8 @@ class VelocityMG {
       lastResRatio_ = bnorm > 0.0 ? r0 / bnorm : 0.0;
     }
     if (recombine_)
-      recombination_.begin(CCConst(l0.x), l0.ext, G, distributed_ ? comm : nullComm());
+      recombination_.begin(CCConst(l0.x), l0.ext, G, distributed_ ? comm : nullComm(),
+                           idleArrays(restore.on, restore.rhs, restore.x));
     double rPrev = -1.0, rMin = std::numeric_limits<double>::infinity();
     int sinceMin = 0;
     bool restarted = false;  // since the last new minimum of max|r|
@@ -1132,6 +1133,13 @@ class VelocityMG {
   double lastStallResidual() const { return lastStallResidual_; }
   // the residual a guard stopped at if it is above the bound asked for, else -1
   static double stallResidual(double r, double bound) { return r <= bound ? -1.0 : r; }
+
+  // Arrays of the caller that nobody reads or writes during the next solves, for the recombination
+  // to work in; their contents are lost. An empty list ends the loan and lets go of them.
+  void lendIdleArrays(std::vector<CCField> arrays) {
+    idle_ = std::move(arrays);
+    recombination_.release();
+  }
 
  public:  // (public for nvcc extended-lambda)
   void vcycle(int L) {
@@ -1286,6 +1294,16 @@ class VelocityMG {
   }
 
  private:
+  // The arrays lent and, while solve() runs on the caller's rhs and x, those of level 0.
+  std::vector<CCField> idleArrays(bool onCallerArrays, CCField rhs0, CCField x0) const {
+    std::vector<CCField> a = idle_;
+    if (onCallerArrays) {
+      a.push_back(rhs0);
+      a.push_back(x0);
+    }
+    return a;
+  }
+
   std::vector<Level> lv_;
   int nActive_ = 0;                                // levels a V-cycle uses (setActiveLevels)
   bool distanceReady_[3] = {false, false, false};  // Level::sd holds the present geometry
@@ -1294,6 +1312,7 @@ class VelocityMG {
       4;  // restart, then stop, of recombined cycles; the longest run in
           // a converging solve of the model was 2
   CycleRecombination recombination_;
+  std::vector<CCField> idle_;       // lendIdleArrays
   double w_[3] = {1.0, 1.0, 1.0};   // per-axis metric weight (setMetric); 1.0 = isotropic lattice
   double hp_[3] = {1.0, 1.0, 1.0};  // per-axis spacing h_a' (setMetric); the §5 coarsening rule
   bool aniso_ = false;              // engages that rule; false => today's level table verbatim

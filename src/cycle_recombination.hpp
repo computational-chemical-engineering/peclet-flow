@@ -13,6 +13,10 @@
 ///   loop: x = G(x); stop test on x;              // the result of a solve is the output of a cycle
 ///         if (no progress || !step(x)) restart(x);
 ///
+/// The class keeps ten values per inner cell. begin() takes arrays that are idle during the solve
+/// and allocates only what they do not cover; all ten are indexed over the inner cells alone
+/// (Cells), so any array of at least that many values serves, whatever its own ghost width.
+///
 /// step() costs one reduction of six sums and one elementwise pass over the inner cells; ghosts of
 /// x are not written. On several ranks the six sums are added up in ONE message, and every branch
 /// follows from them alone: all ranks take the same one, also a rank whose block is all solid.
@@ -23,6 +27,7 @@
 #ifdef PECLET_FLOW_MPI
 #include <mpi.h>
 #endif
+#include <vector>
 
 #include "mac_cutcell.hpp"
 
@@ -42,24 +47,39 @@ class CycleRecombination {
   static void* nullComm() { return nullptr; }
 #endif
 
-  // A new solve from x0 on a block of extent `ext` with ghost width `g`. `comm`: the ranks that
-  // hold the blocks of x; null = this block is all of it.
-  void begin(CCConst x0, C3 ext, int g, Comm comm = nullComm()) {
-    if (xb_.extent(0) != x0.extent(0)) {
-      xb_ = CCField("recomb_xb", x0.extent(0));
-      f_ = CCField("recomb_f", x0.extent(0));
-      for (int j = 0; j < M; ++j) {
-        p_[j] = CCField("recomb_p", x0.extent(0));
-        y_[j] = CCField("recomb_y", x0.extent(0));
-      }
+  // Index of the ten stored arrays (inner cells, no ghosts) and of x, at block cell (lx, ly, lz).
+  struct Cells {
+    C3 ext, inner;
+    int g;
+    KOKKOS_INLINE_FUNCTION long x(int lx, int ly, int lz) const {
+      return (long)lx + (long)ly * ext.x + (long)lz * (long)ext.x * ext.y;
     }
+    KOKKOS_INLINE_FUNCTION long stored(int lx, int ly, int lz) const {
+      return (long)(lx - g) + (long)(ly - g) * inner.x + (long)(lz - g) * (long)inner.x * inner.y;
+    }
+    std::size_t count() const { return (std::size_t)inner.x * inner.y * inner.z; }
+  };
+
+  // A new solve from x0 on a block of extent `ext` with ghost width `g`. `comm`: the ranks that
+  // hold the blocks of x; null = this block is all of it. `idle`: arrays that nobody reads or
+  // writes until release() or the next begin(); their contents are lost.
+  void begin(CCConst x0, C3 ext, int g, Comm comm = nullComm(),
+             const std::vector<CCField>& idle = {}) {
+    cells_ = Cells{ext, C3{ext.x - 2 * g, ext.y - 2 * g, ext.z - 2 * g}, g};
     lo_ = C3{g, g, g};
     hi_ = C3{ext.x - g, ext.y - g, ext.z - g};
-    ext_ = ext;
     comm_ = comm;
     stored_ = 0;
     first_ = true;
-    Kokkos::deep_copy(xb_, x0);
+    assignArrays(idle);
+    setPoint(x0);
+  }
+
+  // Lets go of the arrays, except those allocated here.
+  void release() {
+    xb_ = f_ = CCField();
+    for (int j = 0; j < M; ++j)
+      p_[j] = y_[j] = CCField();
   }
 
   // x = the output of the cycle that started from the x of the previous step (or from x0) -> the
@@ -133,7 +153,7 @@ class CycleRecombination {
     stored_ = 0;
   }
 
-  CCConst correction() const { return f_; }  // f at the present point (inner cells)
+  CCConst correction() const { return f_; }  // f at the present point, indexed by Cells::stored
 
   struct Sums {
     double a[M] = {};       // <y, y_j>
@@ -141,16 +161,26 @@ class CycleRecombination {
   };
 
   // public: device lambdas
+  // xb = x0
+  void setPoint(CCConst x0) {
+    CCField xb = xb_;
+    const Cells cells = cells_;
+    ccFor3(
+        "peclet::flow::recomb_begin", lo_, hi_, KOKKOS_LAMBDA(int lx, int ly, int lz) {
+          xb(cells.stored(lx, ly, lz)) = x0(cells.x(lx, ly, lz));
+        });
+  }
+
   // xb += f if `advance`; f = x - xb
   void setCorrection(CCConst x, bool advance) {
     CCField f = f_, xb = xb_;
-    const C3 e = ext_;
+    const Cells cells = cells_;
     ccFor3(
         "peclet::flow::recomb_restart", lo_, hi_, KOKKOS_LAMBDA(int lx, int ly, int lz) {
-          const long i = (long)lx + (long)ly * e.x + (long)lz * (long)e.x * e.y;
+          const long i = cells.stored(lx, ly, lz), ix = cells.x(lx, ly, lz);
           if (advance)
             xb(i) += f(i);
-          f(i) = x(i) - xb(i);
+          f(i) = x(ix) - xb(i);
         });
   }
 
@@ -159,13 +189,13 @@ class CycleRecombination {
   template <int m>
   void sums(CCConst x, Sums& q) {
     const CCConst xb = xb_, f = f_, y0 = y_[0], y1 = y_[1], y2 = y_[2], y3 = y_[3];
-    const C3 e = ext_;
+    const Cells cells = cells_;
     ccReduce3Lanes(
         "peclet::flow::recomb_sums", lo_, hi_,
         KOKKOS_LAMBDA(int lx, int ly, int lz, double& a0, double& a1, double& a2, double& a3,
                       double& yy, double& fy) {
-          const long i = (long)lx + (long)ly * e.x + (long)lz * (long)e.x * e.y;
-          const double y = f(i) - (x(i) - (xb(i) + f(i)));
+          const long i = cells.stored(lx, ly, lz), ix = cells.x(lx, ly, lz);
+          const double y = f(i) - (x(ix) - (xb(i) + f(i)));
           if (m > 0)
             a0 += y * y0(i);
           if (m > 1)
@@ -187,12 +217,12 @@ class CycleRecombination {
     const CCConst p0 = p_[0], p1 = p_[1], p2 = p_[2], p3 = p_[3];
     const CCConst y0 = y_[0], y1 = y_[1], y2 = y_[2], y3 = y_[3];
     CCField xb = xb_, f = f_, pOut = p_[slot], yOut = y_[slot];
-    const C3 e = ext_;
+    const Cells cells = cells_;
     const double c0 = c[0], c1 = c[1], c2 = c[2], c3 = c[3];
     ccFor3(
         "peclet::flow::recomb_update", lo_, hi_, KOKKOS_LAMBDA(int lx, int ly, int lz) {
-          const long i = (long)lx + (long)ly * e.x + (long)lz * (long)e.x * e.y;
-          double p = f(i), y = f(i) - (x(i) - (xb(i) + f(i)));
+          const long i = cells.stored(lx, ly, lz), ix = cells.x(lx, ly, lz);
+          double p = f(i), y = f(i) - (x(ix) - (xb(i) + f(i)));
           if (m > 0) {
             p -= c0 * p0(i);
             y -= c0 * y0(i);
@@ -213,11 +243,31 @@ class CycleRecombination {
           yOut(i) = y;
           xb(i) += alpha * p;
           f(i) -= alpha * y;
-          x(i) = xb(i) + f(i);
+          x(ix) = xb(i) + f(i);
         });
   }
 
  private:
+  // The idle arrays that are large enough first, then arrays of this object.
+  void assignArrays(const std::vector<CCField>& idle) {
+    std::vector<CCField> use;
+    for (const CCField& a : idle)
+      if (a.extent(0) >= cells_.count() && (int)use.size() < kArrays)
+        use.push_back(a);
+    own_.resize(kArrays - use.size());
+    for (CCField& a : own_) {
+      if (a.extent(0) < cells_.count())
+        a = CCField("recomb", cells_.count());
+      use.push_back(a);
+    }
+    xb_ = use[0];
+    f_ = use[1];
+    for (int j = 0; j < M; ++j) {
+      p_[j] = use[2 + j];
+      y_[j] = use[2 + M + j];
+    }
+  }
+
   void sumOverRanks([[maybe_unused]] Sums& q) const {
 #ifdef PECLET_FLOW_MPI
     if (comm_ == MPI_COMM_NULL)
@@ -235,12 +285,15 @@ class CycleRecombination {
 #endif
   }
 
-  CCField xb_, f_, p_[M], y_[M];  // the point, its correction, the pairs; allocated on first use
+  static constexpr int kArrays = 2 + 2 * M;
+  CCField xb_, f_, p_[M], y_[M];  // the point, its correction, the pairs
+  std::vector<CCField> own_;      // those of them that are allocated here
   double norm2_[M] = {};          // <y_j, y_j>
   int stored_ = 0;                // pairs in the window
   bool first_ = true;
   Comm comm_ = nullComm();
-  C3 lo_{0, 0, 0}, hi_{0, 0, 0}, ext_{0, 0, 0};
+  C3 lo_{0, 0, 0}, hi_{0, 0, 0};
+  Cells cells_{{0, 0, 0}, {0, 0, 0}, 0};
 };
 
 }  // namespace peclet::flow
