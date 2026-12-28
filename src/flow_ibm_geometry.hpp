@@ -351,15 +351,26 @@ void Solver<Grid>::setSolidVelocityMgAuto() {
 }
 
 // The smallest number of levels >= 2 whose coarsest one is dominated by the time term: mu w_a /
-// 4^(n-1) <= rho/dt (doc/velocity_mg_sw_design.md §3.5). A function of the time step alone; the
-// grid may allow fewer. Equal cells only (the option refuses others).
+// cfac_a^2 <= rho/dt on every axis, with the axes coarsened as the hierarchy does it on stretched
+// cells (doc/velocity_mg_sw_design.md §3.5). A function of the time step and the metric alone; the
+// grid may allow fewer.
 template <class Grid>
 int Solver<Grid>::velocityMgLevelsFromDiffusion() const {
   const double idiag = rho_ / dt_;
-  double b = mu_ * std::max({u_.w[0], u_.w[1], u_.w[2]}) / 4.0;
-  int n = 2;
-  for (; b > idiag && n < 32; ++n)
-    b /= 4.0;
+  const bool all[3] = {true, true, true};
+  double cfac[3] = {1.0, 1.0, 1.0}, largest = 0.0;
+  int n = 1;
+  do {
+    const double H[3] = {u_.hp[0] * cfac[0], u_.hp[1] * cfac[1], u_.hp[2] * cfac[2]};
+    const C3 ratio = CutcellMG::mgChooseRatio(H, all, u_.aniso, aspectTheta_);
+    cfac[0] *= ratio.x;
+    cfac[1] *= ratio.y;
+    cfac[2] *= ratio.z;
+    largest = 0.0;
+    for (int a = 0; a < 3; ++a)
+      largest = std::max(largest, mu_ * u_.w[a] / (cfac[a] * cfac[a]));
+    ++n;
+  } while (largest > idiag && n < 32);
   return n;
 }
 

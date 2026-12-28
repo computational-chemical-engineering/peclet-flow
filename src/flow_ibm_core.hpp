@@ -467,10 +467,11 @@ std::string Solver<Grid>::velocityMgCoarseRefusal() const {
   if (hasBc_)
     if (const std::string reason = velocityMgCoarseRefusalBc(); !reason.empty())
       return reason;
-  if (u_.aniso)
-    return "unequal cell sizes";
+  if (u_.aniso && !vmgCutCell_)
+    return "unequal cell sizes with the staircase; 'cut_cell' does";
   if (implicitAdv())  // with a solid and domain BCs the first-order part is always implicit
-    return "implicit advection (set_implicit_advection)";
+    return "implicit advection (set_implicit_advection): around a sphere at a cell Reynolds "
+           "number of 10 the momentum solve does not reach its tolerance in 20 cycles";
   if (varProps_)
     return "a variable viscosity";
   if (varRho_)
