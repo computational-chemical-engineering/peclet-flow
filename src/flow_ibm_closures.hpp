@@ -665,6 +665,24 @@ void Solver<Grid>::addDragDiagonal(int c) {
       });
 }
 
+template <class Grid>
+void Solver<Grid>::addCoarseDrag(int c) {
+  if (!hasDrag_)
+    return;
+  CCExec space;
+  C3 e = e_;
+  CCConst beta = CCConst(dragBeta_);
+  CCField drag = vmg_.dragField();
+  const long sc = strideOf(c);
+  Kokkos::parallel_for(
+      "peclet::flow::coarse_drag", MDRange3<CCExec>(space, {G, G, G}, {e.x - G, e.y - G, e.z - G}),
+      KOKKOS_LAMBDA(int x, int y, int z) {
+        const long i = (long)x + (long)y * e.x + (long)z * (long)e.x * e.y;
+        drag(i) = Grid::atVelocity(beta, i, sc);
+      });
+  vmg_.addCoarseDrag();
+}
+
 // ---- sharp viscous interface (doc/vof_sharp_viscous_stress.md) -------------------------------
 
 template <class Grid>

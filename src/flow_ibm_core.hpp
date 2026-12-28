@@ -1952,6 +1952,7 @@ void Solver<Grid>::smoothComp(int c) {
       vmg_.setStaircase(CCConst(vmgTheta_), CCConst(C[c].mask), CCConst(vmgClean_), mu_, rho_ / dt_,
                         0.5);
     }
+    addCoarseDrag(c);
     lastMomentumSweeps_ += vmg_.solve(CCConst(C[c].b), C[c].u, vmgVcycles_, 2, 2, 8, velTol_,
                                       vmgComm(), velocityResidualTolerance());
     lastMomentumResid_ = std::max(lastMomentumResid_, vmg_.lastResidualRatio());

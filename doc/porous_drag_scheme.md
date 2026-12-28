@@ -74,6 +74,12 @@ A_{p,f} = idt + β_f
 - Under domain BCs the solve always uses the assembled stencil (`bcStencilPath()` includes
   `hasDrag_`); ghosts are re-imposed per smoother colour.
 
+- **Velocity multigrid** (an explicit `diagnostics.set_velocity_solver('multigrid')`, periodic boxes;
+  AUTO keeps a drag on the red-black sweeps, and so do domain BCs): the coarse operators carry the
+  mean of `β` over their children on the diagonal. Without it the coarse correction of a smooth error
+  with viscous eigenvalue `ν` was `(idt + β + ν)/(idt + ν)` times too large, and the solve diverged
+  for `β ≫ idt + ν`. Gate: `tests/python/test_drag_velocity_solver.py`.
+
 **Projection** (SIMPLE-like coefficient; the pressure unknown is φ with `δp = idt·φ`):
 
 ```

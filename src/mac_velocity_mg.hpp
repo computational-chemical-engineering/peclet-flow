@@ -171,6 +171,20 @@ inline void pinSolidRows(FPV AC, FPV AW, FPV AE, FPV AS, FPV AN, FPV AB, FPV AT,
       });
 }
 
+// AC += add over the inner cells; rows pinned to the identity (pin > 0.5) keep theirs.
+inline void addToDiagonal(FPV AC, CCConst add, CCConst pin, C3 e, int g) {
+  CCExec space;
+  const bool pinned = pin.extent(0) != 0;
+  using MD = MDRange3<CCExec>;
+  Kokkos::parallel_for(
+      "peclet::flow::vmg_add_diagonal", MD(space, {g, g, g}, {e.x - g, e.y - g, e.z - g}),
+      KOKKOS_LAMBDA(int lx, int ly, int lz) {
+        const long i = (long)lx + (long)ly * e.x + (long)lz * (long)e.x * e.y;
+        if (!pinned || pin(i) <= 0.5)
+          AC(i) = (MReal)((double)AC(i) + add(i));
+      });
+}
+
 // UPWIND-CONVECTIVE coarse operator (build_adv_coarse_stencil_k): anisotropic const-coeff
 // backward-Euler diffusion (per-axis beta bx/by/bz) PLUS first-order-upwind advection from the
 // restricted coarse advecting velocity (scaled by s_a=1/cfac_a per face axis). M-matrix on every
@@ -353,6 +367,7 @@ class VelocityMG {
     CCField cd;                // Chebyshev search direction (chebSmooth_; allocated on first use)
     double chebHi = -1.0;      // Gershgorin lambda_max of diag(AC)^-1 A, GLOBAL; set per solve()
     CCField advU, advV, advW;  // restricted advecting velocity (upwind-convective coarse op; L>=1)
+    CCField drag;              // implicit drag at the velocity unknown (allocated on first use)
     FPV AC, AW, AE, AS, AN, AB, AT;
 #ifdef PECLET_FLOW_MPI
     std::shared_ptr<GridHaloTopology<3>> halo;  // per-level topology (decomposed)
@@ -685,6 +700,28 @@ class VelocityMG {
                    sz = 1.0 / (double)c.cfac.z;
       buildAdvCoarse(c.AC, c.AW, c.AE, c.AS, c.AN, c.AB, c.AT, CCConst(c.advU), CCConst(c.advV),
                      CCConst(c.advW), comp, c.ext, G, bx, by, bz, fouw, sx, sy, sz, idiag);
+    }
+  }
+
+  // IMPLICIT DRAG in the coarse operators. The level-0 stencil carries rho/dt + beta on its
+  // diagonal; the coarse operators above are built from rho/dt alone. For an error mode with
+  // viscous eigenvalue nu the coarse correction is then (rho/dt + beta + nu) / (rho/dt + nu) times
+  // the error, so the cycle grows a smooth mode as soon as beta exceeds rho/dt + nu: at large dt
+  // and moderate beta the solve diverged. beta is a mass term and restricts like the residual, by
+  // the plain mean over the children. Use: fill dragField() (level 0, beta at this component's
+  // unknown, inner cells), then call addCoarseDrag() after setStaircase / buildUpwindCoarse.
+  CCField dragField() {
+    for (Level& lv : lv_)
+      if (lv.drag.extent(0) != lv.n)
+        lv.drag = CCField("vmg_drag", lv.n);
+    return lv_[0].drag;
+  }
+  void addCoarseDrag() {
+    for (int L = 1; L < (int)lv_.size(); ++L) {
+      Level& c = lv_[L];
+      Level& fin = lv_[L - 1];
+      restrictAvg(c.drag, CCConst(fin.drag), c.ext, fin.ext, G, G, c.inner, fin.ratio);
+      addToDiagonal(c.AC, CCConst(c.drag), usePin_ ? CCConst(c.pin) : empty_, c.ext, G);
     }
   }
 

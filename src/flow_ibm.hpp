@@ -5130,6 +5130,12 @@ class Solver {
   void addDragDiagonal(int c);
 
 
+  // The same drag on the diagonal of the velocity multigrid's coarse operators for component c
+  // (VelocityMG::addCoarseDrag); nothing without a drag. Reached with an explicitly selected
+  // 'multigrid' only: AUTO keeps a drag on the red-black sweeps, and so do domain BCs.
+  void addCoarseDrag(int c);
+
+
 
  private:
   // === dynamic load balancing: making EVERY per-block allocation follow the new block ===========

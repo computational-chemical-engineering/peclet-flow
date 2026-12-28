@@ -4,7 +4,9 @@
 enable_drag adds drag_beta to the momentum diagonal. With domain walls, a solid, advection and an
 explicit set_velocity_solver('multigrid') neither rebuild of the stencil ran, so the red-black sweeps
 that this combination uses solved without the drag and without the implicit advection
-(mean u 5.4e-2 instead of 1.7e-4).
+(mean u 5.4e-2 instead of 1.7e-4). In a periodic box the multigrid does run with the drag, and its coarse
+operators held none: at a large time step (beta well above rho/dt + mu k^2) the solve diverged without a
+message, to 1e128 in 60 steps.
 
 16^3, walls in y, sphere, body force, drag_beta = 5, 200 steps: 'multigrid' against 'gauss_seidel'.
 Bar 1e-8 of max|u| (the momentum tolerance is 1e-10 and the flow is steady). Each case also requires
@@ -31,12 +33,14 @@ def F(a):
     return np.asfortranarray(np.asarray(a, dtype=np.float64))
 
 
-def run(solver, drag=True, walls=True, advection=True, collocated=False):
+def run(solver, drag=True, walls=True, advection=True, collocated=False, implicit=False, dt=2.0, mu=0.1,
+        beta=5.0):
     s = (pf.SolverColocated if collocated else pf.Solver)(N, N, N)
     s.set_rho(1.0)
-    s.set_mu(0.1)
-    s.set_dt(2.0)
+    s.set_mu(mu)
+    s.set_dt(dt)
     s.set_advection(advection)
+    s.set_implicit_advection(implicit)
     if collocated:
         s.set_collocated_scheme("gauge-exact")
     if walls:
@@ -48,7 +52,7 @@ def run(solver, drag=True, walls=True, advection=True, collocated=False):
     s.set_body_force((1e-3, 0.0, 0.0))
     if drag:
         s.enable_drag()
-        s.set_field("drag_beta", F(np.full((N, N, N), 5.0)))
+        s.set_field("drag_beta", F(np.full((N, N, N), beta)))
         s.diagnostics.exchange_field("drag_beta")
     s.diagnostics.set_velocity_solver(solver)
     s.set_pressure_pcg(True, 200, 1e-10)
@@ -57,12 +61,16 @@ def run(solver, drag=True, walls=True, advection=True, collocated=False):
     return [np.asarray(a()) for a in (s.get_u, s.get_v, s.get_w)]
 
 
+LARGE = dict(dt=1e3, mu=1.0, beta=1.0)
 CASES = [
     ("walls + solid, advection", {}),
     ("walls + solid, advection, collocated", dict(collocated=True)),
     ("walls + solid, Stokes", dict(advection=False)),
     ("periodic + solid, advection", dict(walls=False)),
     ("periodic + solid, Stokes", dict(walls=False, advection=False)),
+    ("periodic, Stokes, dt = 1e3", dict(walls=False, advection=False, **LARGE)),
+    ("periodic, Stokes, dt = 1e3, collocated", dict(walls=False, advection=False, collocated=True, **LARGE)),
+    ("periodic, implicit advection, dt = 1e3", dict(walls=False, implicit=True, **LARGE)),
 ]
 
 
