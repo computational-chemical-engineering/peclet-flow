@@ -330,28 +330,28 @@ inline void bindSolverVofBlocks(C& cls) {
       "In the caller's time units.");
   cls.def("set_capillary_cfl", &chk::setCapillaryCfl<S>, nb::arg("factor"),
           "Safety factor on the capillary limit: step() raises when dt > factor * capillary_dt(). "
-          "Default 1.0 — the Brackbill formula was measured to be the boundary itself, so it "
-          "carries no built-in margin. Set it huge to disable the check, the same escape hatch "
-          "set_vof_cfl_limit is for the Weymouth-Yue cap.");
+          "Default 1.0: the Brackbill formula was measured to be the boundary itself, without "
+          "margin. A huge value disables the check.");
   cls.def(
       "vof_step_limits",
       [](S& s) {
         const auto L = s.vofStepLimits();
         nb::dict r;
         r["courant"] = L.courant;
+        r["courant_sum"] = L.courantSum;
         r["cfl_dt"] = L.cflDt;
+        r["cfl_sum_dt"] = L.cflSumDt;
         r["capillary_dt"] = L.capillaryDt;
         r["binding"] = L.binding;
         r["capillary_binds"] = L.capillaryBinds;
         return r;
       },
-      "Both explicit two-phase step limits at the current state, and which one binds: the "
-      "largest dt the interface-local Weymouth-Yue CFL cap admits ('cfl_dt'), the Brackbill "
-      "capillary limit ('capillary_dt'), and min(cfl_dt, capillary_cfl*capillary_dt) with a "
-      "'capillary_binds' flag. At pore-scale capillary numbers the capillary limit is expected "
-      "to bind first. Needs no time step, so a first dt can be picked from it: 'courant', the "
-      "Courant number at the current dt, is None until one was given; the other four do not depend "
-      "on dt.");
+      "The explicit two-phase step limits at the current state. Courant numbers near the "
+      "interface, None before the first set_dt: 'courant' of a face, 'courant_sum' over the axes "
+      "of a cell's larger face value. The dt they admit: 'cfl_dt' (set_vof_cfl_limit), "
+      "'cfl_sum_dt' (sum 1/2). 'capillary_dt': Brackbill. 'binding' = min(cfl_dt, cfl_sum_dt, "
+      "capillary_cfl*capillary_dt), 'capillary_binds' if the last. Inf = does not apply. The "
+      "limits do not depend on dt.");
 }
 
 /// `SolverDiagnostics` (and its collocated twin): VoF census, block container, outflow density

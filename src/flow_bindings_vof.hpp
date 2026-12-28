@@ -28,34 +28,33 @@ inline void bindSolverVof(C& cls) {
       "WHAT IT SWITCHES ON: the exact level-0 pressure residual "
       "(diagnostics.set_pressure_exact_residual, ON; False after this call is the ablation) and "
       "the wisp guard diagnostics.set_vof_wisp_eps at 1e-8 (enable_phase_change sets it back to "
-      "0). The interface Courant number is capped at set_vof_cfl_limit (default 0.25) and "
-      "step() raises past it; vof_step_limits() and step_adaptive() give the admissible dt.\n\n"
+      "0). step() raises past either Courant limit near the interface: set_vof_cfl_limit on a face "
+      "(default 0.25), and 1/2 on the sum over the axes; vof_step_limits() and step_adaptive() "
+      "give the admissible dt.\n\n"
       "WHAT IT DOES NOT SWITCH ON: surface tension (set_surface_tension), momentum-consistent "
       "transport (enable_vof_momentum), wetting (set_contact_angle*), open-boundary colour "
       "(set_vof_inflow / set_vof_backflow), the per-bubble block container (enable_vof_blocks*) "
-      "and phase change (enable_phase_change) are each their own call; flow doc/vof.md lists "
-      "them with their defaults and which of them compose. Without enable_vof_momentum, mass "
-      "and momentum are advected by different fluxes, so a mixed cell carries a spurious "
-      "interfacial momentum source of order delta-rho (Rudman 1998, Arrufat 2021): that path is "
-      "valid only at MODEST density ratios for cases with motion. A high-ratio case AT REST (the "
-      "hydrostatic acid test) is exact, because there is no momentum to mis-advect. "
-      "COLLOCATED (SolverColocated) is supported since rung V8 (2026-09-02), ALL-FLUID only: "
-      "the colour is advected by the PROJECTED face field uf_/vf_/wf_ (the field the ABC "
-      "approximate projection makes exactly divergence-free, which is what Weymouth-Yue's "
-      "conservation proof needs), and the CSF enters the implicit momentum predictor as the "
-      "mass-adjoint face integral (doc/collocated_varrho_forces.md). An immersed solid on that "
-      "grid THROWS "
-      "(the cut-cell colour transport of rung V5a is staggered-only), and so does "
-      "enable_vof_momentum. On the collocated grid the SPURIOUS-CURRENT number to read is the "
-      "FACE field (get_uf/get_vf/get_wf): the CELL field additionally carries the approximate "
-      "projection's invisible odd-even mode, which centerToFace annihilates and the projection "
-      "therefore cannot remove. An IMMERSED SOLID is supported since "
-      "rung V5a: the geometric fluxes are openness-weighted and the update is done in "
-      "fluid-volume units, so sum eps_eff*C is conserved exactly against the projection's own "
-      "openness-weighted divergence; it needs set_solid(..., cutcell_pressure=True) (the "
-      "staircase operator has no face openness to weight with) and it approximates the "
-      "solid-clipped flux polygon by (whole-cell PLIC slab) x (open area) — see "
-      "diagnostics.vof_diagnostics()['clipped_volume'].");
+      "and phase change (enable_phase_change) are each their own call; flow doc/vof.md lists them "
+      "with their defaults and which of them compose. Without enable_vof_momentum, mass and "
+      "momentum are advected by different fluxes, so a mixed cell carries a spurious interfacial "
+      "momentum source of order delta-rho (Rudman 1998, Arrufat 2021): that path is valid only at "
+      "MODEST density ratios for cases with motion. A high-ratio case AT REST (the hydrostatic "
+      "acid test) is exact, because there is no momentum to mis-advect. COLLOCATED "
+      "(SolverColocated) is supported since rung V8 (2026-09-02), ALL-FLUID only: the colour is "
+      "advected by the PROJECTED face field uf_/vf_/wf_ (the field the ABC approximate projection "
+      "makes exactly divergence-free, which is what Weymouth-Yue's conservation proof needs), and "
+      "the CSF enters the implicit momentum predictor as the mass-adjoint face integral "
+      "(doc/collocated_varrho_forces.md). An immersed solid on that grid THROWS (the cut-cell "
+      "colour transport of rung V5a is staggered-only), and so does enable_vof_momentum. On the "
+      "collocated grid the SPURIOUS-CURRENT number to read is the FACE field "
+      "(get_uf/get_vf/get_wf): the CELL field additionally carries the approximate projection's "
+      "invisible odd-even mode, which centerToFace annihilates and the projection therefore cannot "
+      "remove. An IMMERSED SOLID is supported since rung V5a: the geometric fluxes are "
+      "openness-weighted and the update is done in fluid-volume units, so sum eps_eff*C is "
+      "conserved exactly against the projection's own openness-weighted divergence; it needs "
+      "set_solid(..., cutcell_pressure=True) (the staircase operator has no face openness to "
+      "weight with) and it approximates the solid-clipped flux polygon by (whole-cell PLIC slab) x "
+      "(open area) — see diagnostics.vof_diagnostics()['clipped_volume'].");
   cls.def(
       "set_vof", [](S& s, nb::ndarray<double, nb::f_contig> a) { s.setVof(grid_in(a)); },
       nb::arg("array"),
@@ -71,19 +70,20 @@ inline void bindSolverVof(C& cls) {
       "vof_max_courant", [](S& s) { return s.vofMaxCourant(); },
       "INTERFACE-LOCAL Courant number max|uf|*dt/h over the faces of mixed cells and their "
       "face neighbours, with the current velocity and dt (all-reduce max under MPI). This — "
-      "not the global max — is the number Weymouth's boundedness bound applies to: a global "
+      "not the global max — is the number set_vof_cfl_limit applies to: a global "
       "max over-throttles badly (measured on Zalesak: 0.314 at a quiescent domain corner while "
       "the interface never exceeded 0.157). Pick dt as dt*cfl_target/vof_max_courant(). "
       "Raises until a time step was given (set_dt).");
-  cls.def("set_vof_cfl_limit", &chk::setVofCflLimit<S>, nb::arg("value"),
-          "Weymouth-Yue boundedness cap on the interface-local Courant number. Default 0.25 — the "
-          "PROVEN 3D bound 1/(2(N-1)) from Weymouth's thesis eq. A.33; the widely-quoted 0.5 is "
-          "the 2D value. step() throws when it is exceeded. Conservation is INDEPENDENT of "
-          "boundedness (the telescoping is algebraic), so an over-CFL run loses 0<=C<=1, not "
-          "volume.");
+  cls.def(
+      "set_vof_cfl_limit", &chk::setVofCflLimit<S>, nb::arg("value"),
+      "Cap on the interface-local Courant number of a single FACE (vof_max_courant()), default "
+      "0.25; step() throws when it is exceeded. A higher cap does not lift the second, fixed limit "
+      "'courant_sum' <= 1/2 (vof_step_limits()), which keeps 0 <= C <= 1 (proof and its scope: "
+      "vof/advect_wy.hpp) and means 1/4 per face in 2-D and 1/6 in 3-D for equal faces. "
+      "Conservation needs neither: too large a step loses 0<=C<=1, not volume.");
   cls.def(
       "vof_cfl_limit", [](S& s) { return s.vofCflLimit(); },
-      "The Weymouth-Yue boundedness cap currently in force.");
+      "The cap on the Courant number of a single face currently in force.");
   // --- rung V5a (WO-Q): transport through an immersed solid --------------------------------
   cls.def(
       "advect_vof", [](S& s, double dt) { s.advectVofKinematic(dt); }, nb::arg("dt"),

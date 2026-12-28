@@ -302,21 +302,23 @@ inline void VofBlockSet::advectBatched(double dt) {
     bEnd_ = LField("vof::block::batch_end", nb);
   }
   // read #1's packet: the deferred statistics of the last batched measure (C2) first, then this
-  // step's Courant numbers -- one device->host copy for both
+  // step's Courant numbers (nb face maxima, then nb axis sums) -- one device->host copy for all
   const std::size_t off = kVofStats * statsPend_.size();
-  ensureRead1(off + nb);
-  auto cfl = Kokkos::subview(bRead1_, std::make_pair(off, off + nb));
+  const std::size_t len = off + 2 * nb;
+  ensureRead1(len);
+  auto cflFace = Kokkos::subview(bRead1_, std::make_pair(off, off + nb));
+  auto cflSum = Kokkos::subview(bRead1_, std::make_pair(off + nb, len));
   ensurePacket(nb);
   // (1) Courant numbers: one launch, one read, the throw before any block moves (R4)
   for (std::size_t j0 = 0; j0 < nb; j0 += kVofBlockBatch)
-    vofBatchCfl(batchTable(jobs, j0), cfl);
+    vofBatchCfl(batchTable(jobs, j0), cflFace, cflSum);
   // S4: instance-scoped copy + fence (an exec-less deep_copy drains every stream twice)
-  Kokkos::deep_copy(SExec(), Kokkos::subview(bRead1Host_, std::make_pair(std::size_t(0), off + nb)),
-                    Kokkos::subview(bRead1_, std::make_pair(std::size_t(0), off + nb)));
+  Kokkos::deep_copy(SExec(), Kokkos::subview(bRead1Host_, std::make_pair(std::size_t(0), len)),
+                    Kokkos::subview(bRead1_, std::make_pair(std::size_t(0), len)));
   SExec().fence("vof::block::read1");
   applyStats(bRead1Host_.data());
   for (std::size_t k = 0; k < nb; ++k)
-    mb[k]->adv_.enforceCfl(bRead1Host_(off + k), dt);
+    mb[k]->adv_.enforceCfl(WyCourant{bRead1Host_(off + k), bRead1Host_(off + nb + k)}, dt);
   Kokkos::deep_copy(SExec(), pk_, 0.0);  // the WO-R ledger slots accumulate over the sweeps
   const int* perm = kWySweepPerm[static_cast<int>(step_ % 6)];
   for (std::size_t j0 = 0; j0 < nb; j0 += kVofBlockBatch) {

@@ -91,10 +91,10 @@ def rayleigh_taylor_vof(N=48, NZ=96, g=0.005, mu=0.002, steps=240, cfl=0.2, dt0=
     Two deliberate departures from the diffuse driver, both forced by the method rather than
     chosen:
 
-    * dt is ADAPTIVE. Weymouth-Yue is bounded only for an interface-local Courant number below
-      1/(2(N-1)) = 0.25 in 3D, and an RT interface accelerates, so a fixed dt = 1 that is safe at
+    * dt is ADAPTIVE. The solver refuses an interface-local Courant number above 0.25 on a face
+      (and above 1/2 summed over the axes, the bound that keeps C in [0,1]), and an RT interface accelerates, so a fixed dt = 1 that is safe at
       t = 0 is not safe at t = 240. dt is therefore chosen from `vof_max_courant()` — the
-      INTERFACE-LOCAL Courant number, which is the quantity the bound applies to (a global max
+      INTERFACE-LOCAL Courant number, which is the quantity the cap applies to (a global max
       would throttle on the far-field return flow; V1 measured 2x over-throttling on Zalesak, and
       the WO-J ctest measures 22x on a jet-plus-quiescent-interface scene). Amplitudes are
       therefore reported against PHYSICAL TIME, sampled at the same t = 40, 80, ... 240 as the

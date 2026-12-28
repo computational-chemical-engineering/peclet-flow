@@ -137,10 +137,11 @@ void Solver<Grid>::buildVofBlock() {
     vofDev_->setLabel("vof g3");
     vofDev_->init(*vofHalo_);
     MPI_Comm cm = comm_;
-    vofAdv_.globalMax = [cm](double v) {
-      double r = v;
-      MPI_Allreduce(&v, &r, 1, MPI_DOUBLE, MPI_MAX, cm);
-      return r;
+    vofAdv_.globalMax = [cm](vof::WyCourant loc) {
+      const double v[2] = {loc.face, loc.sum};
+      double r[2];
+      MPI_Allreduce(v, r, 2, MPI_DOUBLE, MPI_MAX, cm);
+      return vof::WyCourant{r[0], r[1]};
     };
   }
 #endif
@@ -623,19 +624,19 @@ double Solver<Grid>::vofSolidColourSum() {
 }
 
 template <class Grid>
-double Solver<Grid>::vofMaxCourant() {
-  requireTimeStep("vof_max_courant");
-  return vofCourantOver(dt_);
+vof::WyCourant Solver<Grid>::vofCourantOver(double dtInt) {
+  if (!vofEnabled_)
+    return {};
+  bridgeVelocityToVof();
+  bridgeColourToVof();
+  const vof::WyCourant loc = vofAdv_.maxCourantInterfaceAuto(dtInt / vofAdv_.h());
+  return vofAdv_.globalMax ? vofAdv_.globalMax(loc) : loc;
 }
 
 template <class Grid>
-double Solver<Grid>::vofCourantOver(double dtInt) {
-  if (!vofEnabled_)
-    return 0.0;
-  bridgeVelocityToVof();
-  bridgeColourToVof();
-  const double loc = vofAdv_.maxCourantInterfaceAuto(dtInt / vofAdv_.h());
-  return vofAdv_.globalMax ? vofAdv_.globalMax(loc) : loc;
+double Solver<Grid>::vofMaxCourant() {
+  requireTimeStep("vof_max_courant");
+  return vofCourantOver(dt_).face;
 }
 
 template <class Grid>

@@ -345,6 +345,13 @@ if(PECLET_FLOW_BUILD_TESTS)
            WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
   set_tests_properties(step_adaptive PROPERTIES ENVIRONMENT "${_flow_py_env}"
                        LABELS verify SKIP_RETURN_CODE 77)
+  # vof_step_limits(): 'courant_sum' / 'cfl_sum_dt' equal a numpy loop over the interface cells; a dt above
+  # cfl_sum_dt is refused at the head of step() with every field unchanged, whatever set_vof_cfl_limit is.
+  add_test(NAME vof_step_limits
+           COMMAND ${Python_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/python/test_vof_step_limits.py
+           WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
+  set_tests_properties(vof_step_limits PROPERTIES ENVIRONMENT "${_flow_py_env}"
+                       LABELS verify SKIP_RETURN_CODE 77)
   # The binding refuses a NaN/Inf or inadmissible setter argument with ValueError naming the
   # parameter, and a valid one still passes, on both solvers (src/flow_bindings_checks.hpp).
   add_test(NAME input_validation

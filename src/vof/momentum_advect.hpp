@@ -338,14 +338,14 @@ class MomentumConsistentAdvector {
       throw std::runtime_error(
           "peclet::flow::vof::MomentumConsistentAdvector: the shifted control volume needs "
           "|u| dt/h < 1/2 strictly (its flux slab lives inside ONE half cell), so the "
-          "Weymouth-Yue cap must be < 0.5 - the default 0.25 is the proven 3D bound");
+          "cap on a single face must be < 0.5 - the default is 0.25");
     if (cappedScheme() && useCellDilationFlag)
       throw std::invalid_argument(
           "peclet::flow::vof::MomentumConsistentAdvector: the capped momentum schemes read the "
           "donor's frozen flag in the first ghost layer, which the cell-flag ablation does not "
           "define; use 'upwind' or 'muscl_mixed' with set_vof_momentum_cell_flag");
     w.requireExchange();
-    w.checkCourant(dt);  // same guard, same lastCfl_, as WyAdvector::advect
+    w.checkCourant(dt);  // same two limits, same lastCfl_, as WyAdvector::advect
     const double dth = dt / w.h();
     clamped_ = 0;
     floored_ = 0;

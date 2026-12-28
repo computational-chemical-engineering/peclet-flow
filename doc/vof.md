@@ -27,12 +27,22 @@ s.set_vof(C0)                                    # Fortran-order (nx, ny, nz), v
 - The interface is a PLIC plane per cell (MYC normals); `C` is advected by Weymouth–Yue split
   geometric sweeps, exactly conservative on a discretely divergence-free face field, at the end of
   `step()` with the just-projected face velocity (at its head under `enable_vof_momentum`).
-- Step limit: the interface Courant number is capped at `set_vof_cfl_limit` (default **0.25**, the
-  3-D Weymouth–Yue bound); `step()` raises if a step would exceed it. `vof_step_limits()` reports
-  `cfl_dt` and `capillary_dt` for the current state; it needs no time step (`courant` is `None` until
-  one was given), so a driver can pick its first dt from it.
-- `step_adaptive(cfl_target=0.4, capillary_cfl=0.4, dt_max=inf)` re-picks dt from both limits at
-  every call and returns the dt used (dimensionless targets, dt in the caller's time units).
+- Step limits, over the cells at the interface; `step()` raises if a step would exceed one:
+  - the Courant number of a single face, capped at `set_vof_cfl_limit` (default **0.25**);
+  - the axis sum S = Σ_axes max(|a_lo|, |a_hi|) of the face Courant numbers of a cell, limited to
+    **1/2**. This one is fixed, and raising `set_vof_cfl_limit` does not lift it.
+
+  S ≤ 1/2 keeps 0 ≤ C ≤ 1 after every sweep, in 2-D and 3-D (proof in `src/vof/advect_wy.hpp`). With
+  equal faces it means 1/4 per face in 2-D and 1/6 in 3-D, so in 3-D the face cap alone does not
+  guarantee it. Not proved: in 3-D, a pure cell just outside the interface cells with S > 1 (no case
+  known with PLIC fluxes); cut cells; the shifted momentum volumes; phase change. A residual
+  divergence ε (times dt) can add up to |ε|/2 per step.
+- `vof_step_limits()` reports `cfl_dt` (face), `cfl_sum_dt` (axis sum) and `capillary_dt` for the
+  current state, with `binding`, `courant` and `courant_sum`. It needs no time step (the two Courant
+  numbers are `None` until one was given), so a driver can pick its first dt from it.
+- `step_adaptive(cfl_target=0.4, capillary_cfl=0.4, dt_max=inf)` re-picks dt from these limits at
+  every call and returns the dt used (dimensionless targets, dt in the caller's time units); the
+  axis-sum limit enters as `0.95 * cfl_sum_dt`, which binds only above the default targets.
 - Design record: `doc/history/vof_workorders.md` (rungs V1–V2a), `doc/anisotropic_vof.md`
   (stretched cells).
 

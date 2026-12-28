@@ -8,7 +8,8 @@ its only ctest (device_sync_budget) is device-only: it exits 77 on a host build.
     L = s.vof_step_limits(); dt = min(cfl_target * L['cfl_dt'], capillary_cfl * L['capillary_dt'],
                                       dt_max); s.set_dt(dt); s.step()
 
-with both limits read from the CURRENT state. The invariant checked is that identity, BITWISE, not
+(the third term of the contract, 0.95 * cfl_sum_dt, binds only above the default cap and target and is
+gated by tests/python/test_vof_step_limits.py) with both limits read from the CURRENT state. The invariant checked is that identity, BITWISE, not
 a tolerance against a fixed-dt run: the two paths evaluate the same IEEE expressions on the same
 state, and the one internal difference (step_adaptive marks the head-of-step pre-check done, since
 it just evaluated the same limits) must not move a bit. A tolerance would hide exactly the

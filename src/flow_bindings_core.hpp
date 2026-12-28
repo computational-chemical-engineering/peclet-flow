@@ -462,10 +462,10 @@ inline void bindSolverStepping(C& cls) {
       },
       "Advance the solver one time step (semi-implicit: diffusion + projection). Raises "
       "until a time step was given (set_dt).\n\n"
-      "ATOMIC across the two explicit two-phase stability caps: the Weymouth-Yue "
-      "boundedness cap and the Brackbill capillary limit are evaluated at the HEAD of the "
-      "call, so a rejected dt leaves every field bitwise as it was and a retry at a smaller "
-      "dt is exact. (Before 2026-09-04 the momentum half had already advanced by the "
+      "ATOMIC across the explicit two-phase stability caps: the two Courant limits of the "
+      "colour advection (vof_step_limits()) and the Brackbill capillary limit are evaluated at "
+      "the HEAD of the call, so a rejected dt leaves every field bitwise as it was and a retry at "
+      "a smaller dt is exact. (Before 2026-09-04 the momentum half had already advanced by the "
       "rejected dt, so catch-and-halve desynchronised colour and momentum.) The WY "
       "pre-check reads the field the call starts from; where the projection itself "
       "accelerates the field inside the step, use step_adaptive().");
@@ -479,20 +479,19 @@ inline void bindSolverStepping(C& cls) {
       nb::arg("cfl_target") = 0.4, nb::arg("capillary_cfl") = 0.4,
       nb::arg("dt_max") = std::numeric_limits<double>::infinity(),
       "One step at a dt re-picked from the CURRENT state; returns the dt used.\n\n"
-      "dt = min(cfl_target * cfl_dt, capillary_cfl * capillary_dt, dt_max) with both limits "
-      "taken from vof_step_limits() at the moment of the call, then set_dt(dt) + step(). "
-      "Needs enable_vof().\n\n"
-      "WHY: both limits are INSTANTANEOUS. Re-picking every ten steps is safe for a free "
-      "bubble or a falling film and is NOT safe in a packing -- a throat jet can grow "
-      "max|uf| by more than 50 %% inside ten steps (measured, examples/bubble-through-packing) "
-      "and the WY cap is a hard throw; and capillary_dt itself reads the density field, so a "
-      "value taken before the closures have run can be 7x too large (measured, "
-      "examples/pore-scale-imbibition). This is bitwise the "
-      "`dt = 0.4*min(L['cfl_dt'], L['capillary_dt']); s.set_dt(dt); s.step()` loop the "
-      "gallery drivers write by hand (IEEE multiplication is monotone, so "
-      "f*min(a,b) == min(f*a,f*b)). set_dt/step semantics are unchanged. "
-      "cfl_target and capillary_cfl are dimensionless; dt_max and the returned dt are in the "
-      "caller's time units.");
+      "dt = min(cfl_target * cfl_dt, 0.95 * cfl_sum_dt, capillary_cfl * capillary_dt, dt_max) with "
+      "the limits of vof_step_limits() at the call, then set_dt(dt) + step(). The second term "
+      "never binds at the defaults. Needs enable_vof().\n\n"
+      "WHY: the limits are INSTANTANEOUS. Re-picking every ten steps is safe for a free bubble or "
+      "a falling film and is NOT safe in a packing -- a throat jet can grow max|uf| by more than "
+      "50 %% inside ten steps (measured, examples/bubble-through-packing) and the Courant limits "
+      "are a hard throw; and capillary_dt itself reads the density field, so a value taken before "
+      "the closures have run can be 7x too large (measured, examples/pore-scale-imbibition). At "
+      "the defaults this is bitwise the `dt = 0.4*min(L['cfl_dt'], L['capillary_dt']); "
+      "s.set_dt(dt); s.step()` loop the gallery drivers write by hand (IEEE multiplication is "
+      "monotone, so f*min(a,b) == min(f*a,f*b)). set_dt/step semantics are unchanged. cfl_target "
+      "and capillary_cfl are dimensionless; dt_max and the returned dt are in the caller's time "
+      "units.");
 }
 
 /// `Solver` (and its collocated twin): velocity and field access.

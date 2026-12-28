@@ -429,8 +429,9 @@ immersed solid, use `set_pressure_geometry(all_fluid_sdf)`.
 *What enable_vof switches on, the capillary step, the WY dilation flag, scope.*
 
 Sharp-interface two-phase flow: PLIC planes (SZ2000 / Lehmann–Gekle, MYC normals), Weymouth–Yue
-split geometric advection on its own g=3 block (CFL cap 0.25 — WY's 3-D bound; the familiar 0.5 is
-the 2-D value), height-function curvature with a PLIC-volumetric paraboloid fallback,
+split geometric advection on its own g=3 block (two Courant limits near the interface: 0.25 on a
+single face, and 1/2 on the sum over the axes, which is what keeps C in [0,1] — per face that is 1/4 in 2-D and
+1/6 in 3-D), height-function curvature with a PLIC-volumetric paraboloid fallback,
 balanced-force CSF surface tension, transport through an SDF solid, static and dynamic contact
 angles, open boundaries, a per-bubble block container, and phase change. `"C"` is an ordinary
 registered `G=2` cell field, so ρ(C)/μ(C) go through the existing closures and the field accessors

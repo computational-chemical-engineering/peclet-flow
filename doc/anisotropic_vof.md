@@ -138,7 +138,7 @@ the code never left the unit cube. Consequently:
   `sphereCellFraction` (test helpers; the sphere one gains a per-axis `h[3]` overload for the
   stretched test scenes only) — **unchanged**.
 - `WyAdvector` (`flow/src/vof/advect_wy.hpp`): sweeps, `c_i = H(C^n - 1/2)`, the exact
-  telescoping conservation, the `1/4` 3-D CFL cap, `maxCourantInterface*`, the wisp predicates,
+  telescoping conservation, the Courant limits (`1/4` per face, `1/2` on the axis sum), `maxCourantInterface*`, the wisp predicates,
   the clip census — **unchanged**; `h_` stays `1.0` (plan deviation 1). The per-face Courant numbers
   the Solver hands it are already `v_f dt' = u_f dt/h_f` per axis because `velToInt(a)` is per
   axis.

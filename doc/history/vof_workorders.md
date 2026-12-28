@@ -666,6 +666,10 @@ LeVeque likewise reproduces the published behaviour: Cassinelli report "asymptot
 convergence" for PLIC on this case, and the measured order goes 1.53 (32->64) then **2.16**
 (64->128).
 
+> *Correction 2026-12-28: the bounds of Finding 1 are wrong in both dimensions. C stays in [0,1] for S ≤ 1/2, S the
+> sum over the axes of the larger face Courant number: 1/4 per face in 2-D, 1/6 in 3-D. Proof and limits:
+> `src/vof/advect_wy.hpp`.*
+
 **Finding 1 — the CFL cap in the work order is the 2D bound; Weymouth's own 3D bound is half of
 it.** Thesis eq. 2.23 / A.33 gives the boundedness restriction as `|u| dt/h < 1/(2(N-1))` for
 N-dimensional flow: **1/2 in 2D but 1/4 in 3D**. The WO (and Basilisk / PARIS / AMR-Wind, and

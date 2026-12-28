@@ -32,6 +32,8 @@
 //                             in BOTH call orders, with the message naming the cause (the
 //                             momentum rides the structured colour's fluxes and step() then skips
 //                             the slot that advects the markers).
+//   N  axis-sum limit       : S > 1/2 (every face under the cap 0.25) is refused with the same
+//                             message on the batched and the per-block path, nothing moved.
 //
 // Everything is compared against a plain `WyAdvector` on the whole grid seeded with the SAME exact
 // `sphereCellFraction` and driven by the SAME face field, so "bitwise" is a real statement about
@@ -43,6 +45,7 @@
 #include <Kokkos_Core.hpp>
 #include <limits>
 #include <stdexcept>
+#include <string>
 #include <vector>
 
 #include "flow_ibm.hpp"
@@ -1327,6 +1330,42 @@ void gateMomentumRefused() {
   }
 }
 
+// The Courant limits of the container: the batched launch and the per-block path measure the same
+// two numbers and refuse the same step with the same words, and on the batched path nothing has
+// moved then.
+void gateAxisSumLimit() {
+  std::printf("\n=== N  the axis-sum limit S <= 1/2 on the batched and the per-block path\n");
+  const int gn = 32;
+  std::string said[2];
+  for (int q = 0; q < 2; ++q) {
+    Patch patch;
+    patch.init(gn, 1.0);
+    VofBlockSet set;
+    set.init(I3{gn, gn, gn}, {true, true, true}, 0, 1, 1.0);
+    serialExchange(set, patch);
+    set.setWispEps(1e-8);
+    set.batched = (q == 0);
+    set.seedSphere(8.0, 8.0, 8.0, 4.0);
+    set.seedSphere(24.0, 24.0, 24.0, 4.0);
+    set.scatter(patch.adv.colour());
+    const std::vector<double> before = fieldOnGrid(patch.adv.colour(), patch.adv.extent(), gn, G);
+    vofscene::fillUniform(patch.adv, patch.blk, 0.2, 0.21, 0.22);  // faces < 0.25, S = 0.63 dt
+    try {
+      set.advect(1.0, patch.adv.colour());
+    } catch (const std::runtime_error& ex) {
+      said[q] = ex.what();
+    }
+    std::printf("  %s: %s\n", set.batched ? "batched  " : "per block", said[q].c_str());
+    CHECK(said[q].find("= 0.63 ") != std::string::npos);
+    CHECK(said[q].find("Weymouth-Yue boundedness cap 0.5 ") != std::string::npos);
+    CHECK(fieldOnGrid(patch.adv.colour(), patch.adv.extent(), gn, G) == before);
+    set.advect(0.49 / 0.63, patch.adv.colour());  // S = 0.49 runs
+    for (const auto& b : set.blocks())
+      CHECK(std::fabs(b.advector().lastCfl() - 0.22 * 0.49 / 0.63) < 1e-14);
+  }
+  CHECK(said[0] == said[1]);
+}
+
 int main(int argc, char** argv) {
   Kokkos::initialize(argc, argv);
   {
@@ -1341,6 +1380,7 @@ int main(int argc, char** argv) {
     gateDebrisSpeck();
     gateWall();
     gateMomentumRefused();
+    gateAxisSumLimit();
     std::printf("\n%s (%d failure%s)\n", failures ? "FAILED" : "PASSED", failures,
                 failures == 1 ? "" : "s");
   }

@@ -52,20 +52,34 @@
 ///   and the dilation term must scale the SAME `uf` by the SAME `dt/h` (see `applySweep`).
 /// - empty cells (C = 0) stay exactly empty.
 ///
-/// **Boundedness needs a CFL cap.** Thesis Appendix A bounds the flux by
-/// `max(0, a - C) <= F <= min(a, C)` and shows that `c = H(C - 1/2)` is the only quadrature that
-/// prevents both over-filling and over-emptying, *provided* `|a| <= 1/(2(N-1))` for N-dimensional
-/// flow (thesis eq. A.33 / eq. 2.23) — 1/2 in 2D, **1/4 in 3D**. The widely-quoted `CFL < 0.5`
-/// (including in this rung's work order) is the *2D* value; quoting it for a 3D solver is a
-/// transcription error the WO inherited. `cflLimit` therefore defaults to the **proven 3D bound
-/// 0.25** and `advect()` aborts at or above it; raise it deliberately (`cflLimit = 0.5`) for 2D
-/// work or to probe the gap, never as a way to take bigger steps in 3D.
+/// **Boundedness needs a limit on the axis SUM of the Courant numbers.** For a cell define
+///
+///     S = sum_axes max(|a_lo|, |a_hi|).
+///
+/// With the frozen flag, donors in [0,1] and an exactly divergence-free face field, `S <= 1/2`
+/// keeps C in [0,1] after EVERY sweep, in 2-D and in 3-D, in any sweep order. Proof: in a cell with
+/// flag 0 a sweep adds `F_in - F_out` with `F_in` at most the inflow volume of that axis and
+/// `F_out <= C`; so C never drops below 0 and rises by at most the total inflow Q of the step. Zero
+/// divergence makes inflow and outflow equal, `2Q = sum (|a_lo| + |a_hi|) <= 2S`, so
+/// `C <= 1/2 + Q <= 1`. A cell with flag 1 is the same with the gas fraction `1 - C`.
+///   - Per face the theorem gives 1/4 in 2-D and **1/6 in 3-D**, both sharp. (This header used to
+///     state 1/2 and 1/4; both are wrong: |a| = 1/4 on every face of a 3-D cell gives C = 1.25 or
+///     -0.25 after a sweep.)
+///   - A residual divergence eps = sum (a_hi - a_lo) adds at most |eps|/2 per step.
+/// Two caps are enforced: `cflLimit` (default 0.25) on the largest single face, and
+/// `kWyCourantSumMax` = 1/2 on S over the interface band. Raising `cflLimit` does not lift the
+/// second. The default `cflLimit` implies S <= 1/2 in 2-D, not in 3-D.
+///
+/// NOT proved: (i) the band alone in 3-D. A PURE cell outside the band is safe for S <= 1; with
+/// S > 1 it can leave [0,1] (constructed with free fluxes; no case with PLIC fluxes is known). In
+/// 2-D the band is enough. (ii) Cut cells (openness, clipping), the shifted momentum volumes and
+/// phase change (a velocity with a source): the same limit is applied there without a proof.
+///
 /// Note that conservation is *independent* of boundedness: the telescoping above holds whatever C
 /// does, so an over-CFL run loses `0 <= C <= 1`, not volume — which is exactly why the failure is
 /// easy to miss (volume still closes to round-off while C leaves [0,1]).
-/// Empirically this margin is not tight — a sweep to CFL 0.48 on the LeVeque field never left
-/// [0,1] — but the target regime (capillary-limited dt, `VOF_PLAN.md` §4 V4) sits far below both
-/// bounds, so there is nothing to buy by defaulting past what is proven.
+/// A smooth flow rarely violates it: C leaves [0,1] only by net inflow on one axis, i.e. by at most
+/// the strain per step (a sweep to CFL 0.48 on the LeVeque field never left [0,1]).
 ///
 /// No clipping is applied at this rung (`VOF_PLAN.md` §4 V1): conservation must close to round-off
 /// with nothing hiding the error. `diagnostics()` reports the wisp census instead.
@@ -124,6 +138,43 @@ KOKKOS_INLINE_FUNCTION bool wyColourJump(double a, double b, double eps) {
   const double d = a - b;
   return (d > eps) || (d < -eps);
 }
+
+/// Largest axis sum S of the face Courant numbers of an interface cell for which C stays in [0,1]
+/// (the proof is in the file header). A constant of the method, not a setting.
+inline constexpr double kWyCourantSumMax = 0.5;
+
+/// The two Courant numbers of a colour step, both maxima.
+struct WyCourant {
+  double face = 0.0;  ///< the largest |a| of a single face
+  double sum = 0.0;   ///< the largest S = sum_axes max(|a_lo|, |a_hi|) of an interface-band cell
+
+  /// Take one band cell in, given the larger |a| of its two faces on each axis.
+  KOKKOS_INLINE_FUNCTION void addCell(double ax, double ay, double az) {
+    face = Kokkos::fmax(Kokkos::fmax(Kokkos::fmax(face, ax), ay), az);
+    sum = Kokkos::fmax(sum, ax + ay + az);
+  }
+};
+
+/// Max reducer over `WyCourant`. ONE reduction result, on purpose: a `parallel_reduce` with two
+/// results goes through Kokkos' combined reducer, which adds a fence per launch.
+struct WyCourantMax {
+  using reducer = WyCourantMax;
+  using value_type = WyCourant;
+  using result_view_type = Kokkos::View<value_type, Kokkos::HostSpace, Kokkos::MemoryUnmanaged>;
+
+  KOKKOS_INLINE_FUNCTION explicit WyCourantMax(value_type& v) : value_(&v) {}
+  KOKKOS_INLINE_FUNCTION void join(value_type& dst, const value_type& src) const {
+    dst.face = Kokkos::fmax(dst.face, src.face);
+    dst.sum = Kokkos::fmax(dst.sum, src.sum);
+  }
+  KOKKOS_INLINE_FUNCTION void init(value_type& v) const { v = value_type{}; }
+  KOKKOS_INLINE_FUNCTION value_type& reference() const { return *value_; }
+  KOKKOS_INLINE_FUNCTION result_view_type view() const { return result_view_type(value_); }
+  KOKKOS_INLINE_FUNCTION bool references_scalar() const { return true; }
+
+ private:
+  value_type* value_;
+};
 
 /// The six permutations of (x, y, z), cycled by step index so no direction is systematically
 /// favoured (`perm[step % 6]`).
@@ -551,8 +602,8 @@ class WyAdvector {
   // ---- hooks -------------------------------------------------------------------------------
   /// Refresh EVERY ghost layer of the given cell field (MPI exchange + domain BC fill). Required.
   std::function<void(SField)> exchange;
-  /// All-reduce max across ranks; identity when unset (single block).
-  std::function<double(double)> globalMax;
+  /// All-reduce max (of both members) across ranks; identity when unset (single block).
+  std::function<WyCourant(WyCourant)> globalMax;
 
   // ---- rung V-BC (WO-R) hooks ----------------------------------------------------------------
   /// Install the OUT-OF-DOMAIN mask (`vof/colour_bc.hpp::buildOutsideMask`): 1 on every ghost cell
@@ -645,9 +696,9 @@ class WyAdvector {
   /// Compaction of the reconstruction pass onto the mixed cells. Pure optimization — switching it
   /// off must reproduce the same field bit for bit (gated in `tests/kokkos/test_vof_advect.cpp`).
   bool useWorklist = true;
-  /// Abort threshold on max |uf| dt / h. Defaults to **Weymouth's proven 3D boundedness bound**
-  /// 1/(2(N-1)) = 0.25 (thesis eq. A.33); the familiar 0.5 is the 2D value. Raise it only
-  /// deliberately (2D work, or probing the gap) — see the file header.
+  /// Abort threshold on max |uf| dt / h of a single face. The default 0.25 is the sharp per-face
+  /// bound in 2-D; in 3-D that bound is 1/6, and what guards it is the limit `kWyCourantSumMax` on
+  /// the axis sum, which holds whatever is set here — see the file header.
   double cflLimit = 0.25;
   /// Take the CFL over INTERFACE-ADJACENT cells only (mixed cells and their face neighbours)
   /// instead of over every owned face — see `maxCourantInterface()`. Default OFF so the V1
@@ -673,14 +724,11 @@ class WyAdvector {
   }
 
   /// One Weymouth-Yue step: freeze the dilation flag, then three sweeps in the permutation
-  /// selected by `step`. Throws if the CFL cap is violated.
+  /// selected by `step`. Throws if one of the two Courant limits is violated.
   void advect(double dt, long step) {
     requireExchange();
+    checkCourant(dt);
     const double dth = dt / h_;
-    const double cflLocal =
-        interfaceLocalCfl ? (hasGeom_ ? maxCourantInterfaceCut(dth) : maxCourantInterface(dth))
-                          : maxCourant(dth);
-    enforceCfl(globalMax ? globalMax(cflLocal) : cflLocal, dt);
 
     // (1) THE dilation flag: frozen ONCE from C^n, used unchanged by all three sweeps.
     freezeDilationFlag();
@@ -734,37 +782,45 @@ class WyAdvector {
   /// changes `advect()`.
   SField faceFlux() const { return flux_; }
 
-  /// The interface-local (or global) Courant number for this dt, all-reduced, with the
-  /// Weymouth-Yue boundedness cap enforced exactly as `advect()` enforces it — `lastCfl_` is set
-  /// the same way, so a WO-K step reports the same number a WO-J step would.
-  ///
-  /// The cap itself is `enforceCfl`, shared with `advect()` and the block container's batched step
-  /// (host code only; the kernels are untouched).
-  double checkCourant(double dt) {
+  /// The Courant numbers of this dt, all-reduced, with both limits enforced: the check at the head
+  /// of `advect()`, which the momentum-consistent and the energy step call on its own.
+  void checkCourant(double dt) {
     const double dth = dt / h_;
-    const double cflLocal =
-        interfaceLocalCfl ? (hasGeom_ ? maxCourantInterfaceCut(dth) : maxCourantInterface(dth))
-                          : maxCourant(dth);
-    const double cfl = globalMax ? globalMax(cflLocal) : cflLocal;
-    enforceCfl(cfl, dt);
-    return cfl;
+    const WyCourant loc = interfaceLocalCfl ? maxCourantInterfaceAuto(dth) : maxCourant(dth);
+    enforceCfl(globalMax ? globalMax(loc) : loc, dt);
   }
 
-  /// Record `cfl` as this step's Courant number and enforce the Weymouth-Yue cap -- the one guard
-  /// `advect()`, `checkCourant()` and the block container's batched step (which measures the
-  /// Courant numbers of all its blocks in one launch, `vof/block_batch.hpp`) share.
-  /// Weymouth's bound is INCLUSIVE (thesis eq. A.33: |a| <= 1/(2(N-1))), so a step exactly at
-  /// `cflLimit` is admissible and only a strictly larger one aborts. NaN propagates to an abort.
-  void enforceCfl(double cfl, double dt) {
-    lastCfl_ = cfl;
-    if (!(cfl <= cflLimit)) {
+  /// Record the face maximum as this step's Courant number (`lastCfl()`) and enforce the two
+  /// limits -- the one guard `checkCourant()` and the block container's batched step (which
+  /// measures the Courant numbers of all its blocks in one launch, `vof/block_batch.hpp`) share.
+  /// Both limits are INCLUSIVE (the proof holds at S = 1/2): only a strictly larger value aborts.
+  /// NaN propagates to an abort. Drivers that retry at a smaller dt recognize both messages by the
+  /// words "Weymouth-Yue boundedness cap".
+  void enforceCfl(const WyCourant& cfl, double dt) {
+    lastCfl_ = cfl.face;
+    if (!(cfl.face <= cflLimit)) {
       char msg[256];
       std::snprintf(msg, sizeof(msg),
                     "peclet::flow::vof::WyAdvector: CFL = max|uf| dt/h = %.6g exceeds the "
                     "Weymouth-Yue boundedness cap %.6g (dt = %.6g, h = %.6g) - reduce dt",
-                    cfl, cflLimit, dt, h_);
+                    cfl.face, cflLimit, dt, h_);
       throw std::runtime_error(msg);
     }
+    if (!(cfl.sum <= kWyCourantSumMax))
+      throw std::runtime_error(courantSumMessage(cfl.sum, dt));
+  }
+
+  /// The refusal of a step whose axis sum `sum` exceeds `kWyCourantSumMax`, with the dt that
+  /// satisfies it (in the unit of `dt`).
+  static std::string courantSumMessage(double sum, double dt) {
+    char msg[384];
+    std::snprintf(msg, sizeof(msg),
+                  "peclet::flow::vof::WyAdvector: the axis sum S = sum_a max(|u_lo|,|u_hi|) dt/h_a "
+                  "= %.6g in an interface cell exceeds the Weymouth-Yue boundedness cap %.6g "
+                  "(dt = %.6g) - reduce dt to at most %.6g, a factor %.4g (set_vof_cfl_limit does "
+                  "not lift this limit)",
+                  sum, kWyCourantSumMax, dt, dt * kWyCourantSumMax / sum, kWyCourantSumMax / sum);
+    return msg;
   }
 
   /// Bookkeeping of a step the block container ran on this advector's views in its batched launches
@@ -824,35 +880,51 @@ class WyAdvector {
     return dg;
   }
 
-  /// Max |uf| dt / h over this block's owned faces (the `+` face of every inner cell; the `-` face
-  /// of the first inner cell is a neighbour's owned face, so a global max covers every face once).
-  double maxCourant(double dth) const {
+  /// `face`: max |uf| dt / h over this block's owned faces (the `+` face of every inner cell; the
+  /// `-` face of the first inner cell is a neighbour's owned face, so a global max covers every
+  /// face once). `sum`: over the interface band only, as in `maxCourantInterface()`.
+  WyCourant maxCourant(double dth) const {
     const I3 e = e_, n = n_;
     const int g = g_;
-    SField u = uf_, v = vf_, w = wf_;
-    double m = 0.0;
+    const long sx = 1, sy = e_.x, sz = static_cast<long>(e_.x) * e_.y;
+    SField c = c_, u = uf_, v = vf_, w = wf_;
+    const double weps = wispEps;
+    WyCourant m;
     Kokkos::parallel_reduce(
         "vof::wy::cfl", MDRange3<SExec>(SExec(), {g, g, g}, {g + n.x, g + n.y, g + n.z}),
-        KOKKOS_LAMBDA(int x, int y, int z, double& acc) {
+        KOKKOS_LAMBDA(int x, int y, int z, WyCourant& acc) {
           const long i = L3(x, y, z, e);
-          acc = Kokkos::fmax(acc, Kokkos::fabs(u(i)));
-          acc = Kokkos::fmax(acc, Kokkos::fabs(v(i)));
-          acc = Kokkos::fmax(acc, Kokkos::fabs(w(i)));
+          acc.face = Kokkos::fmax(acc.face, Kokkos::fabs(u(i)));
+          acc.face = Kokkos::fmax(acc.face, Kokkos::fabs(v(i)));
+          acc.face = Kokkos::fmax(acc.face, Kokkos::fabs(w(i)));
+          const double ci = c(i);
+          const bool band = wyIsMixed(ci, weps) || wyColourJump(c(i - sx), ci, weps) ||
+                            wyColourJump(c(i + sx), ci, weps) ||
+                            wyColourJump(c(i - sy), ci, weps) ||
+                            wyColourJump(c(i + sy), ci, weps) ||
+                            wyColourJump(c(i - sz), ci, weps) || wyColourJump(c(i + sz), ci, weps);
+          if (band)
+            acc.sum = Kokkos::fmax(acc.sum,
+                                   Kokkos::fmax(Kokkos::fabs(u(i)), Kokkos::fabs(u(i - sx))) +
+                                       Kokkos::fmax(Kokkos::fabs(v(i)), Kokkos::fabs(v(i - sy))) +
+                                       Kokkos::fmax(Kokkos::fabs(w(i)), Kokkos::fabs(w(i - sz))));
         },
-        Kokkos::Max<double>(m));
+        WyCourantMax(m));
     Kokkos::fence();
-    return m * dth;
+    return WyCourant{m.face * dth, m.sum * dth};
   }
 
-  /// Max |uf| dt/h over the faces of INTERFACE-ADJACENT cells only. A cell is interface-adjacent
+  /// Max |uf| dt/h over the faces of INTERFACE-ADJACENT cells only (`face`), and the largest axis
+  /// sum S of those cells (`sum`). A cell is interface-adjacent
   /// when its colour is not locally constant: it is mixed (`wyIsMixed` — the same predicate the V1
   /// worklist compacts on), or one of its six face neighbours carries a different colour.
   ///
-  /// Why not the global max (`maxCourant`). Weymouth's bound is a bound on each individual FLUX,
-  /// and a flux only has something to bound where boundedness can be lost. A cell whose whole 1D
-  /// neighbourhood is full (or empty) is EXACTLY stationary in floating point whatever its face
-  /// Courant numbers are — the algebraic flux branch and the dilation term cancel bit for bit (see
-  /// the file header) — so its faces cannot make it leave [0,1] and are irrelevant to the proof.
+  /// Why not the global max (`maxCourant`). In a sweep, a cell whose whole 1D neighbourhood is full
+  /// (or empty) is EXACTLY stationary in floating point whatever its face Courant numbers are — the
+  /// algebraic flux branch and the dilation term cancel bit for bit (see the file header). Over the
+  /// three sweeps of a step the same holds for a cell whose 26 neighbours carry its own pure
+  /// colour. What remains is a pure cell outside the band with liquid (or gas) at an edge or corner
+  /// neighbour: safe for S <= 1, not proved beyond that in 3-D (file header, "NOT proved").
   /// Measured in V1: on Zalesak the domain-corner faces run at 0.314 while the interface never
   /// exceeds 0.157, so a global max throttles the step by 2x for nothing (`VOF_PLAN.md` §6).
   ///
@@ -866,16 +938,16 @@ class WyAdvector {
   /// under the global max the caller applies. Returns 0 for a uniform colour field (no interface,
   /// no constraint). Reads C at ±1, so the colour ghosts must be valid on entry (`advect()`
   /// requires that anyway).
-  double maxCourantInterface(double dth) const {
+  WyCourant maxCourantInterface(double dth) const {
     const I3 e = e_, n = n_;
     const int g = g_;
     const long sx = 1, sy = e_.x, sz = static_cast<long>(e_.x) * e_.y;
     SField c = c_, u = uf_, v = vf_, w = wf_;
     const double weps = wispEps;
-    double m = 0.0;
+    WyCourant m;
     Kokkos::parallel_reduce(
         "vof::wy::cfl_interface", MDRange3<SExec>(SExec(), {g, g, g}, {g + n.x, g + n.y, g + n.z}),
-        KOKKOS_LAMBDA(int x, int y, int z, double& acc) {
+        KOKKOS_LAMBDA(int x, int y, int z, WyCourant& acc) {
           const long i = L3(x, y, z, e);
           const double ci = c(i);
           const bool band = wyIsMixed(ci, weps) || wyColourJump(c(i - sx), ci, weps) ||
@@ -885,24 +957,20 @@ class WyAdvector {
                             wyColourJump(c(i - sz), ci, weps) || wyColourJump(c(i + sz), ci, weps);
           if (!band)
             return;
-          acc = Kokkos::fmax(acc, Kokkos::fabs(u(i)));
-          acc = Kokkos::fmax(acc, Kokkos::fabs(u(i - sx)));
-          acc = Kokkos::fmax(acc, Kokkos::fabs(v(i)));
-          acc = Kokkos::fmax(acc, Kokkos::fabs(v(i - sy)));
-          acc = Kokkos::fmax(acc, Kokkos::fabs(w(i)));
-          acc = Kokkos::fmax(acc, Kokkos::fabs(w(i - sz)));
+          acc.addCell(Kokkos::fmax(Kokkos::fabs(u(i)), Kokkos::fabs(u(i - sx))),
+                      Kokkos::fmax(Kokkos::fabs(v(i)), Kokkos::fabs(v(i - sy))),
+                      Kokkos::fmax(Kokkos::fabs(w(i)), Kokkos::fabs(w(i - sz))));
         },
-        Kokkos::Max<double>(m));
+        WyCourantMax(m));
     SExec().fence("vof::wy::cfl_interface");  // S4: instance, not global
-    // Max's identity is -inf; an empty band (a uniform colour field) means no constraint, not an
-    // unconstrained step. Clamp so the reported CFL is a number and the cap test is meaningful.
-    return Kokkos::fmax(m, 0.0) * dth;
+    // An empty band (a uniform colour field) leaves the reducer's identity 0: no constraint.
+    return WyCourant{m.face * dth, m.sum * dth};
   }
 
   /// The interface-local Courant number for this dt/h, using the CUT-CELL rule when geometry is
   /// attached (`o_f |a_f| / max(eps_i, 0.1)`, `cutcell.hpp` rule 2) and the uncut one otherwise.
   /// This is what `advect()` gates on, so a caller sizing dt sees the same number.
-  double maxCourantInterfaceAuto(double dth) const {
+  WyCourant maxCourantInterfaceAuto(double dth) const {
     return hasGeom_ ? maxCourantInterfaceCut(dth) : maxCourantInterface(dth);
   }
 
@@ -1246,21 +1314,22 @@ class WyAdvector {
     clippedSigned_ += sgn;
   }
 
-  /// Rule 2: the interface-local Courant number in cut cells is `o_f |a_f| / max(eps_i, 0.1)`.
+  /// Rule 2: the interface-local Courant number in cut cells is `o_f |a_f| / max(eps_i, 0.1)`; the
+  /// axis sum adds the same number up (applied there without a proof, see the file header).
   /// Same interface band predicate as `maxCourantInterface` (a colour DIFFERENCE, not merely
   /// "mixed"), and solid cells are outside it by construction.
-  double maxCourantInterfaceCut(double dth) const {
+  WyCourant maxCourantInterfaceCut(double dth) const {
     const I3 e = e_, n = n_;
     const int g = g_;
     const long sx = 1, sy = e_.x, sz = static_cast<long>(e_.x) * e_.y;
     SField c = c_, u = uf_, v = vf_, w = wf_, ox = of_[0], oy = of_[1], oz = of_[2], ep = eps_;
     UCField kd = kind_;
     const double weps = wispEps;
-    double m = 0.0;
+    WyCourant m;
     Kokkos::parallel_reduce(
         "vof::wy::cfl_interface_cut",
         MDRange3<SExec>(SExec(), {g, g, g}, {g + n.x, g + n.y, g + n.z}),
-        KOKKOS_LAMBDA(int x, int y, int z, double& acc) {
+        KOKKOS_LAMBDA(int x, int y, int z, WyCourant& acc) {
           const long i = L3(x, y, z, e);
           if (kd(i) == kVofSolid)
             return;
@@ -1273,16 +1342,16 @@ class WyAdvector {
           if (!band)
             return;
           const double ei = ep(i);
-          acc = Kokkos::fmax(acc, vofCutCourant(ox(i), u(i) * dth, ei));
-          acc = Kokkos::fmax(acc, vofCutCourant(ox(i - sx), u(i - sx) * dth, ei));
-          acc = Kokkos::fmax(acc, vofCutCourant(oy(i), v(i) * dth, ei));
-          acc = Kokkos::fmax(acc, vofCutCourant(oy(i - sy), v(i - sy) * dth, ei));
-          acc = Kokkos::fmax(acc, vofCutCourant(oz(i), w(i) * dth, ei));
-          acc = Kokkos::fmax(acc, vofCutCourant(oz(i - sz), w(i - sz) * dth, ei));
+          acc.addCell(Kokkos::fmax(vofCutCourant(ox(i), u(i) * dth, ei),
+                                   vofCutCourant(ox(i - sx), u(i - sx) * dth, ei)),
+                      Kokkos::fmax(vofCutCourant(oy(i), v(i) * dth, ei),
+                                   vofCutCourant(oy(i - sy), v(i - sy) * dth, ei)),
+                      Kokkos::fmax(vofCutCourant(oz(i), w(i) * dth, ei),
+                                   vofCutCourant(oz(i - sz), w(i - sz) * dth, ei)));
         },
-        Kokkos::Max<double>(m));
+        WyCourantMax(m));
     Kokkos::fence();
-    return Kokkos::fmax(m, 0.0);
+    return m;
   }
 
   /// One pass of the neutral solid-band fill. Writes solid cells at ghost depth <= 3-k, reading

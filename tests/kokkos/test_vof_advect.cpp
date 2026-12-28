@@ -10,9 +10,11 @@
 //   D  LeVeque deformation   : 3D deformation field with time reversal (T = 3) at 32^3 and 64^3
 //                              (128^3 opt-in, PECLET_VOF_LEVEQUE_128=1); volume drift vs the
 //                              measured discrete face divergence
-//   E  CFL guard             : a step at CFL >= 0.5 aborts with a clear error
+//   E  CFL guard             : a step above the face cap aborts with a clear error
 //   F  worklist neutrality   : compaction on/off is bitwise identical
 //   G  the dilation trap     : recomputing H(C-1/2) between sweeps, measured (diagnostic only)
+//   H  the axis-sum limit    : S <= 1/2 keeps C in [0,1] after every sweep; a step above it is
+//                              refused although every face obeys the cap 0.25
 //
 // The velocity fields are built so that the DISCRETE face divergence, not merely the analytic one,
 // vanishes: uniform and solid-body rotation are exactly zero bitwise, and the LeVeque field is
@@ -25,6 +27,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <Kokkos_Core.hpp>
+#include <random>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -187,14 +190,14 @@ void gateZalesak() {
   // domain corner (r ~ 0.5): the step count is set by the corner, not by the interface, so this
   // run takes ~3x the steps a solver limiting dt at the interface would. PECLET_VOF_ZALESAK_STEPS
   // exposes that (the minimum admissible count here is 629).
-  // At the published 1000-step setup the GLOBAL max CFL is 0.314 (corner), above the default 3D
-  // cap of 0.25, while every cell the interface ever visits stays at CFL <= 0.157. Weymouth's
-  // bound is a per-flux statement, so the run is admissible and the global guard is merely a
-  // conservative proxy; raise the cap here deliberately rather than shrinking dt, which would
-  // break comparability with the published L1 values.
-  // (Follow-up noted in VOF_PLAN.md: at V2 the solver's dt limiter should measure the CFL over
-  // interface-adjacent cells, not the whole domain, or quiescent far-field corners will throttle
-  // the step for nothing.)
+  // At the published 1000-step setup the GLOBAL max CFL is 0.314 (corner), above the default face
+  // cap of 0.25, while the cells the interface visits stay below it. Only cells at the interface
+  // can leave [0,1], so the run is admissible and the global guard is merely a conservative
+  // proxy (the limit on the axis sum is measured at the interface only); raise the cap here
+  // deliberately rather than shrinking dt, which would break comparability with the published L1
+  // values. (Follow-up noted in VOF_PLAN.md: at V2 the solver's dt limiter should measure the CFL
+  // over interface-adjacent cells, not the whole domain, or quiescent far-field corners will
+  // throttle the step for nothing.)
   cs.adv.cflLimit = 0.5;
   long steps = 1000;
   if (const char* v = std::getenv("PECLET_VOF_ZALESAK_STEPS"); v && std::atol(v) > 0)
@@ -244,7 +247,7 @@ void gateZalesakBand() {
     vofscene::initZalesak(cs.c(), cs.blk, h, 0.5, 0.75, 0.15, 0.025, 0.85);
     cs.adv.syncGhosts();
     const auto d0 = cs.adv.diagnostics();
-    cs.adv.cflLimit = 0.5;            // as in gate C: the corner faces run above the 3D bound
+    cs.adv.cflLimit = 0.5;            // as in gate C: the corner faces run above the face cap
     cs.adv.interfaceLocalCfl = true;  // the solver's setting
     cs.adv.wispEps = (k == 0) ? 0.0 : 1e-8;
     vofscene::fillRotation(cs.adv, cs.blk, h, 0.5, 0.5, omega);
@@ -334,9 +337,8 @@ void gateLeVeque() {
   std::printf("\n=== D  LeVeque 3D deformation with time reversal (T = 3)\n");
   const double T = 3.0;
   // Step count from a target CFL (max|u| = 2 for this field), so the resolutions are compared at
-  // the SAME Courant number. Default 0.24 respects Weymouth's own 3D boundedness bound
-  // 1/(2(N-1)) = 1/4 (thesis eq. A.33); PECLET_VOF_LEVEQUE_CFL raises it to probe the gap between
-  // that bound and the community-standard 0.5 cap.
+  // the SAME Courant number. Default 0.24 stays below the default face cap 0.25;
+  // PECLET_VOF_LEVEQUE_CFL changes it (above 0.25 the cap refuses the step).
   double cfl = 0.24;
   if (const char* v = std::getenv("PECLET_VOF_LEVEQUE_CFL"); v && std::atof(v) > 0.0)
     cfl = std::atof(v);
@@ -376,15 +378,14 @@ void gateCfl() {
   cs.adv.syncGhosts();
   vofscene::fillUniform(cs.adv, cs.blk, 1.0, 0.0, 0.0);
 
-  // The DEFAULT must be Weymouth's proven 3D bound 1/(2(N-1)) = 0.25 (thesis eq. A.33), not the
-  // 2D value 0.5 that the literature quotes without qualification. Pinned here so a future edit
-  // cannot silently widen the boundedness margin.
+  // The DEFAULT face cap, pinned here so a future edit cannot silently widen it. The flow is along
+  // one axis, so the axis sum equals the face value and its limit 1/2 is not reached (gate H).
   CHECK(cs.adv.cflLimit == 0.25);
 
   bool threw = false;
   std::string what;
   try {
-    cs.adv.advect(0.26 * (1.0 / 16), 0);  // past the 3D bound -> must abort
+    cs.adv.advect(0.26 * (1.0 / 16), 0);  // past the default cap -> must abort
   } catch (const std::runtime_error& ex) {
     threw = true;
     what = ex.what();
@@ -393,7 +394,7 @@ void gateCfl() {
   CHECK(threw);
   CHECK(what.find("CFL") != std::string::npos);
 
-  // Weymouth's bound is inclusive, so exactly 0.25 must RUN — this is the CFL every physics
+  // The cap is inclusive, so exactly 0.25 must RUN — this is the CFL every physics
   // gate above is deliberately run at.
   threw = false;
   try {
@@ -404,7 +405,7 @@ void gateCfl() {
   std::printf("  CFL = 0.25 (at the bound): %s\n", threw ? "THREW (wrong)" : "ran");
   CHECK(!threw);
 
-  // The cap is deliberately raisable (2D work / probing the gap): the guard must track it.
+  // The cap is deliberately raisable: the guard must track it.
   cs.adv.cflLimit = 0.5;
   threw = false;
   try {
@@ -474,6 +475,204 @@ void gateDilationTrap() {
   CHECK(drift[1] > 1e3 * drift[0]);  // the trap must be loud here, so it stays documented
 }
 
+// ===================================================================== gate H: the axis-sum limit
+//
+// S(cell) = sum over the axes of max(|a_lo|, |a_hi|). S <= 1/2 in every cell keeps C in [0,1] after
+// EVERY sweep (proof: vof/advect_wy.hpp); per face that is 1/4 in 2-D and 1/6 in 3-D. The fields
+// below live on a periodic 4^3 block with h = dt = 1, so the face velocities ARE the Courant
+// numbers.
+constexpr int kHN = 4;
+
+struct TinyField {
+  double c[kHN * kHN * kHN];     ///< colour
+  double a[3][kHN * kHN * kHN];  ///< Courant number of the + face of each cell
+};
+
+int tinyIndex(int x, int y, int z) {
+  const auto w = [](int i) { return ((i % kHN) + kHN) % kHN; };
+  return w(x) + kHN * (w(y) + kHN * w(z));
+}
+
+/// The largest S over all cells.
+double tinySum(const TinyField& f) {
+  double s = 0.0;
+  for (int z = 0; z < kHN; ++z)
+    for (int y = 0; y < kHN; ++y)
+      for (int x = 0; x < kHN; ++x) {
+        const int i = tinyIndex(x, y, z);
+        s = std::fmax(
+            s, std::fmax(std::fabs(f.a[0][i]), std::fabs(f.a[0][tinyIndex(x - 1, y, z)])) +
+                   std::fmax(std::fabs(f.a[1][i]), std::fabs(f.a[1][tinyIndex(x, y - 1, z)])) +
+                   std::fmax(std::fabs(f.a[2][i]), std::fabs(f.a[2][tinyIndex(x, y, z - 1)])));
+      }
+  return s;
+}
+
+/// The directed worst case: |a| = A on every face, half-full cell P on top of a full layer. In P
+/// the y sweep carries gas out and liquid in, the x sweep brings liquid in through BOTH faces, and
+/// only the z sweep takes liquid out; with the order y, x, z (step 5) C = 1/2 + 3 A after the
+/// second sweep. `gas` swaps the phases, so that C = 1/2 - 3 A.
+TinyField directedField(double A, bool gas) {
+  TinyField f;
+  for (int z = 0; z < kHN; ++z)
+    for (int y = 0; y < kHN; ++y)
+      for (int x = 0; x < kHN; ++x) {
+        const int i = tinyIndex(x, y, z);
+        const double s = ((x + z) % 2 == 0) ? -1.0 : 1.0;
+        f.a[0][i] = A * s;
+        f.a[1][i] = A;
+        f.a[2][i] = -A * s;
+        f.c[i] = (y <= 1) != gas ? 1.0 : 0.0;
+      }
+  // P has inflow on both x faces; its flag must be 0 (liquid case) or 1 (gas case)
+  f.c[tinyIndex(1, 1, 1)] = gas ? 0.5 + 1e-12 : 0.5;
+  return f;
+}
+
+/// Add a random discrete curl (exactly divergence-free) of size `amp` and a random colour change of
+/// size `amp`, then scale the velocities to max S = `sum`.
+void perturbField(TinyField& f, double amp, double sum, std::mt19937_64& rng) {
+  std::uniform_real_distribution<double> un(-1.0, 1.0);
+  double psi[3][kHN * kHN * kHN];
+  for (auto& p : psi)
+    for (double& v : p)
+      v = amp * un(rng);
+  const double mean[3] = {amp * un(rng), amp * un(rng), amp * un(rng)};
+  for (int z = 0; z < kHN; ++z)
+    for (int y = 0; y < kHN; ++y)
+      for (int x = 0; x < kHN; ++x) {
+        const int i = tinyIndex(x, y, z);
+        const int xm = tinyIndex(x - 1, y, z), ym = tinyIndex(x, y - 1, z),
+                  zm = tinyIndex(x, y, z - 1);
+        f.a[0][i] += (psi[2][i] - psi[2][ym]) - (psi[1][i] - psi[1][zm]) + mean[0];
+        f.a[1][i] += (psi[0][i] - psi[0][zm]) - (psi[2][i] - psi[2][xm]) + mean[1];
+        f.a[2][i] += (psi[1][i] - psi[1][xm]) - (psi[0][i] - psi[0][ym]) + mean[2];
+        f.c[i] = std::fmin(1.0, std::fmax(0.0, f.c[i] + amp * un(rng)));
+      }
+  const double scale = sum / tinySum(f);
+  for (auto& a : f.a)
+    for (double& v : a)
+      v *= scale;
+}
+
+/// Put `f` on the block of `cs`, ghosts included.
+void loadField(Case& cs, const TinyField& f) {
+  const SField dst[4] = {cs.adv.colour(), cs.adv.faceU(), cs.adv.faceV(), cs.adv.faceW()};
+  const double* src[4] = {f.c, f.a[0], f.a[1], f.a[2]};
+  const I3 e = cs.e();
+  const int g = cs.g();
+  for (int q = 0; q < 4; ++q) {
+    auto h = Kokkos::create_mirror_view(dst[q]);
+    for (int z = 0; z < e.z; ++z)
+      for (int y = 0; y < e.y; ++y)
+        for (int x = 0; x < e.x; ++x)
+          h(peclet::flow::L3(x, y, z, e)) = src[q][tinyIndex(x - g, y - g, z - g)];
+    Kokkos::deep_copy(dst[q], h);
+  }
+}
+
+/// The largest excursion of C out of [0,1] after ANY of the three sweeps. Drives the sweeps the way
+/// `advect()` does, without its Courant check, so that a field above the limit can be measured.
+double sweepExcursion(Case& cs, long step) {
+  WyAdvector& w = cs.adv;
+  double worst = 0.0;
+  w.freezeDilationFlag();
+  for (int s = 0; s < 3; ++s) {
+    const int d = peclet::flow::vof::kWySweepPerm[step % 6][s];
+    w.reconstruct();
+    w.computeFluxes(d, 1.0);
+    w.applySweep(d, 1.0);
+    w.exchange(w.colour());
+    const auto dg = w.diagnostics();
+    worst = std::fmax(worst, std::fmax(dg.maxC - 1.0, -dg.minC));
+  }
+  return worst;
+}
+
+/// The message `advect(1, step)` throws, or an empty string when the step runs.
+std::string refusal(Case& cs, long step) {
+  try {
+    cs.adv.advect(1.0, step);
+  } catch (const std::runtime_error& ex) {
+    return ex.what();
+  }
+  return {};
+}
+
+/// Worst excursion after any sweep over `n` perturbed directed fields at max S = `sum`, each in a
+/// random sweep order; the perturbation runs from 1e-5 (near the worst case) to 3 (random).
+double searchExcursion(Case& cs, double sum, int n, unsigned seed) {
+  std::mt19937_64 rng(seed);
+  std::uniform_real_distribution<double> un(0.0, 1.0);
+  double worst = 0.0;
+  for (int k = 0; k < n; ++k) {
+    TinyField f = directedField(1.0 / 6.0, un(rng) < 0.5);
+    perturbField(f, std::pow(10.0, -5.0 + 5.5 * un(rng)), sum, rng);
+    loadField(cs, f);
+    worst = std::fmax(worst, sweepExcursion(cs, un(rng) < 0.5 ? 5 : static_cast<long>(rng() % 6)));
+  }
+  return worst;
+}
+
+void gateAxisSum() {
+  std::printf("\n=== H  the axis-sum limit S <= 1/2\n");
+  constexpr double kRound = 1e-12;  // round-off of the plane volumes: 4e-13 was measured
+  Case cs;
+  cs.setup(kHN, kHN, kHN, 1.0);
+  for (int mode = 0; mode < 2; ++mode) {  // both ways of measuring the face Courant number
+    cs.adv.interfaceLocalCfl = (mode == 1);
+    // every face at the default cap 0.25, S = 0.75: refused, before anything moves
+    loadField(cs, directedField(0.25, false));
+    SField before = vofscene::copyOf(cs.c(), "h_before");
+    const std::string msg = refusal(cs, 5);
+    std::printf("  |a| = 0.25 on every face, band-local %d: %s\n", mode,
+                msg.empty() ? "NO THROW" : msg.c_str());
+    CHECK(msg.find("Weymouth-Yue boundedness cap") != std::string::npos);
+    CHECK(msg.find("axis sum") != std::string::npos);
+    CHECK(msg.find("= 0.75 ") != std::string::npos);
+    CHECK(msg.find("at most 0.666667") != std::string::npos);  // dt = 1 -> 0.5 / 0.75
+    CHECK(vofscene::lInfDiff(cs.c(), before, cs.e(), cs.n(), cs.g()) == 0.0);
+    cs.adv.cflLimit = 0.45;  // raising the face cap does not lift the limit on the sum
+    CHECK(!refusal(cs, 5).empty());
+    cs.adv.cflLimit = 0.25;
+    // just below 1/2 the same field runs, in every sweep order
+    for (long step = 0; step < 6; ++step)
+      for (const bool gas : {false, true}) {
+        loadField(cs, directedField((0.5 - 1e-12) / 3.0, gas));
+        CHECK(refusal(cs, step).empty());
+        const auto d = cs.adv.diagnostics();
+        CHECK(d.minC >= -kRound && d.maxC <= 1.0 + kRound);
+      }
+    // no interface, no limit: a uniform colour runs at any axis sum the face cap admits
+    TinyField full = directedField(0.25, false);
+    for (double& c : full.c)
+      c = 1.0;
+    loadField(cs, full);
+    CHECK(refusal(cs, 0).empty());
+  }
+
+  // What the limit prevents: the refused field reaches C = 1/2 + 3 A = 1.25 (-0.25 mirrored).
+  double above[2], at[2];
+  for (int gas = 0; gas < 2; ++gas) {
+    loadField(cs, directedField(0.25, gas != 0));
+    above[gas] = sweepExcursion(cs, 5);
+    loadField(cs, directedField(1.0 / 6.0, gas != 0));
+    at[gas] = sweepExcursion(cs, 5);
+  }
+  std::printf(
+      "  directed field, C out of [0,1] after a sweep: S = 0.75 %.6f / %.6f, S = 0.5 %.1e / %.1e\n",
+      above[0], above[1], at[0], at[1]);
+  CHECK(std::fabs(above[0] - 0.25) < 1e-9 && std::fabs(above[1] - 0.25) < 1e-9);
+  CHECK(at[0] < kRound && at[1] < kRound);
+
+  // The search around it. The run at S = 0.52 shows that the search can find a violation.
+  const double in = searchExcursion(cs, 0.5, 1500, 7u), out = searchExcursion(cs, 0.52, 300, 7u);
+  std::printf("  search, worst excursion: S = 0.5 %.2e (1500 fields), S = 0.52 %.2e (300 fields)\n",
+              in, out);
+  CHECK(in < kRound);
+  CHECK(out > 1e-2);
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -489,6 +688,7 @@ int main(int argc, char** argv) {
     gateCfl();
     gateWorklist();
     gateDilationTrap();
+    gateAxisSum();
     std::printf("\n%s (%d failure%s)\n", failures ? "FAILED" : "PASSED", failures,
                 failures == 1 ? "" : "s");
   }

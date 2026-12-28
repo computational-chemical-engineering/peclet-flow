@@ -1262,16 +1262,16 @@ class Solver:
         """
         Advance the solver one time step (semi-implicit: diffusion + projection). Raises until a time step was given (set_dt).
 
-        ATOMIC across the two explicit two-phase stability caps: the Weymouth-Yue boundedness cap and the Brackbill capillary limit are evaluated at the HEAD of the call, so a rejected dt leaves every field bitwise as it was and a retry at a smaller dt is exact. (Before 2026-09-04 the momentum half had already advanced by the rejected dt, so catch-and-halve desynchronised colour and momentum.) The WY pre-check reads the field the call starts from; where the projection itself accelerates the field inside the step, use step_adaptive().
+        ATOMIC across the explicit two-phase stability caps: the two Courant limits of the colour advection (vof_step_limits()) and the Brackbill capillary limit are evaluated at the HEAD of the call, so a rejected dt leaves every field bitwise as it was and a retry at a smaller dt is exact. (Before 2026-09-04 the momentum half had already advanced by the rejected dt, so catch-and-halve desynchronised colour and momentum.) The WY pre-check reads the field the call starts from; where the projection itself accelerates the field inside the step, use step_adaptive().
         """
 
     def step_adaptive(self, cfl_target: float = 0.4, capillary_cfl: float = 0.4, dt_max: float = float('inf')) -> float:
         """
         One step at a dt re-picked from the CURRENT state; returns the dt used.
 
-        dt = min(cfl_target * cfl_dt, capillary_cfl * capillary_dt, dt_max) with both limits taken from vof_step_limits() at the moment of the call, then set_dt(dt) + step(). Needs enable_vof().
+        dt = min(cfl_target * cfl_dt, 0.95 * cfl_sum_dt, capillary_cfl * capillary_dt, dt_max) with the limits of vof_step_limits() at the call, then set_dt(dt) + step(). The second term never binds at the defaults. Needs enable_vof().
 
-        WHY: both limits are INSTANTANEOUS. Re-picking every ten steps is safe for a free bubble or a falling film and is NOT safe in a packing -- a throat jet can grow max|uf| by more than 50 %% inside ten steps (measured, examples/bubble-through-packing) and the WY cap is a hard throw; and capillary_dt itself reads the density field, so a value taken before the closures have run can be 7x too large (measured, examples/pore-scale-imbibition). This is bitwise the `dt = 0.4*min(L['cfl_dt'], L['capillary_dt']); s.set_dt(dt); s.step()` loop the gallery drivers write by hand (IEEE multiplication is monotone, so f*min(a,b) == min(f*a,f*b)). set_dt/step semantics are unchanged. cfl_target and capillary_cfl are dimensionless; dt_max and the returned dt are in the caller's time units.
+        WHY: the limits are INSTANTANEOUS. Re-picking every ten steps is safe for a free bubble or a falling film and is NOT safe in a packing -- a throat jet can grow max|uf| by more than 50 %% inside ten steps (measured, examples/bubble-through-packing) and the Courant limits are a hard throw; and capillary_dt itself reads the density field, so a value taken before the closures have run can be 7x too large (measured, examples/pore-scale-imbibition). At the defaults this is bitwise the `dt = 0.4*min(L['cfl_dt'], L['capillary_dt']); s.set_dt(dt); s.step()` loop the gallery drivers write by hand (IEEE multiplication is monotone, so f*min(a,b) == min(f*a,f*b)). set_dt/step semantics are unchanged. cfl_target and capillary_cfl are dimensionless; dt_max and the returned dt are in the caller's time units.
         """
 
     def set_velocity(self, c: int, array: Annotated[NDArray[numpy.float64], dict(order='F')]) -> None:
@@ -1442,7 +1442,7 @@ class Solver:
         """
         Enable the geometric (PLIC + Weymouth-Yue) VoF colour field 'C'. Registers 'C' as an ordinary cell field (get_field/set_field/diagnostics.field_view/closure input) and allocates the colour field's OWN g=3 working block + halo; the solver's G=2 is untouched. C is advected at the end of every step() with the just-projected face velocities (at the HEAD of step() once enable_vof_momentum is on).
 
-        WHAT IT SWITCHES ON: the exact level-0 pressure residual (diagnostics.set_pressure_exact_residual, ON; False after this call is the ablation) and the wisp guard diagnostics.set_vof_wisp_eps at 1e-8 (enable_phase_change sets it back to 0). The interface Courant number is capped at set_vof_cfl_limit (default 0.25) and step() raises past it; vof_step_limits() and step_adaptive() give the admissible dt.
+        WHAT IT SWITCHES ON: the exact level-0 pressure residual (diagnostics.set_pressure_exact_residual, ON; False after this call is the ablation) and the wisp guard diagnostics.set_vof_wisp_eps at 1e-8 (enable_phase_change sets it back to 0). step() raises past either Courant limit near the interface: set_vof_cfl_limit on a face (default 0.25), and 1/2 on the sum over the axes; vof_step_limits() and step_adaptive() give the admissible dt.
 
         WHAT IT DOES NOT SWITCH ON: surface tension (set_surface_tension), momentum-consistent transport (enable_vof_momentum), wetting (set_contact_angle*), open-boundary colour (set_vof_inflow / set_vof_backflow), the per-bubble block container (enable_vof_blocks*) and phase change (enable_phase_change) are each their own call; flow doc/vof.md lists them with their defaults and which of them compose. Without enable_vof_momentum, mass and momentum are advected by different fluxes, so a mixed cell carries a spurious interfacial momentum source of order delta-rho (Rudman 1998, Arrufat 2021): that path is valid only at MODEST density ratios for cases with motion. A high-ratio case AT REST (the hydrostatic acid test) is exact, because there is no momentum to mis-advect. COLLOCATED (SolverColocated) is supported since rung V8 (2026-09-02), ALL-FLUID only: the colour is advected by the PROJECTED face field uf_/vf_/wf_ (the field the ABC approximate projection makes exactly divergence-free, which is what Weymouth-Yue's conservation proof needs), and the CSF enters the implicit momentum predictor as the mass-adjoint face integral (doc/collocated_varrho_forces.md). An immersed solid on that grid THROWS (the cut-cell colour transport of rung V5a is staggered-only), and so does enable_vof_momentum. On the collocated grid the SPURIOUS-CURRENT number to read is the FACE field (get_uf/get_vf/get_wf): the CELL field additionally carries the approximate projection's invisible odd-even mode, which centerToFace annihilates and the projection therefore cannot remove. An IMMERSED SOLID is supported since rung V5a: the geometric fluxes are openness-weighted and the update is done in fluid-volume units, so sum eps_eff*C is conserved exactly against the projection's own openness-weighted divergence; it needs set_solid(..., cutcell_pressure=True) (the staircase operator has no face openness to weight with) and it approximates the solid-clipped flux polygon by (whole-cell PLIC slab) x (open area) — see diagnostics.vof_diagnostics()['clipped_volume'].
         """
@@ -1459,16 +1459,16 @@ class Solver:
 
     def vof_max_courant(self) -> float:
         """
-        INTERFACE-LOCAL Courant number max|uf|*dt/h over the faces of mixed cells and their face neighbours, with the current velocity and dt (all-reduce max under MPI). This — not the global max — is the number Weymouth's boundedness bound applies to: a global max over-throttles badly (measured on Zalesak: 0.314 at a quiescent domain corner while the interface never exceeded 0.157). Pick dt as dt*cfl_target/vof_max_courant(). Raises until a time step was given (set_dt).
+        INTERFACE-LOCAL Courant number max|uf|*dt/h over the faces of mixed cells and their face neighbours, with the current velocity and dt (all-reduce max under MPI). This — not the global max — is the number set_vof_cfl_limit applies to: a global max over-throttles badly (measured on Zalesak: 0.314 at a quiescent domain corner while the interface never exceeded 0.157). Pick dt as dt*cfl_target/vof_max_courant(). Raises until a time step was given (set_dt).
         """
 
     def set_vof_cfl_limit(self, value: float) -> None:
         """
-        Weymouth-Yue boundedness cap on the interface-local Courant number. Default 0.25 — the PROVEN 3D bound 1/(2(N-1)) from Weymouth's thesis eq. A.33; the widely-quoted 0.5 is the 2D value. step() throws when it is exceeded. Conservation is INDEPENDENT of boundedness (the telescoping is algebraic), so an over-CFL run loses 0<=C<=1, not volume.
+        Cap on the interface-local Courant number of a single FACE (vof_max_courant()), default 0.25; step() throws when it is exceeded. A higher cap does not lift the second, fixed limit 'courant_sum' <= 1/2 (vof_step_limits()), which keeps 0 <= C <= 1 (proof and its scope: vof/advect_wy.hpp) and means 1/4 per face in 2-D and 1/6 in 3-D for equal faces. Conservation needs neither: too large a step loses 0<=C<=1, not volume.
         """
 
     def vof_cfl_limit(self) -> float:
-        """The Weymouth-Yue boundedness cap currently in force."""
+        """The cap on the Courant number of a single face currently in force."""
 
     def advect_vof(self, dt: float) -> None:
         r"""
@@ -1680,12 +1680,12 @@ class Solver:
 
     def set_capillary_cfl(self, factor: float) -> None:
         """
-        Safety factor on the capillary limit: step() raises when dt > factor * capillary_dt(). Default 1.0 — the Brackbill formula was measured to be the boundary itself, so it carries no built-in margin. Set it huge to disable the check, the same escape hatch set_vof_cfl_limit is for the Weymouth-Yue cap.
+        Safety factor on the capillary limit: step() raises when dt > factor * capillary_dt(). Default 1.0: the Brackbill formula was measured to be the boundary itself, without margin. A huge value disables the check.
         """
 
     def vof_step_limits(self) -> dict:
         """
-        Both explicit two-phase step limits at the current state, and which one binds: the largest dt the interface-local Weymouth-Yue CFL cap admits ('cfl_dt'), the Brackbill capillary limit ('capillary_dt'), and min(cfl_dt, capillary_cfl*capillary_dt) with a 'capillary_binds' flag. At pore-scale capillary numbers the capillary limit is expected to bind first. Needs no time step, so a first dt can be picked from it: 'courant', the Courant number at the current dt, is None until one was given; the other four do not depend on dt.
+        The explicit two-phase step limits at the current state. Courant numbers near the interface, None before the first set_dt: 'courant' of a face, 'courant_sum' over the axes of a cell's larger face value. The dt they admit: 'cfl_dt' (set_vof_cfl_limit), 'cfl_sum_dt' (sum 1/2). 'capillary_dt': Brackbill. 'binding' = min(cfl_dt, cfl_sum_dt, capillary_cfl*capillary_dt), 'capillary_binds' if the last. Inf = does not apply. The limits do not depend on dt.
         """
 
     def enable_phase_change(self, rho_gas: float, rho_liquid: float, h_lv: float = 1.0) -> None:
@@ -3093,16 +3093,16 @@ class SolverColocated:
         """
         Advance the solver one time step (semi-implicit: diffusion + projection). Raises until a time step was given (set_dt).
 
-        ATOMIC across the two explicit two-phase stability caps: the Weymouth-Yue boundedness cap and the Brackbill capillary limit are evaluated at the HEAD of the call, so a rejected dt leaves every field bitwise as it was and a retry at a smaller dt is exact. (Before 2026-09-04 the momentum half had already advanced by the rejected dt, so catch-and-halve desynchronised colour and momentum.) The WY pre-check reads the field the call starts from; where the projection itself accelerates the field inside the step, use step_adaptive().
+        ATOMIC across the explicit two-phase stability caps: the two Courant limits of the colour advection (vof_step_limits()) and the Brackbill capillary limit are evaluated at the HEAD of the call, so a rejected dt leaves every field bitwise as it was and a retry at a smaller dt is exact. (Before 2026-09-04 the momentum half had already advanced by the rejected dt, so catch-and-halve desynchronised colour and momentum.) The WY pre-check reads the field the call starts from; where the projection itself accelerates the field inside the step, use step_adaptive().
         """
 
     def step_adaptive(self, cfl_target: float = 0.4, capillary_cfl: float = 0.4, dt_max: float = float('inf')) -> float:
         """
         One step at a dt re-picked from the CURRENT state; returns the dt used.
 
-        dt = min(cfl_target * cfl_dt, capillary_cfl * capillary_dt, dt_max) with both limits taken from vof_step_limits() at the moment of the call, then set_dt(dt) + step(). Needs enable_vof().
+        dt = min(cfl_target * cfl_dt, 0.95 * cfl_sum_dt, capillary_cfl * capillary_dt, dt_max) with the limits of vof_step_limits() at the call, then set_dt(dt) + step(). The second term never binds at the defaults. Needs enable_vof().
 
-        WHY: both limits are INSTANTANEOUS. Re-picking every ten steps is safe for a free bubble or a falling film and is NOT safe in a packing -- a throat jet can grow max|uf| by more than 50 %% inside ten steps (measured, examples/bubble-through-packing) and the WY cap is a hard throw; and capillary_dt itself reads the density field, so a value taken before the closures have run can be 7x too large (measured, examples/pore-scale-imbibition). This is bitwise the `dt = 0.4*min(L['cfl_dt'], L['capillary_dt']); s.set_dt(dt); s.step()` loop the gallery drivers write by hand (IEEE multiplication is monotone, so f*min(a,b) == min(f*a,f*b)). set_dt/step semantics are unchanged. cfl_target and capillary_cfl are dimensionless; dt_max and the returned dt are in the caller's time units.
+        WHY: the limits are INSTANTANEOUS. Re-picking every ten steps is safe for a free bubble or a falling film and is NOT safe in a packing -- a throat jet can grow max|uf| by more than 50 %% inside ten steps (measured, examples/bubble-through-packing) and the Courant limits are a hard throw; and capillary_dt itself reads the density field, so a value taken before the closures have run can be 7x too large (measured, examples/pore-scale-imbibition). At the defaults this is bitwise the `dt = 0.4*min(L['cfl_dt'], L['capillary_dt']); s.set_dt(dt); s.step()` loop the gallery drivers write by hand (IEEE multiplication is monotone, so f*min(a,b) == min(f*a,f*b)). set_dt/step semantics are unchanged. cfl_target and capillary_cfl are dimensionless; dt_max and the returned dt are in the caller's time units.
         """
 
     def set_velocity(self, c: int, array: Annotated[NDArray[numpy.float64], dict(order='F')]) -> None:
@@ -3273,7 +3273,7 @@ class SolverColocated:
         """
         Enable the geometric (PLIC + Weymouth-Yue) VoF colour field 'C'. Registers 'C' as an ordinary cell field (get_field/set_field/diagnostics.field_view/closure input) and allocates the colour field's OWN g=3 working block + halo; the solver's G=2 is untouched. C is advected at the end of every step() with the just-projected face velocities (at the HEAD of step() once enable_vof_momentum is on).
 
-        WHAT IT SWITCHES ON: the exact level-0 pressure residual (diagnostics.set_pressure_exact_residual, ON; False after this call is the ablation) and the wisp guard diagnostics.set_vof_wisp_eps at 1e-8 (enable_phase_change sets it back to 0). The interface Courant number is capped at set_vof_cfl_limit (default 0.25) and step() raises past it; vof_step_limits() and step_adaptive() give the admissible dt.
+        WHAT IT SWITCHES ON: the exact level-0 pressure residual (diagnostics.set_pressure_exact_residual, ON; False after this call is the ablation) and the wisp guard diagnostics.set_vof_wisp_eps at 1e-8 (enable_phase_change sets it back to 0). step() raises past either Courant limit near the interface: set_vof_cfl_limit on a face (default 0.25), and 1/2 on the sum over the axes; vof_step_limits() and step_adaptive() give the admissible dt.
 
         WHAT IT DOES NOT SWITCH ON: surface tension (set_surface_tension), momentum-consistent transport (enable_vof_momentum), wetting (set_contact_angle*), open-boundary colour (set_vof_inflow / set_vof_backflow), the per-bubble block container (enable_vof_blocks*) and phase change (enable_phase_change) are each their own call; flow doc/vof.md lists them with their defaults and which of them compose. Without enable_vof_momentum, mass and momentum are advected by different fluxes, so a mixed cell carries a spurious interfacial momentum source of order delta-rho (Rudman 1998, Arrufat 2021): that path is valid only at MODEST density ratios for cases with motion. A high-ratio case AT REST (the hydrostatic acid test) is exact, because there is no momentum to mis-advect. COLLOCATED (SolverColocated) is supported since rung V8 (2026-09-02), ALL-FLUID only: the colour is advected by the PROJECTED face field uf_/vf_/wf_ (the field the ABC approximate projection makes exactly divergence-free, which is what Weymouth-Yue's conservation proof needs), and the CSF enters the implicit momentum predictor as the mass-adjoint face integral (doc/collocated_varrho_forces.md). An immersed solid on that grid THROWS (the cut-cell colour transport of rung V5a is staggered-only), and so does enable_vof_momentum. On the collocated grid the SPURIOUS-CURRENT number to read is the FACE field (get_uf/get_vf/get_wf): the CELL field additionally carries the approximate projection's invisible odd-even mode, which centerToFace annihilates and the projection therefore cannot remove. An IMMERSED SOLID is supported since rung V5a: the geometric fluxes are openness-weighted and the update is done in fluid-volume units, so sum eps_eff*C is conserved exactly against the projection's own openness-weighted divergence; it needs set_solid(..., cutcell_pressure=True) (the staircase operator has no face openness to weight with) and it approximates the solid-clipped flux polygon by (whole-cell PLIC slab) x (open area) — see diagnostics.vof_diagnostics()['clipped_volume'].
         """
@@ -3290,16 +3290,16 @@ class SolverColocated:
 
     def vof_max_courant(self) -> float:
         """
-        INTERFACE-LOCAL Courant number max|uf|*dt/h over the faces of mixed cells and their face neighbours, with the current velocity and dt (all-reduce max under MPI). This — not the global max — is the number Weymouth's boundedness bound applies to: a global max over-throttles badly (measured on Zalesak: 0.314 at a quiescent domain corner while the interface never exceeded 0.157). Pick dt as dt*cfl_target/vof_max_courant(). Raises until a time step was given (set_dt).
+        INTERFACE-LOCAL Courant number max|uf|*dt/h over the faces of mixed cells and their face neighbours, with the current velocity and dt (all-reduce max under MPI). This — not the global max — is the number set_vof_cfl_limit applies to: a global max over-throttles badly (measured on Zalesak: 0.314 at a quiescent domain corner while the interface never exceeded 0.157). Pick dt as dt*cfl_target/vof_max_courant(). Raises until a time step was given (set_dt).
         """
 
     def set_vof_cfl_limit(self, value: float) -> None:
         """
-        Weymouth-Yue boundedness cap on the interface-local Courant number. Default 0.25 — the PROVEN 3D bound 1/(2(N-1)) from Weymouth's thesis eq. A.33; the widely-quoted 0.5 is the 2D value. step() throws when it is exceeded. Conservation is INDEPENDENT of boundedness (the telescoping is algebraic), so an over-CFL run loses 0<=C<=1, not volume.
+        Cap on the interface-local Courant number of a single FACE (vof_max_courant()), default 0.25; step() throws when it is exceeded. A higher cap does not lift the second, fixed limit 'courant_sum' <= 1/2 (vof_step_limits()), which keeps 0 <= C <= 1 (proof and its scope: vof/advect_wy.hpp) and means 1/4 per face in 2-D and 1/6 in 3-D for equal faces. Conservation needs neither: too large a step loses 0<=C<=1, not volume.
         """
 
     def vof_cfl_limit(self) -> float:
-        """The Weymouth-Yue boundedness cap currently in force."""
+        """The cap on the Courant number of a single face currently in force."""
 
     def advect_vof(self, dt: float) -> None:
         r"""
@@ -3511,12 +3511,12 @@ class SolverColocated:
 
     def set_capillary_cfl(self, factor: float) -> None:
         """
-        Safety factor on the capillary limit: step() raises when dt > factor * capillary_dt(). Default 1.0 — the Brackbill formula was measured to be the boundary itself, so it carries no built-in margin. Set it huge to disable the check, the same escape hatch set_vof_cfl_limit is for the Weymouth-Yue cap.
+        Safety factor on the capillary limit: step() raises when dt > factor * capillary_dt(). Default 1.0: the Brackbill formula was measured to be the boundary itself, without margin. A huge value disables the check.
         """
 
     def vof_step_limits(self) -> dict:
         """
-        Both explicit two-phase step limits at the current state, and which one binds: the largest dt the interface-local Weymouth-Yue CFL cap admits ('cfl_dt'), the Brackbill capillary limit ('capillary_dt'), and min(cfl_dt, capillary_cfl*capillary_dt) with a 'capillary_binds' flag. At pore-scale capillary numbers the capillary limit is expected to bind first. Needs no time step, so a first dt can be picked from it: 'courant', the Courant number at the current dt, is None until one was given; the other four do not depend on dt.
+        The explicit two-phase step limits at the current state. Courant numbers near the interface, None before the first set_dt: 'courant' of a face, 'courant_sum' over the axes of a cell's larger face value. The dt they admit: 'cfl_dt' (set_vof_cfl_limit), 'cfl_sum_dt' (sum 1/2). 'capillary_dt': Brackbill. 'binding' = min(cfl_dt, cfl_sum_dt, capillary_cfl*capillary_dt), 'capillary_binds' if the last. Inf = does not apply. The limits do not depend on dt.
         """
 
     def enable_phase_change(self, rho_gas: float, rho_liquid: float, h_lv: float = 1.0) -> None:

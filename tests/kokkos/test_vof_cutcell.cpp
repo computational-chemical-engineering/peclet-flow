@@ -267,7 +267,40 @@ void bridgeWithGeometry() {
     Kokkos::deep_copy(ref.faceW(), hw);
   }
   const double dth = 1.0;  // h = 1
-  double cflRef = ref.maxCourantInterfaceAuto(dth);
+  const peclet::flow::vof::WyCourant courant = ref.maxCourantInterfaceAuto(dth);
+  double cflRef = courant.face;
+  {  // the axis sum, against a host loop over the interface band with the cut-cell Courant number
+    const auto hc = hostOf(ref.colour()), hk = hostOf(ref.kindDouble()),
+               he = hostOf(ref.epsFraction());
+    const std::vector<double> hu[3] = {hostOf(ref.faceU()), hostOf(ref.faceV()),
+                                       hostOf(ref.faceW())};
+    const std::vector<double> ho[3] = {hostOf(ref.faceOpenness(0)), hostOf(ref.faceOpenness(1)),
+                                       hostOf(ref.faceOpenness(2))};
+    double want = 0.0;
+    long cut = 0;
+    for (int z = g; z < N + g; ++z)
+      for (int y = g; y < N + g; ++y)
+        for (int x = g; x < N + g; ++x) {
+          const long i = L3(x, y, z, e3);
+          bool band = peclet::flow::vof::wyIsMixed(hc[i], ref.wispEps);
+          double sum = 0.0;
+          for (int d = 0; d < 3; ++d) {
+            const long lo = i - sd3[d];
+            band = band || peclet::flow::vof::wyColourJump(hc[lo], hc[i], ref.wispEps) ||
+                   peclet::flow::vof::wyColourJump(hc[i + sd3[d]], hc[i], ref.wispEps);
+            sum += std::fmax(peclet::core::vof::vofCutCourant(ho[d][i], hu[d][i] * dth, he[i]),
+                             peclet::core::vof::vofCutCourant(ho[d][lo], hu[d][lo] * dth, he[i]));
+          }
+          if (!band || hk[i] > 0.5)
+            continue;
+          cut += he[i] < 1.0;
+          want = std::fmax(want, sum);
+        }
+    std::printf("  axis sum S = %.6f (face %.6f), host loop %.6f, %ld cut cells in the band\n",
+                courant.sum, courant.face, want, cut);
+    CHECK(cut > 0 && want > courant.face);
+    CHECK(std::fabs(courant.sum - want) < 1e-14 * want);
+  }
   const double dtA = cflRef > 0 ? 0.2 / cflRef : 1.0;
   s.setDt(dtA);
   const int steps = 20;

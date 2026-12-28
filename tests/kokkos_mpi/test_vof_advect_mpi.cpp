@@ -43,6 +43,7 @@ using peclet::flow::I3;
 using peclet::flow::L3;
 using peclet::flow::SField;
 using peclet::flow::vof::WyAdvector;
+using peclet::flow::vof::WyCourant;
 using vofscene::Block;
 
 constexpr int kDim = 3;
@@ -110,10 +111,11 @@ void runScene(const SceneSpec& sp, int rank, int size) {
     halo.exchange(f);  // cross-rank + periodic wrap (nothing written outside a non-periodic domain)
     vofscene::clampFill(f, blk, gsi, per[0], per[1], per[2]);
   };
-  adv.globalMax = [](double v) {
-    double r = v;
-    MPI_Allreduce(&v, &r, 1, MPI_DOUBLE, MPI_MAX, MPI_COMM_WORLD);
-    return r;
+  adv.globalMax = [](WyCourant loc) {
+    const double v[2] = {loc.face, loc.sum};
+    double r[2];
+    MPI_Allreduce(v, r, 2, MPI_DOUBLE, MPI_MAX, MPI_COMM_WORLD);
+    return WyCourant{r[0], r[1]};
   };
 
   seedScene(sp.scene, adv, blk, sp.h, -1, sp.dt, sp.T);

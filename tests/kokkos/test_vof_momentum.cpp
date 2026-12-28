@@ -162,7 +162,7 @@ std::unique_ptr<IbmSolver> makeSolver(int n, const std::vector<double>& C, doubl
 void uniformIdentity() {
   const int n = 24;
   const double U[3] = {1.0, 0.6, -0.4};
-  const double dt = 0.2;  // CFL = max|u| dt/h = 0.2, inside the 0.25 3D Weymouth cap
+  const double dt = 0.2;  // CFL = max|u| dt/h = 0.2, under the face cap 0.25
   const char* names[3] = {"slab", "tilted", "sphere"};
   std::vector<double> scenes[3] = {sceneSlab(n), sceneTilted(n), sceneSphere(n)};
   for (int sc = 0; sc < 3; ++sc) {

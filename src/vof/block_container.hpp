@@ -472,7 +472,8 @@ class VofBlockSet {
   /// re-allocates every `pad + 1` steps instead of every step. Pure bookkeeping: the transported
   /// colour is copied by GLOBAL index and is therefore bit-exact whatever the padding.
   int recentrePad = 2;
-  /// The Weymouth-Yue cap of every block advector. On the BATCHED path (`batched`, C1) the Courant
+  /// The face cap of every block advector (`WyAdvector::cflLimit`; the limit 1/2 on the axis sum
+  /// holds beside it). On the BATCHED path (`batched`, C1) the Courant
   /// numbers of all master blocks are measured in one launch and checked before ANY block advects,
   /// so a violation throws from an untouched state; the per-block path had already advected the
   /// blocks earlier in the list when a later one threw (`doc/vof_step_performance_design.md` §9

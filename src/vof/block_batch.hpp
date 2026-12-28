@@ -226,9 +226,10 @@ inline void vofHostRowScan(const char* name, int nj, int base, Rows rows, RowOf 
 
 /// One team per job: `WyAdvector::maxCourant` or `maxCourantInterface` (per the job's
 /// `interfaceCfl`), the same predicates and the same `fmax` chain. Max is order-free, so the team
-/// reduction returns the per-block reduction's value exactly. `out(base + k)` = the job's Courant
-/// number (not yet all-reduced: a block advector has no `globalMax`).
-inline void vofBatchCfl(const VofBlockTable& T, SField out) {
+/// reduction returns the per-block reduction's value exactly. `outFace(base + k)` and
+/// `outSum(base + k)` = the two members of the job's `WyCourant` (not all-reduced: a block advector
+/// has no `globalMax`).
+inline void vofBatchCfl(const VofBlockTable& T, SField outFace, SField outSum) {
   using Team = Kokkos::TeamPolicy<SExec>;
   Kokkos::parallel_for(
       "vof::block::batch_cfl", Team(SExec(), T.nj, Kokkos::AUTO),
@@ -242,21 +243,19 @@ inline void vofBatchCfl(const VofBlockTable& T, SField out) {
         const VofRawField c{J.c}, u{J.u[0]}, v{J.u[1]}, w{J.u[2]};
         const double weps = J.weps;
         const bool band0 = J.interfaceCfl;
-        double m = 0.0;
+        WyCourant m;
         Kokkos::parallel_reduce(
             Kokkos::TeamThreadRange(tm, region),
-            [&](const long r, double& acc) {
+            [&](const long r, WyCourant& acc) {
               const int x = static_cast<int>(r % n.x) + g;
               const int y = static_cast<int>((r / n.x) % n.y) + g;
               const int z = static_cast<int>(r / (static_cast<long>(n.x) * n.y)) + g;
               const long i = L3(x, y, z, e);
-              if (!band0) {  // WyAdvector::maxCourant
-                acc = Kokkos::fmax(acc, Kokkos::fabs(u(i)));
-                acc = Kokkos::fmax(acc, Kokkos::fabs(v(i)));
-                acc = Kokkos::fmax(acc, Kokkos::fabs(w(i)));
-                return;
+              if (!band0) {  // WyAdvector::maxCourant: every owned face, the sum over the band
+                acc.face = Kokkos::fmax(acc.face, Kokkos::fabs(u(i)));
+                acc.face = Kokkos::fmax(acc.face, Kokkos::fabs(v(i)));
+                acc.face = Kokkos::fmax(acc.face, Kokkos::fabs(w(i)));
               }
-              // WyAdvector::maxCourantInterface
               const double ci = c(i);
               const bool band =
                   wyIsMixed(ci, weps) || wyColourJump(c(i - sx), ci, weps) ||
@@ -265,17 +264,18 @@ inline void vofBatchCfl(const VofBlockTable& T, SField out) {
                   wyColourJump(c(i + sz), ci, weps);
               if (!band)
                 return;
-              acc = Kokkos::fmax(acc, Kokkos::fabs(u(i)));
-              acc = Kokkos::fmax(acc, Kokkos::fabs(u(i - sx)));
-              acc = Kokkos::fmax(acc, Kokkos::fabs(v(i)));
-              acc = Kokkos::fmax(acc, Kokkos::fabs(v(i - sy)));
-              acc = Kokkos::fmax(acc, Kokkos::fabs(w(i)));
-              acc = Kokkos::fmax(acc, Kokkos::fabs(w(i - sz)));
+              const double ax = Kokkos::fmax(Kokkos::fabs(u(i)), Kokkos::fabs(u(i - sx)));
+              const double ay = Kokkos::fmax(Kokkos::fabs(v(i)), Kokkos::fabs(v(i - sy)));
+              const double az = Kokkos::fmax(Kokkos::fabs(w(i)), Kokkos::fabs(w(i - sz)));
+              if (band0)  // WyAdvector::maxCourantInterface
+                acc.addCell(ax, ay, az);
+              else
+                acc.sum = Kokkos::fmax(acc.sum, ax + ay + az);
             },
-            Kokkos::Max<double>(m));
+            WyCourantMax(m));
         Kokkos::single(Kokkos::PerTeam(tm), [&]() {
-          // the two return expressions of maxCourant / maxCourantInterface
-          out(T.base + k) = band0 ? Kokkos::fmax(m, 0.0) * J.dth : m * J.dth;
+          outFace(T.base + k) = m.face * J.dth;
+          outSum(T.base + k) = m.sum * J.dth;
         });
       });
 }

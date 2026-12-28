@@ -92,7 +92,7 @@ void Solver<Grid>::advectVofKinematic(double dtPhysArg) {
 }
 
 template <class Grid>
-double Solver<Grid>::vofCellsPerTime() {
+vof::WyCourant Solver<Grid>::vofCellsPerTime() {
   // The bridge to the colour block writes the boundary values into the velocity, in the unit of
   // time in force. The first set_dt changes that unit under an extent, so they are taken out again.
   CCField keep[3];
@@ -100,7 +100,7 @@ double Solver<Grid>::vofCellsPerTime() {
     keep[c] = CCField("vofKeepVelocity", n_);
     Kokkos::deep_copy(keep[c], C[c].u);
   }
-  const double cells = vofCourantOver(1.0);
+  const vof::WyCourant cells = vofCourantOver(1.0);
   for (int c = 0; c < 3; ++c)
     Kokkos::deep_copy(C[c].u, keep[c]);
   return cells;
@@ -109,17 +109,24 @@ double Solver<Grid>::vofCellsPerTime() {
 template <class Grid>
 typename Solver<Grid>::VofStepLimits Solver<Grid>::vofStepLimits() {
   VofStepLimits L;
-  // cfl_dt = limit * h / max|uf| holds no time step. With one it is taken from the Courant number
-  // of that step; without one from the velocity in its own unit, cells per internal time unit.
-  const double cells = dtSet_ ? vofCourantOver(dt_) : vofCellsPerTime();
+  // A limit on dt = bound * h / max|uf| holds no time step. With one it is taken from the Courant
+  // numbers of that step; without one from the velocity in its own unit, cells per internal time.
+  const vof::WyCourant cfl = dtSet_ ? vofCourantOver(dt_) : vofCellsPerTime();
   const double time = dtSet_ ? dtPhys_ : u_.timeToPhys();
-  if (dtSet_)
-    L.courant = cells;
-  L.cflDt = (cells > 0.0) ? time * vofCflLimit_ / cells : std::numeric_limits<double>::infinity();
+  if (dtSet_) {
+    L.courant = cfl.face;
+    L.courantSum = cfl.sum;
+  }
+  const auto limitDt = [time](double bound, double courant) {
+    return (courant > 0.0) ? time * bound / courant : std::numeric_limits<double>::infinity();
+  };
+  L.cflDt = limitDt(vofCflLimit_, cfl.face);
+  L.cflSumDt = limitDt(vof::kWyCourantSumMax, cfl.sum);
   L.capillaryDt = capillaryDt();
   const double cap = capillaryCfl_ * L.capillaryDt;
-  L.capillaryBinds = cap < L.cflDt;
-  L.binding = L.capillaryBinds ? cap : L.cflDt;
+  const double cflBoth = std::fmin(L.cflDt, L.cflSumDt);
+  L.capillaryBinds = cap < cflBoth;
+  L.binding = L.capillaryBinds ? cap : cflBoth;
   return L;
 }
 
@@ -192,6 +199,10 @@ double Solver<Grid>::stepAdaptive(double cflTarget, double capillaryCflTarget, d
   const double dc = capillaryCflTarget * L.capillaryDt;
   if (dc < dt)
     dt = dc;
+  // The axis-sum limit gets a fixed margin, not `cflTarget`: at the default cap and target the
+  // face limit gives S <= 0.3, so this binds only when a caller raises one of the two.
+  if (kVofSumDtMargin * L.cflSumDt < dt)
+    dt = kVofSumDtMargin * L.cflSumDt;
   if (dtMax < dt)
     dt = dtMax;
   if (!(dt > 0.0) || !std::isfinite(dt))
@@ -222,14 +233,17 @@ void Solver<Grid>::vofStepPrecheck() {
   // field on `vofAdv_` is a derived quantity there, so the cap is left to the blocks themselves.
   if (vofBlocks_)
     return;
-  const double cfl = vofMaxCourant();
-  if (!(cfl <= vofCflLimit_))
+  const vof::WyCourant cfl = vofCourantOver(dt_);
+  const char* const atHead =
+      ". Rejected at the HEAD of step(): no field has been advanced, so a retry "
+      "at a smaller dt is exact (see set_vof_cfl_limit / step_adaptive).";
+  if (!(cfl.face <= vofCflLimit_))
     throw std::runtime_error(
-        "peclet::flow::vof::WyAdvector: CFL = max|uf| dt/h = " + std::to_string(cfl) +
-        " exceeds the Weymouth-Yue boundedness cap " + std::to_string(vofCflLimit_) +
-        " (dt = " + std::to_string(dt_) + ", h = " + std::to_string(vofAdv_.h()) +
-        ") - reduce dt. Rejected at the HEAD of step(): no field has been advanced, so a retry "
-        "at a smaller dt is exact (see set_vof_cfl_limit / step_adaptive).");
+        "peclet::flow::vof::WyAdvector: CFL = max|uf| dt/h = " + std::to_string(cfl.face) +
+        " exceeds the Weymouth-Yue boundedness cap " + std::to_string(vofCflLimit_) + " (dt = " +
+        std::to_string(dt_) + ", h = " + std::to_string(vofAdv_.h()) + ") - reduce dt" + atHead);
+  if (!(cfl.sum <= vof::kWyCourantSumMax))
+    throw std::runtime_error(vof::WyAdvector::courantSumMessage(cfl.sum, dtPhys_) + atHead);
 }
 
 template <class Grid>

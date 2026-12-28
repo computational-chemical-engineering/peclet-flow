@@ -425,8 +425,9 @@ a TYPE change must precede the geometry; a VALUE update is allowed any time. No 
 
 ## Geometric VoF (`src/vof/`)
 
-PLIC (SZ2000 / Lehmann–Gekle, MYC normals), Weymouth–Yue split advection on its own g=3 block (**CFL
-cap 0.25**, WY's 3-D bound), height-function curvature, balanced-force CSF, transport through an SDF
+PLIC (SZ2000 / Lehmann–Gekle, MYC normals), Weymouth–Yue split advection on its own g=3 block (face
+**CFL cap 0.25** and the fixed limit **S ≤ 1/2** on the axis sum near the interface; the sum is what keeps C in [0,1],
+1/6 per face in 3-D), height-function curvature, balanced-force CSF, transport through an SDF
 solid, contact angles, open boundaries, a per-bubble block container, phase change. `"C"` is an
 ordinary `G=2` registered cell field. Entry points: `enable_vof()`, `set_vof`/`get_vof`,
 `advect_vof`, `compute_vof_curvature`, `set_surface_tension`, `enable_vof_momentum`,

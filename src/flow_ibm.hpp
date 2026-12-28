@@ -3383,22 +3383,26 @@ class Solver {
 
   // Interface-local Courant number max|uf|*dt/h over the faces of mixed cells and their face
   // neighbours, with the CURRENT velocity and dt (an all-reduce max under MPI). This is the number
-  // the WY boundedness bound applies to — NOT the global max, which over-throttles badly (V1
+  // the face cap `set_vof_cfl_limit` applies to — NOT the global max, which over-throttles badly (V1
   // measured 0.314 in a quiescent Zalesak corner against 0.157 at the interface). Use it to pick
   // dt: `dt_new = dt * cfl_target / vof_max_courant()`. Throws until a time step was given.
   double vofMaxCourant();
-  // The same over a given INTERNAL time: with 1.0 it is max|uf|/h in cells per internal time unit.
-  double vofCourantOver(double dtInt);
+  // The same reduction over a given INTERNAL time, with both of its results: that number and the
+  // largest axis sum of the same cells (`vof::WyCourant`; the sum is limited to 1/2, which is what
+  // keeps C in [0,1]). With 1.0 they are in cells per internal time unit.
+  vof::WyCourant vofCourantOver(double dtInt);
   // vofCourantOver(1.0), leaving the velocity bitwise as it was: for the limits before the first dt.
-  double vofCellsPerTime();
+  vof::WyCourant vofCellsPerTime();
 
 
   // The interface-local Courant number of the step just taken (0 before the first step).
   double vofLastCourant() const;
 
 
-  // Weymouth-Yue boundedness cap (default 0.25, the PROVEN 3D bound 1/(2(N-1)); 0.5 is the 2D
-  // value). `step()` throws when the interface-local Courant number exceeds it.
+  // Cap on the interface-local Courant number of a single FACE (default 0.25, the sharp per-face
+  // bound in 2-D). `step()` throws when it is exceeded. The limit that guarantees 0 <= C <= 1 in
+  // 2-D and 3-D is the constant 1/2 on the axis sum (`vof::kWyCourantSumMax`, the proof and its
+  // limits in vof/advect_wy.hpp); it holds whatever is set here.
   void setVofCflLimit(double v);
 
 
@@ -4202,21 +4206,23 @@ class Solver {
 
 
 
-  // Both explicit two-phase step limits at the CURRENT state, and which one binds. This is the
+  // The explicit two-phase step limits at the CURRENT state, and which one binds. This is the
   // number WO-P asks for: at pore-scale capillary numbers the capillary dt, not the Weymouth-Yue
   // CFL, is expected to be the binding constraint, and that decides whether implicit surface
   // tension is ever worth revisiting.
   struct VofStepLimits {
-    std::optional<double> courant;  ///< the interface-local Courant number at the current dt;
-                                    ///< empty until a time step was given
-    double cflDt = 0.0;        ///< the largest dt the WY boundedness cap admits
+    std::optional<double> courant;     ///< the interface-local (face) Courant number at the current
+                                       ///< dt; empty until a time step was given
+    std::optional<double> courantSum;  ///< the largest axis sum over those cells; likewise
+    double cflDt = 0.0;        ///< the largest dt the face cap (set_vof_cfl_limit) admits
+    double cflSumDt = 0.0;     ///< the largest dt the limit 1/2 on the axis sum admits
     double capillaryDt = 0.0;  ///< the largest dt the Brackbill capillary constraint admits
-    double binding = 0.0;      ///< min(cflDt, capillaryCfl * capillaryDt)
+    double binding = 0.0;      ///< min(cflDt, cflSumDt, capillaryCfl * capillaryDt)
     bool capillaryBinds = false;
   };
-  /// Both limits at the current state, in the CALLER's time unit (`courant` is dimensionless).
-  /// Needs no time step: a driver picks its first one from them. Everything but `courant` is a
-  /// property of the state alone.
+  /// All limits at the current state, in the CALLER's time unit (the Courant numbers have none).
+  /// Needs no time step: a driver picks its first one from them. Everything but the two Courant
+  /// numbers is a property of the state alone.
   VofStepLimits vofStepLimits();
 
 
@@ -4244,8 +4250,9 @@ class Solver {
   // the density field, so the first call on a domain whose closures have not run reports the base
   // `set_rho` value -- measured 7.1x too large on a gas-filled pore-scale domain).
   //
-  // dt = min(cfl_target * cfl_dt, capillary_cfl * capillary_dt, dt_max), from the state as it
-  // stands at the call, then `set_dt` + `step()`. This is EXACTLY what the three gallery drivers
+  // dt = min(cfl_target * cfl_dt, 0.95 * cfl_sum_dt, capillary_cfl * capillary_dt, dt_max), from
+  // the state as it stands at the call, then `set_dt` + `step()`. The second term never binds at
+  // the default cap 0.25 and target 0.4 (S <= 0.3). This is EXACTLY what the three gallery drivers
   // (rising-bubble, bubble-through-packing, trickle-flow-packing) do in Python -- and bitwise so,
   // because IEEE multiplication is monotone, hence `f*min(a,b) == min(f*a,f*b)`.
   //
@@ -5887,7 +5894,8 @@ class Solver {
   CCField vofDynVel_[3];
   vof::WyAdvector vofAdv_;         // the g=3 working block: PLIC + Weymouth-Yue sweeps
   C3 e3_{0, 0, 0};                 // extended extents of that block (n + 2*kVofG)
-  double vofCflLimit_ = 0.25;      // Weymouth's proven 3D boundedness bound 1/(2(N-1))
+  double vofCflLimit_ = 0.25;      // cap on the Courant number of a single face (setVofCflLimit)
+  static constexpr double kVofSumDtMargin = 0.95;  // stepAdaptive: fraction of cflSumDt
   double sigmaCsf_ = 0.0;          // V4: surface-tension coefficient (0 = the force is off)
   double capillaryCfl_ = 1.0;      // safety factor on the Brackbill capillary dt
   double csfInterfaceEps_ = 1e-8;  // V4: wisp threshold on the curvature's interfacial predicate

@@ -596,7 +596,7 @@ def gate_limits():
     print("  rho 1000/1.2, mu 1e-3/1.8e-5), a pore of diameter d driven at a capillary number")
     print("  Ca = mu U / sigma. The two explicit limits are")
     print("      capillary   dt < sqrt((rho1+rho2) h^3 / (4 pi sigma))")
-    print("      transport   dt < CFL_WY h / |u|, CFL_WY = 0.25 (Weymouth's 3-D bound)")
+    print("      transport   dt < CFL_WY h / |u|, CFL_WY = 0.25 (the face cap)")
     print("  so their ratio is  dt_cfl/dt_sigma = (CFL/|u'|) sqrt(4 pi sigma' / (rho_sum))")
     print("  dt_sigma shrinks as h^{3/2} and dt_cfl only as h, so REFINING makes the capillary")
     print("  limit MORE binding, not less: their ratio grows as h^{-1/2}.\n")
