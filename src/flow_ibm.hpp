@@ -469,6 +469,7 @@ class Solver {
 
   // Why that option cannot run in the present configuration; empty = it can.
   std::string velocityMgCoarseRefusal() const;
+  std::string velocityMgCoarseRefusalBc() const;
 
   // Levels of the V-cycle in the last momentum solve per component, 0 = no multigrid.
   std::array<int, 3> velocityMgLevelsUsed() const { return vmgLevelsUsed_; }
@@ -1296,6 +1297,8 @@ class Solver {
   void initVelocityMg();
   bool velocityMgCoarseOption() const { return vmgCutCell_ || vmgRecombine_; }
   int velocityMgLevelsFromDiffusion() const;
+  void setCutCellCoarse(int c);
+  void setStaircaseCoarseBc(int c);
 
 
   void setSolidBuildOpenness();

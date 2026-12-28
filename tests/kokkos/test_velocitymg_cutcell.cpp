@@ -13,6 +13,10 @@
 //   distance (U2) — the coarse distance of a plane is the plane at the mean position of the
 //                   children, for each component and the coarsening factors (2,2,2), (4,4,4) and
 //                   (2,2,1); the ghosts are the periodic images.
+//   walls (§3.4)  — two domain walls and no solid. Normal component: the coarse rows are exact for
+//                   the parabola that vanishes on both walls, also on an axis that is not coarsened
+//                   (first point on the wall: pinned). Tangential component: the diagonal has + b
+//                   beside a wall.
 //   depth         — a cycle on the first n levels of a deeper table is bitwise the cycle of a
 //                   table of n levels.
 //   warm start    — recombined cycles on two levels from 1.01 times the solution, one sphere of
@@ -229,6 +233,66 @@ void testDistance() {
   CHECK(ghost == 0.0);
 }
 
+// Largest error of the coarse rows of `mg` along `axis`, on one line of cells, for u = X (n - X).
+double parabolaError(VelocityMG& mg, int level, int axis, int n, double idiag) {
+  const auto& lv = mg.level(level);
+  const auto AC = host(lv.AC), lo = host(axis == 0 ? lv.AW : lv.AB),
+             hi = host(axis == 0 ? lv.AE : lv.AT);
+  const auto pin = host(lv.pin);
+  const int cfac[3] = {lv.cfac.x, lv.cfac.y, lv.cfac.z}, m = cfac[axis];
+  const long st[3] = {1, lv.ext.x, (long)lv.ext.x * lv.ext.y};
+  double across = 0.0;  // the diagonal's part of the two other axes
+  for (int a = 0; a < 3; ++a)
+    across += a == axis ? 0.0 : 2.0 / (cfac[a] * cfac[a]);
+  auto u = [&](int k) {
+    const double X = m * k + 0.5 * (m - 1);
+    return X > 0.0 && X < n ? X * (n - X) : 0.0;
+  };
+  double worst = 0.0;
+  for (int k = 0; k < n / m; ++k) {
+    const long i = (G + k) * st[axis] + (G + 1) * (st[(axis + 1) % 3] + st[(axis + 2) % 3]);
+    const bool held = m == 1 && k == 0;
+    CHECK((pin(i) > 0.5) == held);
+    if (!held)
+      worst = std::max(worst, std::fabs((AC(i) - idiag - across) * u(k) + lo(i) * u(k - 1) +
+                                        hi(i) * u(k + 1) - 2.0));
+  }
+  return worst;
+}
+
+void testWalls() {
+  const double idiag = 0.25, tol = sizeof(MReal) == 8 ? 1e-12 : 1e-4;
+  double worst = 0.0;
+  for (int axis : {0, 2}) {
+    VelocityMG mg;
+    mg.init(16, 16, axis == 0 ? 16 : 5, 3);  // an axis of 5 cells is not coarsened
+    int bc[6] = {0, 0, 0, 0, 0, 0};
+    bc[2 * axis] = bc[2 * axis + 1] = 1;
+    mg.setBC(bc);
+    CCField far("far", mg.level(0).n), none("none", mg.level(0).n);
+    Kokkos::deep_copy(far, 100.0);
+    for (int comp : {axis, 1}) {
+      const Off3 off{comp == 0 ? -0.5f : 0.0f, comp == 1 ? -0.5f : 0.0f, comp == 2 ? -0.5f : 0.0f};
+      mg.setCoarseDistance(comp, CCConst(far), off);
+      mg.setCutCell(comp, CCConst(none), CCConst(none), 1.0, idiag);
+      for (int L = 1; L < mg.nLevels(); ++L) {
+        if (comp == axis) {
+          worst = std::max(worst, parabolaError(mg, L, axis, axis == 0 ? 16 : 5, idiag));
+          continue;
+        }
+        const auto& lv = mg.level(L);
+        const auto AC = host(lv.AC);
+        const long st = axis == 0 ? 1 : (long)lv.ext.x * lv.ext.y;
+        const long i = G * (1 + lv.ext.x + (long)lv.ext.x * lv.ext.y);
+        const int m = axis == 0 ? lv.cfac.x : lv.cfac.z;
+        CHECK(std::fabs(AC(i) - AC(i + st) - 1.0 / (m * m)) <= tol);
+      }
+    }
+  }
+  std::printf("walls: max error for the parabola %.2e\n", worst);
+  CHECK(worst <= tol);
+}
+
 void testDepth() {
   const int N = 32;
   VelocityMG deep, flat;
@@ -327,6 +391,7 @@ int main(int argc, char** argv) {
     testRows();
     testGeneralRow();
     testDistance();
+    testWalls();
     testDepth();
     testWarmStart();
   }

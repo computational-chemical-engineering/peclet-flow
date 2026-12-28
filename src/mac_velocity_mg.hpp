@@ -638,7 +638,7 @@ class VelocityMG {
 
   // CUT-CELL coarse op, geometry part: the signed distance at the coarse velocity points of
   // component `comp` with offset `off`, from the level-0 cell-centred field `sdf0` (ghosts filled),
-  // on every level built. Needed again only when coarseDistanceStale(comp). Periodic axes only.
+  // on every level built. Needed again only when coarseDistanceStale(comp). setBC() before.
   void setCoarseDistance(int comp, CCConst sdf0, Off3 off) {
     for (int L = 1; L < (int)lv_.size(); ++L) {
       Level& c = lv_[L];
@@ -646,8 +646,29 @@ class VelocityMG {
         c.sd[comp] = CCField("vmg_sd", c.n);
       sampleCoarseDistance(c.sd[comp], sdf0, c.ext, lv_[0].ext, c.cfac, off, G);
       fill(c, c.sd[comp]);
+      if (bcMode_)
+        setDistanceGhosts(c, comp);
     }
     distanceReady_[comp] = true;
+  }
+  // Domain faces of the coarse distance (doc/velocity_mg_sw_design.md §3.4). Tangential component,
+  // or outflow: copy of the inner value, so that no row sees a solid behind the face; the fold of
+  // foldDomainFaces is the wall. Normal component at a wall, inflow or free-slip face: its zero
+  // lies ON the face, for m = cfac_a at (m-1)/(2m) of the coarse spacing before the first point and
+  // at (m+1)/(2m) behind the last one. The ghost value that puts the zero crossing of the distance
+  // there makes the closure of the rows do the rest; for m = 1 the first point is on the face.
+  void setDistanceGhosts(Level& c, int comp) {
+    const int cfac[3] = {c.cfac.x, c.cfac.y, c.cfac.z};
+    const double m = cfac[comp];
+    const double onFace[2] = {m > 1.0 ? -(m + 1.0) / (m - 1.0) : 0.0, -(m - 1.0) / (m + 1.0)};
+    for (int f = 0; f < 6; ++f) {
+      if (bc_[f] == 0 || !touches(c, f))
+        continue;
+      const bool zeroOnFace = f / 2 == comp && bc_[f] != 3;
+      scaleIntoGhost(c.sd[comp], c.ext, G, f / 2, f % 2, zeroOnFace ? onFace[f % 2] : 1.0);
+      if (zeroOnFace && m == 1.0 && f % 2 == 0)
+        zeroPlane(c.sd[comp], c.ext, comp, G);  // held: a distance of 0 pins it
+    }
   }
   // The caller reports a change of the level-0 distance; a new table (init / initMpi) does the
   // same.
@@ -658,7 +679,8 @@ class VelocityMG {
 
   // CUT-CELL coarse op, rows: level 0 as in setStaircase (solid pin, `resmask0` in both
   // transfers); coarse levels = the wall-distance closure on the distances of setCoarseDistance.
-  // Per component, before its solve: the three components share the seven arrays of a level.
+  // Per component, before its solve: the three components share the seven arrays of a level. With
+  // domain BCs (setBC) also what setStaircaseBc adds: held face excluded, folds on coarse levels.
   // `recombine`: the next solve recombines its V-cycles (see solve).
   void setCutCell(int comp, CCConst solid0, CCConst resmask0, double nu_dt, double idiag,
                   bool recombine = false) {
@@ -676,6 +698,8 @@ class VelocityMG {
       buildCutCellRows(c.AC, c.AW, c.AE, c.AS, c.AN, c.AB, c.AT, c.pin, CCConst(c.sd[comp]), c.ext,
                        G, bx, by, bz, idiag);
     }
+    if (bcMode_)
+      addDomainFaces(comp, nu_dt, nActive_);
   }
 
   // MIXED operator: an immersed solid AND domain BCs (the packed-bed-with-inlet case). Level 0 =
@@ -690,7 +714,6 @@ class VelocityMG {
   // have run this step) on the fluid rows, the classified-solid rows staying pinned.
   void setStaircaseBc(int comp, CCConst theta0, CCConst solid0, CCConst resmask0, double nu_dt,
                       double idiag, double thresh, bool upwind = false, double fouw = 0.0) {
-    heldComp_ = comp;
     setStaircase(theta0, solid0, resmask0, nu_dt, idiag, thresh);
     if (upwind)
       for (int L = 1; L < (int)lv_.size(); ++L) {
@@ -703,32 +726,37 @@ class VelocityMG {
                        1.0 / c.cfac.y, 1.0 / c.cfac.z, idiag);
         pinSolidRows(c.AC, c.AW, c.AE, c.AS, c.AN, c.AB, c.AT, CCConst(c.theta), c.ext, G, thresh);
       }
+    addDomainFaces(comp, nu_dt, (int)lv_.size());
+  }
+
+  // Domain faces of an operator with an immersed solid: the held face of the normal component (its
+  // -side plane lands at index G) leaves the transfers, and levels 1 to n - 1 get the folds.
+  void addDomainFaces(int comp, double nu_dt, int n) {
+    heldComp_ = comp;
     Level& f = lv_[0];
-    {
-      const int t = bc_[2 * comp];  // the -side face of the normal component lands at index G
-      if ((t == 1 || t == 2 || t == 4) && touches(f, 2 * comp))
-        zeroPlane(f.resMask, f.ext, comp, G);
-    }
-    for (int L = 1; L < (int)lv_.size(); ++L) {
-      Level& c = lv_[L];
-      const double bx = nu_dt * w_[0] / (double)(c.cfac.x * c.cfac.x),
-                   by = nu_dt * w_[1] / (double)(c.cfac.y * c.cfac.y),
-                   bz = nu_dt * w_[2] / (double)(c.cfac.z * c.cfac.z);
-      for (int ff = 0; ff < 6; ++ff) {
-        const int a = ff / 2, sd = ff % 2;
-        const double ba = (a == 0) ? bx : (a == 1) ? by : bz;
-        double dval;
-        if (bc_[ff] == 3)
-          dval = -ba;
-        else if ((bc_[ff] == 1 || bc_[ff] == 2) && a != comp)
-          dval = ba;
-        else
-          continue;  // periodic, the normal comp at a wall / free-slip face, or a FREE-SLIP
-                     // tangential face -- see the note in setDomainBcOp: the coarse levels keep
-                     // the Dirichlet-at-ghost surrogate there, deliberately
-        if (touches(c, ff))
-          boundaryFold(c.AC, c.ext, G, a, sd, dval);
-      }
+    const int t = bc_[2 * comp];
+    if ((t == 1 || t == 2 || t == 4) && touches(f, 2 * comp))
+      zeroPlane(f.resMask, f.ext, comp, G);
+    for (int L = 1; L < n; ++L)
+      foldDomainFaces(lv_[L], comp, nu_dt);
+  }
+  void foldDomainFaces(Level& c, int comp, double nu_dt) {
+    const double b[3] = {nu_dt * w_[0] / (double)(c.cfac.x * c.cfac.x),
+                         nu_dt * w_[1] / (double)(c.cfac.y * c.cfac.y),
+                         nu_dt * w_[2] / (double)(c.cfac.z * c.cfac.z)};
+    for (int ff = 0; ff < 6; ++ff) {
+      const int a = ff / 2;
+      double dval;
+      if (bc_[ff] == 3)
+        dval = -b[a];
+      else if ((bc_[ff] == 1 || bc_[ff] == 2) && a != comp)
+        dval = b[a];
+      else
+        continue;  // periodic, the normal comp at a wall / free-slip face, or a FREE-SLIP
+                   // tangential face -- see the note in setDomainBcOp: the coarse levels keep
+                   // the Dirichlet-at-ghost surrogate there, deliberately
+      if (touches(c, ff))
+        boundaryFold(c.AC, c.ext, G, a, ff % 2, dval);
     }
   }
 

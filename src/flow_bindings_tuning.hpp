@@ -276,9 +276,9 @@ inline void bindDiagnosticsSolverOptions(C& cls) {
       "diverge, and takes the number of levels from mu dt/(rho h^2) in every step, at most "
       "max_levels when that is not 0; at 16 or below it runs the three-level staircase. The "
       "solution is the same within the tolerance; the number of V-cycles changes. It does not "
-      "select the multigrid (see set_velocity_solver). Staggered grid, periodic box, cubic "
-      "cells and constant properties only, on any number of ranks; step() raises ValueError "
-      "otherwise. For "
+      "select the multigrid (see set_velocity_solver). Staggered grid, cubic cells and constant "
+      "properties only, on any number of ranks; 'cut_cell' also with domain boundary conditions, "
+      "except an outflow on the low side of an axis; step() raises ValueError otherwise. For "
       "tests: recombine=False leaves out the combination, recombine=True adds it to the "
       "staircase, on the same levels; keep_mask=False lets the cut cells of the finest level "
       "take part in the transfers of 'cut_cell'.");

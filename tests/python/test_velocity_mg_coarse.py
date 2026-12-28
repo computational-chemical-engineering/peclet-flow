@@ -9,6 +9,8 @@
             between steps otherwise)
   solution  eight spheres in 16^3 with 4^3 the coarsest level, where plain cut-cell cycles diverge: the
             velocity of Gauss-Seidel within 1e-9
+  walls     cut-cell levels between domain faces (inflow, outflow, walls; walls on all sides): the velocity of
+            Gauss-Seidel within 1e-9; at mu dt/(rho h^2) = 16 bitwise the release
   refusals  ValueError at step(), no field changed
 
 Run: OMP_NUM_THREADS=4 PYTHONPATH=<build> python tests/python/test_velocity_mg_coarse.py
@@ -41,7 +43,7 @@ def spheres(N, radius):
     return np.asfortranarray(np.sqrt(d[:, None, None] ** 2 + d[None, :, None] ** 2 + d[None, None, :] ** 2) - radius)
 
 
-def solver(sdf, beta, option=None, project=True):
+def solver(sdf, beta, option=None, project=True, faces=None):
     s = pf.Solver(*sdf.shape)
     s.set_rho(1.0)
     s.set_mu(1.0)
@@ -52,6 +54,8 @@ def solver(sdf, beta, option=None, project=True):
     s.set_velocity_residual_tolerance(1e-10)
     if project:
         s.set_pressure_pcg(True, 200, 1e-9)
+    for face, bc in (faces or {}).items():
+        s.set_domain_bc(face, *bc)
     s.set_solid(sdf, cutcell_pressure=project)
     if option:
         s.diagnostics.set_velocity_mg_coarse(**option)
@@ -117,6 +121,32 @@ for name, option in dict(MODES, plain=dict(mode="cut_cell", recombine=False)).it
     ok = difference <= 1e-9 if name != "plain" else difference > 1e-3
     check(f"solution {name}", ok, f"difference {difference:.1e}, momentum cycles "
           f"{s.diagnostics.last_step_timers()['momentum_sweeps']}" + (" (must fail)" if name == "plain" else ""))
+
+CHANNEL = {"-x": ("inflow", (1.0, 0.0, 0.0)), "+x": ("outflow",), "-y": ("wall",), "+y": ("wall",)}
+BOX = {side + axis: ("wall",) for side in "-+" for axis in "xyz"}
+for name, faces in {"channel": CHANNEL, "closed box": BOX}.items():
+    ref = solver(A, 16.0, faces=faces)
+    s = solver(A, 16.0, MODES["cut-cell"], faces=faces)
+    ref.step(), s.step()
+    check(f"walls release beta 16 {name}", same(s, ref) and levels(s) == [3, 3, 3], levels(s))
+    gs = solver(small, 1e3, project=False, faces=faces)
+    gs.diagnostics.set_velocity_solver("gauss_seidel")
+    gs.diagnostics.set_velocity_solver_params(100000)
+    s = solver(small, 1e3, MODES["cut-cell"], project=False, faces=faces)
+    for x in (gs, s):
+        x.set_velocity_residual_tolerance(1e-12)
+        x.step()
+    difference = max(abs(a - b).max() for a, b in zip(state(s)[:3], state(gs)[:3])) / abs(state(gs)[0]).max()
+    check(f"walls solution {name}", difference <= 1e-9, f"difference {difference:.1e}, momentum cycles "
+          f"{s.diagnostics.last_step_timers()['momentum_sweeps']}")
+
+for option, faces in ((MODES["cut-cell"], {"-x": ("outflow",), "+x": ("inflow", (-1.0, 0.0, 0.0))}), (MODES["staircase, recombined"], CHANNEL)):
+    s = solver(small, 1e3, option, project=False, faces=faces)
+    try:
+        s.step()
+        check("refusal of domain faces", False, "no error")
+    except ValueError as e:
+        check("refusal of domain faces", True, str(e))
 
 for name, option in MODES.items():
     for reason, change in {"implicit advection": lambda s: (s.set_advection(True), s.set_implicit_advection(True)),

@@ -33,6 +33,23 @@ inline void sampleCoarseDistance(CCField s, CCConst sdf0, C3 ext, C3 ext0, C3 cf
       });
 }
 
+// First ghost plane of domain face (a, side) = `factor` times the inner plane next to it.
+inline void scaleIntoGhost(CCField x, C3 e, int g, int a, int side, double factor) {
+  CCExec space;
+  const int dims[3] = {e.x, e.y, e.z};
+  const long st[3] = {1, e.x, (long)e.x * e.y};
+  const int b = (a + 1) % 3, c = (a + 2) % 3;
+  const long sb = st[b], sc = st[c];
+  const long in = (side == 0 ? g : dims[a] - g - 1) * st[a];
+  const long ghost = (side == 0 ? g - 1 : dims[a] - g) * st[a];
+  Kokkos::parallel_for(
+      "peclet::flow::vmg_scale_ghost", MDRange2<CCExec>(space, {0, 0}, {dims[b], dims[c]}),
+      KOKKOS_LAMBDA(int p0, int p1) {
+        const long base = (long)p0 * sb + (long)p1 * sc;
+        x(base + ghost) = factor * x(base + in);
+      });
+}
+
 // Shortley-Weller closure of ONE axis of a row in the fluid (s > 0), divided by the row factor D
 // of level 0 (doc/velocity_mg_sw_design.md §3.2; equal to ibmFillEntry<0> + ibmModifyStencil over
 // D). sm/sp = the distance at the minus/plus neighbour; om/op = the off-diagonals of the row
