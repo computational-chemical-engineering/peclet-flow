@@ -2,7 +2,7 @@
 // (src/vof/advect_wy.hpp) on prescribed velocity fields. Standalone: no Solver, no MPI.
 //
 //   A  slab translation      : an axis-normal planar interface under uniform diagonal flow is
-//                              transported to round-off; volume drift over 1024 steps
+//                              transported to round-off; volume drift over 2048 steps
 //   B  sphere translation    : L1 shape error 2nd order under refinement (16/32/64);
 //                              volume drift < 1e-13 over 1024 steps
 //   C  Zalesak slotted disk  : one revolution, L1 error recorded and compared in order of
@@ -89,17 +89,18 @@ void gateSlab() {
   SField c0 = vofscene::copyOf(cs.c(), "slab0");
   const auto d0 = cs.adv.diagnostics();
 
-  // CFL 0.25 with |u| = 1 in each direction; 128 steps is one full lap, run 8 laps (1024 > 1000).
-  const double dt = 0.25 * h;
+  // CFL 0.125 with |u| = 1 in each direction (0.375 summed over the axes; the limit is 1/2);
+  // 256 steps is one full lap, run 8 laps.
+  const double dt = 0.125 * h;
   vofscene::fillUniform(cs.adv, cs.blk, 1.0, 1.0, 1.0);
-  for (long s = 0; s < 1024; ++s)
+  for (long s = 0; s < 2048; ++s)
     cs.adv.advect(dt, s);
   const auto d1 = cs.adv.diagnostics();
 
   const double linf = vofscene::lInfDiff(cs.c(), c0, cs.e(), cs.n(), cs.g());
   const double l1 = vofscene::l1Diff(cs.c(), c0, cs.e(), cs.n(), cs.g());
   const double drift = std::fabs(d1.sumC - d0.sumC) / d0.sumC;
-  std::printf("  1024 steps (8 laps), CFL 0.25:  Linf %.3e   L1 %.3e   volume drift %.3e\n", linf,
+  std::printf("  2048 steps (8 laps), CFL 0.125:  Linf %.3e   L1 %.3e   volume drift %.3e\n", linf,
               l1, drift);
   std::printf("  C range [%.17g, %.17g]   wisps %ld\n", d1.minC, d1.maxC, d1.wisps);
   CHECK(drift < 1e-13);

@@ -327,9 +327,9 @@ int main(int argc, char** argv) {
     // distributed, and with 3 blocks over 1/2/4 ranks the round-robin leaves an idle rank at np=4
     runScene(SceneSpec{Flow::Uniform,
                        32,
-                       0.25 / 32,
+                       0.2 / 32,  // 0.42 summed over the axes (the limit is 1/2)
                        1.0,
-                       40,
+                       50,  // 10 cells: far enough that a block leaves its master's cells
                        {{0.30, 0.30, 0.30, 0.12}, {0.70, 0.65, 0.35, 0.10}, {0.5, 0.2, 0.8, 0.09}},
                        "G3 three bubbles / translation",
                        true},
