@@ -321,8 +321,18 @@ void Solver<Grid>::setMu(double m) {
 }
 
 template <class Grid>
+void Solver<Grid>::requireTimeStep(const char* who, const char* note) const {
+  if (!dtSet_)
+    throw std::runtime_error(std::string(who) +
+                             ": no time step was given; call set_dt(dt) first (there is no "
+                             "default)" +
+                             note);
+}
+
+template <class Grid>
 void Solver<Grid>::setDt(double d) {
   dtPhys_ = d;
+  dtSet_ = true;
   if (u_.physical && !u_.tRefSet) {
     u_.tRef = d;
     u_.tRefSet = true;
@@ -1011,6 +1021,7 @@ void Solver<Grid>::seedFaceFieldFromCells() {
 template <class Grid>
 void Solver<Grid>::uploadVelocity(const std::vector<double>& uu, const std::vector<double>& vv,
                                   const std::vector<double>& ww) {
+  requireScalesPinned("set_state", false);
   pguessCount_ = 0;  // E: a state write (doc/vof_projection_cost_design.md §5.3)
   const std::vector<double>* src[3] = {&uu, &vv, &ww};
   std::vector<double> scaled[3];

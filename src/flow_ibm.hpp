@@ -28,6 +28,7 @@
 #include <Kokkos_Core.hpp>
 #include <limits>
 #include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -348,6 +349,20 @@ class Solver {
 
 
   void setDt(double d);
+
+
+  /// The values of the last set_rho / set_mu / set_dt, in the caller's units (rho 1, mu 0.1 before
+  /// one). The uniform values: a density or viscosity FIELD is not read here.
+  double rho() const { return rhoPhys_; }
+  double mu() const { return muPhys_; }
+  /// Meaningful once hasTimeStep(): the solver has no default time step.
+  double dt() const { return dtPhys_; }
+  /// Whether a time step was ever given: set_dt, or step_adaptive, which picks one.
+  bool hasTimeStep() const { return dtSet_; }
+  /// Throws, naming set_dt, when none was. Every entry point that advances or solves with dt calls
+  /// it before it writes anything: a run without set_dt used to march with dt = 50.
+  /// `note` is appended to the message.
+  void requireTimeStep(const char* who, const char* note = "") const;
 
 
   /// Body force per unit volume, in the caller's units (e.g. a mean pressure gradient, or rho*g).
@@ -3296,8 +3311,10 @@ class Solver {
   // neighbours, with the CURRENT velocity and dt (an all-reduce max under MPI). This is the number
   // the WY boundedness bound applies to — NOT the global max, which over-throttles badly (V1
   // measured 0.314 in a quiescent Zalesak corner against 0.157 at the interface). Use it to pick
-  // dt: `dt_new = dt * cfl_target / vof_max_courant()`.
+  // dt: `dt_new = dt * cfl_target / vof_max_courant()`. Throws until a time step was given.
   double vofMaxCourant();
+  // The same over a given INTERNAL time: with 1.0 it is max|uf|/h in cells per internal time unit.
+  double vofCourantOver(double dtInt);
 
 
   // The interface-local Courant number of the step just taken (0 before the first step).
@@ -4114,13 +4131,16 @@ class Solver {
   // CFL, is expected to be the binding constraint, and that decides whether implicit surface
   // tension is ever worth revisiting.
   struct VofStepLimits {
-    double courant = 0.0;      ///< the interface-local Courant number at the current dt
+    std::optional<double> courant;  ///< the interface-local Courant number at the current dt;
+                                    ///< empty until a time step was given
     double cflDt = 0.0;        ///< the largest dt the WY boundedness cap admits
     double capillaryDt = 0.0;  ///< the largest dt the Brackbill capillary constraint admits
     double binding = 0.0;      ///< min(cflDt, capillaryCfl * capillaryDt)
     bool capillaryBinds = false;
   };
   /// Both limits at the current state, in the CALLER's time unit (`courant` is dimensionless).
+  /// Needs no time step: a driver picks its first one from them. Everything but `courant` is a
+  /// property of the state alone.
   VofStepLimits vofStepLimits();
 
 
@@ -5251,6 +5271,7 @@ class Solver {
   C3 e_, e1_;
   std::size_t n_, n1_;
   double rho_ = 1.0, mu_ = 0.1, dt_ = 50.0;  // INTERNAL (index-unit) values; see UnitScales
+  bool dtSet_ = false;  // dt_ was given by the caller; until then its value only fills the operators
   UnitScales u_;                            // the metric + reference scales (all 1 in cell units)
   // The caller's own values, kept verbatim so refreshUnitDerived() can re-derive the internal
   // ones in any call order. Equal to the internal ones on the cell-unit path.

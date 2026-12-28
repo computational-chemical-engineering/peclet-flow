@@ -187,7 +187,8 @@ inline void bindSolverScalar(C& cls) {
       nb::arg("name"), "Whether a transported scalar of this name is registered.");
   cls.def(
       "advance_scalars", [](S& s) { s.advanceScalars(); },
-      "Advance all registered scalars one dt with the current velocity (also done by step()).");
+      "Advance all registered scalars one dt with the current velocity (also done by step()). "
+      "Raises until a time step was given (set_dt).");
 }
 
 /// `SolverDiagnostics` (and its collocated twin): scalar geometry, census, budget and facets.

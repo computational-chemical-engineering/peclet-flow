@@ -532,6 +532,14 @@ if(PECLET_FLOW_BUILD_TESTS)
            WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
   set_tests_properties(backflow_cut_cells PROPERTIES ENVIRONMENT "${_flow_py_env}"
                        LABELS verify SKIP_RETURN_CODE 77)
+  # No default time step: step() and every other call that uses dt raises until set_dt (or step_adaptive);
+  # dt, rho and mu read back; an initial velocity in physical units needs the time step first.
+  add_test(NAME time_step_required
+           COMMAND ${Python_EXECUTABLE}
+                   ${CMAKE_CURRENT_SOURCE_DIR}/tests/python/test_time_step_required.py
+           WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
+  set_tests_properties(time_step_required PROPERTIES ENVIRONMENT "${_flow_py_env}"
+                       LABELS verify SKIP_RETURN_CODE 77)
   # Walls without a solid: a selected velocity multigrid gives way to 'gauss_seidel' under drag, variable
   # density or implicit advection (its folded operator holds none of them): bitwise.
   add_test(NAME velocity_mg_walls_fallback

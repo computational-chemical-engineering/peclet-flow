@@ -73,7 +73,8 @@ inline void bindSolverVof(C& cls) {
       "face neighbours, with the current velocity and dt (all-reduce max under MPI). This — "
       "not the global max — is the number Weymouth's boundedness bound applies to: a global "
       "max over-throttles badly (measured on Zalesak: 0.314 at a quiescent domain corner while "
-      "the interface never exceeded 0.157). Pick dt as dt*cfl_target/vof_max_courant().");
+      "the interface never exceeded 0.157). Pick dt as dt*cfl_target/vof_max_courant(). "
+      "Raises until a time step was given (set_dt).");
   cls.def("set_vof_cfl_limit", &chk::setVofCflLimit<S>, nb::arg("value"),
           "Weymouth-Yue boundedness cap on the interface-local Courant number. Default 0.25 — the "
           "PROVEN 3D bound 1/(2(N-1)) from Weymouth's thesis eq. A.33; the widely-quoted 0.5 is "

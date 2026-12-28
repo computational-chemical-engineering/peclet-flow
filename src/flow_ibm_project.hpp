@@ -12,6 +12,7 @@ namespace peclet::flow {
 
 template <class Grid>
 void Solver<Grid>::step() {
+  requireTimeStep("step");
   // The step*() phases are contiguous blocks of this function, called in their original order
   // (WO-HO): launches, fences, halo/MPI calls and the refusals keep their order inside them.
   stepPrechecks();
@@ -1315,6 +1316,7 @@ void Solver<Grid>::filterCellField(CCField f, int axis) {
 
 template <class Grid>
 void Solver<Grid>::project() {
+  requireTimeStep("project");
   projectAssembleDivergence();
   if (!coeffBuiltThisStep_)  // the balanced-force stage (B1) already built them this step
     projectBuildCoefficients();

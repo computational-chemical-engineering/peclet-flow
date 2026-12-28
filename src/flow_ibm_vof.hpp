@@ -624,11 +624,17 @@ double Solver<Grid>::vofSolidColourSum() {
 
 template <class Grid>
 double Solver<Grid>::vofMaxCourant() {
+  requireTimeStep("vof_max_courant");
+  return vofCourantOver(dt_);
+}
+
+template <class Grid>
+double Solver<Grid>::vofCourantOver(double dtInt) {
   if (!vofEnabled_)
     return 0.0;
   bridgeVelocityToVof();
   bridgeColourToVof();
-  const double loc = vofAdv_.maxCourantInterfaceAuto(dt_ / vofAdv_.h());
+  const double loc = vofAdv_.maxCourantInterfaceAuto(dtInt / vofAdv_.h());
   return vofAdv_.globalMax ? vofAdv_.globalMax(loc) : loc;
 }
 

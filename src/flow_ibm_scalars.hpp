@@ -65,6 +65,7 @@ template <class Grid>
 void Solver<Grid>::advanceScalars() {
   if (scalars_.empty())
     return;
+  requireTimeStep("advance_scalars");
   const double idt = 1.0 / dt_;
   CCField Uf, Vf, Wf;
   if constexpr (Grid::collocated) {

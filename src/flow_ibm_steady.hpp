@@ -81,6 +81,7 @@ std::array<std::vector<double>, 4> Solver<Grid>::steadyResidual(const std::vecto
                                                                 const std::vector<double>& w,
                                                                 const std::vector<double>& p) {
   steadyRequireScope("diagnostics.steady_residual");
+  requireTimeStep("diagnostics.steady_residual");
   const std::size_t ni = (std::size_t)nx_ * ny_ * nz_;
   for (const std::vector<double>* f : {&u, &v, &w, &p})
     if (f->size() != ni)

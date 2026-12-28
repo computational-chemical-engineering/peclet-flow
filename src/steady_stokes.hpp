@@ -210,6 +210,9 @@ template <class Grid>
 void SteadyStokes<Grid>::setRegion(const std::vector<std::uint8_t>& cells) {
   dropRegion();
   s_.steadyRequireScope("SteadyStokes.set_region");
+  s_.requireTimeStep("SteadyStokes.set_region",
+                     ". The steady solution does not depend on its value: the operator is built "
+                     "from the momentum rows, and the rho/dt term they hold is taken out again");
   // The momentum operator current: steadyResidual rebuilds it from the present rho, mu, dt and
   // geometry, whatever the last step() left there (and restores every field it writes).
   const auto c = s_.steadyAccess().cells;

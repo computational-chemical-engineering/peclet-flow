@@ -1847,8 +1847,6 @@ template <class Grid>
 void Solver<Grid>::scalarCutAssembleSolve(ScalarField& sc, bool steady) {
   scalarCutRefusals(sc);
   ensureScalarCutGeometry();
-  if (!steady && !(dt_ > 0.0))
-    throw std::runtime_error("cut-cell scalar '" + sc.name + "': set_dt first");
   ScalarCutState& st = *sc.cut;
   const scg::ScalarCutGeometry& gm = scg_;
   const CCConst unk(gm.unknown), kap(gm.kappa);

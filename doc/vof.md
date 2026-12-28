@@ -29,7 +29,8 @@ s.set_vof(C0)                                    # Fortran-order (nx, ny, nz), v
   `step()` with the just-projected face velocity (at its head under `enable_vof_momentum`).
 - Step limit: the interface Courant number is capped at `set_vof_cfl_limit` (default **0.25**, the
   3-D Weymouth–Yue bound); `step()` raises if a step would exceed it. `vof_step_limits()` reports
-  `cfl_dt` and `capillary_dt` for the current state.
+  `cfl_dt` and `capillary_dt` for the current state; it needs no time step (`courant` is `None` until
+  one was given), so a driver can pick its first dt from it.
 - `step_adaptive(cfl_target=0.4, capillary_cfl=0.4, dt_max=inf)` re-picks dt from both limits at
   every call and returns the dt used (dimensionless targets, dt in the caller's time units).
 - Design record: `doc/history/vof_workorders.md` (rungs V1–V2a), `doc/anisotropic_vof.md`

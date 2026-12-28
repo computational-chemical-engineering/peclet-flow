@@ -158,6 +158,7 @@ static void bind_solver(nb::module_& m, const char* name, const char* diag_name)
       "on `.diagnostics`.");
   fb::bindSolverSetup<Grid>(cls);
   fb::bindSolverSharpViscous<Grid>(cls);
+  fb::bindSolverReadback<Grid>(cls);
   fb::bindSolverControls<Grid>(cls);
   fb::bindSolverGeometry<Grid>(cls);
   fb::bindSolverState<Grid>(cls);

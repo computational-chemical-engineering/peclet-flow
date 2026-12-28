@@ -349,7 +349,9 @@ inline void bindSolverVofBlocks(C& cls) {
       "largest dt the interface-local Weymouth-Yue CFL cap admits ('cfl_dt'), the Brackbill "
       "capillary limit ('capillary_dt'), and min(cfl_dt, capillary_cfl*capillary_dt) with a "
       "'capillary_binds' flag. At pore-scale capillary numbers the capillary limit is expected "
-      "to bind first.");
+      "to bind first. Needs no time step, so a first dt can be picked from it: 'courant', the "
+      "Courant number at the current dt, is None until one was given; the other four do not depend "
+      "on dt.");
 }
 
 /// `SolverDiagnostics` (and its collocated twin): VoF census, block container, outflow density

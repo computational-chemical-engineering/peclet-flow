@@ -559,6 +559,7 @@ std::array<long, 3> Solver<Grid>::fluidMomentumCells() {
 
 template <class Grid>
 std::vector<double> Solver<Grid>::reactionBudgetTerms() {
+  requireTimeStep("diagnostics.reaction_budget_terms");
   std::vector<double> out(6, 0.0);
   CCExec space;
   const C3 e = e_;

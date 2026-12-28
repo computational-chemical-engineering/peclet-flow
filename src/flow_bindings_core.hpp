@@ -151,6 +151,31 @@ inline void bindSolverSetup(C& cls) {
           "The form is a name, not a physical quantity.");
 }
 
+/// `Solver` (and its collocated twin): the uniform density and viscosity and the time step, as set.
+template <class Grid, class C>
+inline void bindSolverReadback(C& cls) {
+  using S = BoundSolver<Grid>;
+  cls.def_prop_ro(
+      "rho", [](const S& s) { return s.rho(); },
+      "The uniform density: the value of the last set_rho (the caller's units), 1.0 before one. "
+      "With a density FIELD active (a property model for 'rho', the 'rho' field, the VoF "
+      "densities) the local density is that field and this value is only the reference density of "
+      "the projection.");
+  cls.def_prop_ro(
+      "mu", [](const S& s) { return s.mu(); },
+      "The uniform dynamic viscosity: the value of the last set_mu (the caller's units), 0.1 "
+      "before one. With a viscosity FIELD active (a property model for 'mu', the 'mu' field) the "
+      "local viscosity is that field and this value is only the reference viscosity of the "
+      "pressure update.");
+  cls.def_prop_ro(
+      "dt",
+      [](const S& s) -> std::optional<double> {
+        return s.hasTimeStep() ? std::optional<double>(s.dt()) : std::nullopt;
+      },
+      "The time step in force (the caller's time unit): the value of the last set_dt, or the one "
+      "step_adaptive picked. None before either.");
+}
+
 /// `Solver` (and its collocated twin): time step, body force, advection, decomposition and the
 /// pressure / velocity solver controls.
 template <class Grid, class C>
@@ -160,7 +185,9 @@ inline void bindSolverControls(C& cls) {
           "Set the time step dt (the caller's time unit); the momentum solve is scaled by 1/dt "
           "(well-conditioned at large dt). Under a physical domain the FIRST call pins the "
           "reference time the internal scales are built on; any later call (step_adaptive "
-          "makes them) rebuilds the momentum operator at the next step.");
+          "makes them) rebuilds the momentum operator at the next step. There is no default: "
+          "step() and every other call that advances or solves with dt raises until a time step "
+          "was given.");
   cls.def("set_body_force", &chk::setBodyForce<S>, nb::arg("force"),
           "Set the body force per unit volume (fx, fy, fz) as one 3-sequence — e.g. a mean "
           "pressure gradient.");
@@ -424,9 +451,12 @@ inline void bindSolverState(C& cls) {
         s.uploadVelocity(grid_in(u), grid_in(v), grid_in(w));
       },
       nb::arg("u"), nb::arg("v"), nb::arg("w"),
-      "Upload an initial velocity field (u,v,w each a Fortran-order (nx,ny,nz) float64 array).");
+      "Upload an initial velocity field (u,v,w each a Fortran-order (nx,ny,nz) float64 array, in "
+      "the caller's velocity units). With an extent it raises before the first set_dt, which pins "
+      "the scale the field is converted with.");
   cls.def("step", &S::step,
-          "Advance the solver one time step (semi-implicit: diffusion + projection).\n\n"
+          "Advance the solver one time step (semi-implicit: diffusion + projection). Raises "
+          "until a time step was given (set_dt).\n\n"
           "ATOMIC across the two explicit two-phase stability caps: the Weymouth-Yue "
           "boundedness cap and the Brackbill capillary limit are evaluated at the HEAD of the "
           "call, so a rejected dt leaves every field bitwise as it was and a retry at a smaller "
@@ -463,7 +493,9 @@ inline void bindSolverState(C& cls) {
       "Write component c's inner velocity from a Fortran-order (nx,ny,nz) float64 array "
       "(solid rows re-masked). Initial-condition hook: a uniform stream around a fixed body "
       "is the Galilean twin of the same body towed through fluid at rest. "
-      "The array is in the caller's velocity units (length/time), as get_u returns it.");
+      "The array is in the caller's velocity units (length/time), as get_u returns it. With an "
+      "extent it raises before the first set_dt, which pins the scale the field is converted "
+      "with.");
   cls.def(
       "get_u", [](S& s) { return field_out(s, s.getVelocity(0)); },
       "Return the x-velocity component as a Fortran-order (nx,ny,nz) float64 array (index "

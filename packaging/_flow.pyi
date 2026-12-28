@@ -145,7 +145,7 @@ class SolverDiagnostics:
 
     def set_velocity_solver(self, name: str) -> None:
         """
-        Which solver runs the implicit momentum (diffusion) equation. 'auto' (DEFAULT) picks by the operator's condition number kappa = 1 + 4 dt mu (sum w)/rho -- the multigrid at kappa >= 13, the smoother below -- and names no geometry, so an immersed body and a domain-BC box at the same dt get the same solver. 'gauss_seidel' is the red-black smoother; 'multigrid' the 3-level velocity V-cycle; 'chebyshev' Chebyshev semi-iteration over a Gershgorin interval. ALL FOUR SOLVE THE SAME EQUATION TO THE SAME TOLERANCE, so this changes cost and not the answer -- except that 'gauss_seidel' runs out of sweeps above kappa ~ 50 and then returns a solution that never met it. MEASURED (384^3 cut-cell bed, Snellius): multigrid beats gauss_seidel 1.66x-2.23x across the CPU ladder and 2.19x on one H100; chebyshev beats gauss_seidel by the sqrt(kappa) factor theory predicts but loses to multigrid except at the smallest per-rank blocks, where the evidence is suggestive and not conclusive.
+        Which solver runs the implicit momentum (diffusion) equation. 'auto' (DEFAULT) picks by the operator's condition number kappa = 1 + 4 dt mu (sum w)/rho -- the multigrid at kappa >= 13, the smoother below -- and names no geometry, so an immersed body and a domain-BC box at the same dt get the same solver. 'gauss_seidel' is the red-black smoother; 'multigrid' the 3-level velocity V-cycle; 'chebyshev' Chebyshev semi-iteration over a Gershgorin interval. ALL FOUR SOLVE THE SAME EQUATION TO THE SAME TOLERANCE, so this changes cost and not the answer -- except that 'gauss_seidel' runs out of sweeps above kappa ~ 50 and then returns a solution that never met it. With domain BCs, implicit drag (enable_drag) or variable density runs 'gauss_seidel' also when 'multigrid' is selected; without a solid so do set_implicit_advection(True) and set_porous_continuity(True). SolverColocated always runs 'gauss_seidel' there. MEASURED (384^3 cut-cell bed, Snellius): multigrid beats gauss_seidel 1.66x-2.23x across the CPU ladder and 2.19x on one H100; chebyshev beats gauss_seidel by the sqrt(kappa) factor theory predicts but loses to multigrid except at the smallest per-rank blocks, where the evidence is suggestive and not conclusive.
         """
 
     def set_velocity_mg_smoother(self, name: str, degree: int = 0, eig_ratio: float = 10.0) -> None:
@@ -155,7 +155,7 @@ class SolverDiagnostics:
 
     def velocity_solver(self) -> str:
         """
-        The momentum solver actually in force, resolving 'auto'. Only meaningful after the first step(), which is where the choice is made (dt and mu are final only then).
+        The momentum solver that runs in the present configuration: resolves 'auto', and answers 'gauss_seidel' where that replaces the selected solver (see set_velocity_solver; a replaced 'multigrid' is also reported once on stderr). Only meaningful after the first step(), which is where the choice is made (dt and mu are final only then).
         """
 
     def velocity_mg_smoother(self) -> str:
@@ -173,7 +173,7 @@ class SolverDiagnostics:
 
     def velocity_multigrid_active(self) -> bool:
         """
-        Whether the velocity (momentum) solve uses the multigrid V-cycle rather than plain RB-GS. Reads back the OUTCOME, not the setting: an explicit set_velocity_multigrid(on=...) call always wins, but absent one the AUTO rule (set_velocity_multigrid_auto) decides it when the geometry is built (set_solid / set_pressure_geometry / set_solid_from_scene) -- on for a distributed run (np > 1) in an eligible operator mode with a global problem of at least min_global_cells (default 8M) and fewer than cells_per_rank (default 65536) cells per rank, off otherwise. So the value can differ from what the caller last set explicitly, and is only meaningful after geometry has been installed (False on a fresh solver).
+        Whether the velocity (momentum) solve uses the multigrid V-cycle rather than plain RB-GS. Reads back the OUTCOME, not the setting: an explicit set_velocity_multigrid(on=...) call always wins, but absent one the AUTO rule (set_velocity_multigrid_auto) decides it when the geometry is built (set_solid / set_pressure_geometry / set_solid_from_scene) -- on for a distributed run (np > 1) in an eligible operator mode with a global problem of at least min_global_cells (default 8M) and fewer than cells_per_rank (default 65536) cells per rank, off otherwise. So the value can differ from what the caller last set explicitly, and is only meaningful after geometry has been installed (False on a fresh solver). Also False where 'gauss_seidel' replaces a selected multigrid (see set_velocity_solver).
         """
 
     def scalar_geometry(self, name: str) -> dict:
@@ -792,7 +792,7 @@ class SolverDiagnostics:
 
     def set_vof_block_kappa_clip(self, enabled: bool, kappa_max: float | None = None) -> None:
         """
-        Curvature admissibility clip of the BLOCK container (doc/vof_overlap_design.md 5.1, 11): after each marker's cascade every interfacial cell gets |kappa| <= kappa_max. DEFAULT ON at kappa_max = 1/Delta_min. kappa_max is PHYSICAL (1/length); None selects the default. enabled=False restores the pre-clip block cascade verbatim (the ablation). The single-field cascade never clips: there a large |kappa| is legitimate (an under-resolved droplet, a contact-line cell).
+        Curvature admissibility clip of the BLOCK container (doc/vof_overlap_design.md 5.1, 11): after each marker's cascade every interfacial cell gets |kappa| <= kappa_max. DEFAULT ON at kappa_max = 1/Delta_min. kappa_max is PHYSICAL (1/length); None selects the default. enabled=False removes this clip (the ablation). The single-field cascade does not use it: there |kappa| > 1/Delta is legitimate (an under-resolved droplet, a contact-line cell). On every path the fallback fit has its own, looser bound of 16/Delta_min, unless set_vof_interface_eps(0) removed the wisp guard.
 
         Why: a mixed cell with no body of its marker near it (debris left where two markers overlapped) has no closing height-function column and a PLIC-volumetric fit through polygons of area ~0, so its paraboloid is arbitrary (measured |kappa| 273 and 428 per cell against a true 0.4 on channel_18; one-step velocity blow-up). |kappa| <= 1/Delta is a sphere of R >= 2 Delta, the smallest the height function can see, and bounds every CSF face force by sigma |dC| / Delta^2. The value is written only where it changes, so a resolved interface is bit-identical; vof_block_curvature_stats() reports 'clipped'.
         """
@@ -1009,9 +1009,27 @@ class Solver:
         The selected VoF viscous interface mode, 'auto', 'sharp' or 'averaged' (see set_vof_viscous_interface; what 'auto' resolved to shows in diagnostics.vof_viscous_interface_census()).
         """
 
+    @property
+    def rho(self) -> float:
+        """
+        The uniform density: the value of the last set_rho (the caller's units), 1.0 before one. With a density FIELD active (a property model for 'rho', the 'rho' field, the VoF densities) the local density is that field and this value is only the reference density of the projection.
+        """
+
+    @property
+    def mu(self) -> float:
+        """
+        The uniform dynamic viscosity: the value of the last set_mu (the caller's units), 0.1 before one. With a viscosity FIELD active (a property model for 'mu', the 'mu' field) the local viscosity is that field and this value is only the reference viscosity of the pressure update.
+        """
+
+    @property
+    def dt(self) -> float | None:
+        """
+        The time step in force (the caller's time unit): the value of the last set_dt, or the one step_adaptive picked. None before either.
+        """
+
     def set_dt(self, dt: float) -> None:
         """
-        Set the time step dt (the caller's time unit); the momentum solve is scaled by 1/dt (well-conditioned at large dt). Under a physical domain the FIRST call pins the reference time the internal scales are built on; any later call (step_adaptive makes them) rebuilds the momentum operator at the next step.
+        Set the time step dt (the caller's time unit); the momentum solve is scaled by 1/dt (well-conditioned at large dt). Under a physical domain the FIRST call pins the reference time the internal scales are built on; any later call (step_adaptive makes them) rebuilds the momentum operator at the next step. There is no default: step() and every other call that advances or solves with dt raises until a time step was given.
         """
 
     def set_body_force(self, force: Sequence[float]) -> None:
@@ -1221,12 +1239,12 @@ class Solver:
 
     def set_state(self, u: Annotated[NDArray[numpy.float64], dict(order='F')], v: Annotated[NDArray[numpy.float64], dict(order='F')], w: Annotated[NDArray[numpy.float64], dict(order='F')]) -> None:
         """
-        Upload an initial velocity field (u,v,w each a Fortran-order (nx,ny,nz) float64 array).
+        Upload an initial velocity field (u,v,w each a Fortran-order (nx,ny,nz) float64 array, in the caller's velocity units). With an extent it raises before the first set_dt, which pins the scale the field is converted with.
         """
 
     def step(self) -> None:
         """
-        Advance the solver one time step (semi-implicit: diffusion + projection).
+        Advance the solver one time step (semi-implicit: diffusion + projection). Raises until a time step was given (set_dt).
 
         ATOMIC across the two explicit two-phase stability caps: the Weymouth-Yue boundedness cap and the Brackbill capillary limit are evaluated at the HEAD of the call, so a rejected dt leaves every field bitwise as it was and a retry at a smaller dt is exact. (Before 2026-09-04 the momentum half had already advanced by the rejected dt, so catch-and-halve desynchronised colour and momentum.) The WY pre-check reads the field the call starts from; where the projection itself accelerates the field inside the step, use step_adaptive().
         """
@@ -1242,7 +1260,7 @@ class Solver:
 
     def set_velocity(self, c: int, array: Annotated[NDArray[numpy.float64], dict(order='F')]) -> None:
         """
-        Write component c's inner velocity from a Fortran-order (nx,ny,nz) float64 array (solid rows re-masked). Initial-condition hook: a uniform stream around a fixed body is the Galilean twin of the same body towed through fluid at rest. The array is in the caller's velocity units (length/time), as get_u returns it.
+        Write component c's inner velocity from a Fortran-order (nx,ny,nz) float64 array (solid rows re-masked). Initial-condition hook: a uniform stream around a fixed body is the Galilean twin of the same body towed through fluid at rest. The array is in the caller's velocity units (length/time), as get_u returns it. With an extent it raises before the first set_dt, which pins the scale the field is converted with.
         """
 
     def get_u(self) -> NDArray[numpy.float64]:
@@ -1401,7 +1419,7 @@ class Solver:
 
     def advance_scalars(self) -> None:
         """
-        Advance all registered scalars one dt with the current velocity (also done by step()).
+        Advance all registered scalars one dt with the current velocity (also done by step()). Raises until a time step was given (set_dt).
         """
 
     def enable_vof(self) -> None:
@@ -1425,7 +1443,7 @@ class Solver:
 
     def vof_max_courant(self) -> float:
         """
-        INTERFACE-LOCAL Courant number max|uf|*dt/h over the faces of mixed cells and their face neighbours, with the current velocity and dt (all-reduce max under MPI). This — not the global max — is the number Weymouth's boundedness bound applies to: a global max over-throttles badly (measured on Zalesak: 0.314 at a quiescent domain corner while the interface never exceeded 0.157). Pick dt as dt*cfl_target/vof_max_courant().
+        INTERFACE-LOCAL Courant number max|uf|*dt/h over the faces of mixed cells and their face neighbours, with the current velocity and dt (all-reduce max under MPI). This — not the global max — is the number Weymouth's boundedness bound applies to: a global max over-throttles badly (measured on Zalesak: 0.314 at a quiescent domain corner while the interface never exceeded 0.157). Pick dt as dt*cfl_target/vof_max_courant(). Raises until a time step was given (set_dt).
         """
 
     def set_vof_cfl_limit(self, value: float) -> None:
@@ -1651,7 +1669,7 @@ class Solver:
 
     def vof_step_limits(self) -> dict:
         """
-        Both explicit two-phase step limits at the current state, and which one binds: the largest dt the interface-local Weymouth-Yue CFL cap admits ('cfl_dt'), the Brackbill capillary limit ('capillary_dt'), and min(cfl_dt, capillary_cfl*capillary_dt) with a 'capillary_binds' flag. At pore-scale capillary numbers the capillary limit is expected to bind first.
+        Both explicit two-phase step limits at the current state, and which one binds: the largest dt the interface-local Weymouth-Yue CFL cap admits ('cfl_dt'), the Brackbill capillary limit ('capillary_dt'), and min(cfl_dt, capillary_cfl*capillary_dt) with a 'capillary_binds' flag. At pore-scale capillary numbers the capillary limit is expected to bind first. Needs no time step, so a first dt can be picked from it: 'courant', the Courant number at the current dt, is None until one was given; the other four do not depend on dt.
         """
 
     def enable_phase_change(self, rho_gas: float, rho_liquid: float, h_lv: float = 1.0) -> None:
@@ -1942,7 +1960,7 @@ class SolverColocatedDiagnostics:
 
     def set_velocity_solver(self, name: str) -> None:
         """
-        Which solver runs the implicit momentum (diffusion) equation. 'auto' (DEFAULT) picks by the operator's condition number kappa = 1 + 4 dt mu (sum w)/rho -- the multigrid at kappa >= 13, the smoother below -- and names no geometry, so an immersed body and a domain-BC box at the same dt get the same solver. 'gauss_seidel' is the red-black smoother; 'multigrid' the 3-level velocity V-cycle; 'chebyshev' Chebyshev semi-iteration over a Gershgorin interval. ALL FOUR SOLVE THE SAME EQUATION TO THE SAME TOLERANCE, so this changes cost and not the answer -- except that 'gauss_seidel' runs out of sweeps above kappa ~ 50 and then returns a solution that never met it. MEASURED (384^3 cut-cell bed, Snellius): multigrid beats gauss_seidel 1.66x-2.23x across the CPU ladder and 2.19x on one H100; chebyshev beats gauss_seidel by the sqrt(kappa) factor theory predicts but loses to multigrid except at the smallest per-rank blocks, where the evidence is suggestive and not conclusive.
+        Which solver runs the implicit momentum (diffusion) equation. 'auto' (DEFAULT) picks by the operator's condition number kappa = 1 + 4 dt mu (sum w)/rho -- the multigrid at kappa >= 13, the smoother below -- and names no geometry, so an immersed body and a domain-BC box at the same dt get the same solver. 'gauss_seidel' is the red-black smoother; 'multigrid' the 3-level velocity V-cycle; 'chebyshev' Chebyshev semi-iteration over a Gershgorin interval. ALL FOUR SOLVE THE SAME EQUATION TO THE SAME TOLERANCE, so this changes cost and not the answer -- except that 'gauss_seidel' runs out of sweeps above kappa ~ 50 and then returns a solution that never met it. With domain BCs, implicit drag (enable_drag) or variable density runs 'gauss_seidel' also when 'multigrid' is selected; without a solid so do set_implicit_advection(True) and set_porous_continuity(True). SolverColocated always runs 'gauss_seidel' there. MEASURED (384^3 cut-cell bed, Snellius): multigrid beats gauss_seidel 1.66x-2.23x across the CPU ladder and 2.19x on one H100; chebyshev beats gauss_seidel by the sqrt(kappa) factor theory predicts but loses to multigrid except at the smallest per-rank blocks, where the evidence is suggestive and not conclusive.
         """
 
     def set_velocity_mg_smoother(self, name: str, degree: int = 0, eig_ratio: float = 10.0) -> None:
@@ -1952,7 +1970,7 @@ class SolverColocatedDiagnostics:
 
     def velocity_solver(self) -> str:
         """
-        The momentum solver actually in force, resolving 'auto'. Only meaningful after the first step(), which is where the choice is made (dt and mu are final only then).
+        The momentum solver that runs in the present configuration: resolves 'auto', and answers 'gauss_seidel' where that replaces the selected solver (see set_velocity_solver; a replaced 'multigrid' is also reported once on stderr). Only meaningful after the first step(), which is where the choice is made (dt and mu are final only then).
         """
 
     def velocity_mg_smoother(self) -> str:
@@ -1970,7 +1988,7 @@ class SolverColocatedDiagnostics:
 
     def velocity_multigrid_active(self) -> bool:
         """
-        Whether the velocity (momentum) solve uses the multigrid V-cycle rather than plain RB-GS. Reads back the OUTCOME, not the setting: an explicit set_velocity_multigrid(on=...) call always wins, but absent one the AUTO rule (set_velocity_multigrid_auto) decides it when the geometry is built (set_solid / set_pressure_geometry / set_solid_from_scene) -- on for a distributed run (np > 1) in an eligible operator mode with a global problem of at least min_global_cells (default 8M) and fewer than cells_per_rank (default 65536) cells per rank, off otherwise. So the value can differ from what the caller last set explicitly, and is only meaningful after geometry has been installed (False on a fresh solver).
+        Whether the velocity (momentum) solve uses the multigrid V-cycle rather than plain RB-GS. Reads back the OUTCOME, not the setting: an explicit set_velocity_multigrid(on=...) call always wins, but absent one the AUTO rule (set_velocity_multigrid_auto) decides it when the geometry is built (set_solid / set_pressure_geometry / set_solid_from_scene) -- on for a distributed run (np > 1) in an eligible operator mode with a global problem of at least min_global_cells (default 8M) and fewer than cells_per_rank (default 65536) cells per rank, off otherwise. So the value can differ from what the caller last set explicitly, and is only meaningful after geometry has been installed (False on a fresh solver). Also False where 'gauss_seidel' replaces a selected multigrid (see set_velocity_solver).
         """
 
     def scalar_geometry(self, name: str) -> dict:
@@ -2589,7 +2607,7 @@ class SolverColocatedDiagnostics:
 
     def set_vof_block_kappa_clip(self, enabled: bool, kappa_max: float | None = None) -> None:
         """
-        Curvature admissibility clip of the BLOCK container (doc/vof_overlap_design.md 5.1, 11): after each marker's cascade every interfacial cell gets |kappa| <= kappa_max. DEFAULT ON at kappa_max = 1/Delta_min. kappa_max is PHYSICAL (1/length); None selects the default. enabled=False restores the pre-clip block cascade verbatim (the ablation). The single-field cascade never clips: there a large |kappa| is legitimate (an under-resolved droplet, a contact-line cell).
+        Curvature admissibility clip of the BLOCK container (doc/vof_overlap_design.md 5.1, 11): after each marker's cascade every interfacial cell gets |kappa| <= kappa_max. DEFAULT ON at kappa_max = 1/Delta_min. kappa_max is PHYSICAL (1/length); None selects the default. enabled=False removes this clip (the ablation). The single-field cascade does not use it: there |kappa| > 1/Delta is legitimate (an under-resolved droplet, a contact-line cell). On every path the fallback fit has its own, looser bound of 16/Delta_min, unless set_vof_interface_eps(0) removed the wisp guard.
 
         Why: a mixed cell with no body of its marker near it (debris left where two markers overlapped) has no closing height-function column and a PLIC-volumetric fit through polygons of area ~0, so its paraboloid is arbitrary (measured |kappa| 273 and 428 per cell against a true 0.4 on channel_18; one-step velocity blow-up). |kappa| <= 1/Delta is a sphere of R >= 2 Delta, the smallest the height function can see, and bounds every CSF face force by sigma |dC| / Delta^2. The value is written only where it changes, so a resolved interface is bit-identical; vof_block_curvature_stats() reports 'clipped'.
         """
@@ -2806,9 +2824,27 @@ class SolverColocated:
         The selected VoF viscous interface mode, 'auto', 'sharp' or 'averaged' (see set_vof_viscous_interface; what 'auto' resolved to shows in diagnostics.vof_viscous_interface_census()).
         """
 
+    @property
+    def rho(self) -> float:
+        """
+        The uniform density: the value of the last set_rho (the caller's units), 1.0 before one. With a density FIELD active (a property model for 'rho', the 'rho' field, the VoF densities) the local density is that field and this value is only the reference density of the projection.
+        """
+
+    @property
+    def mu(self) -> float:
+        """
+        The uniform dynamic viscosity: the value of the last set_mu (the caller's units), 0.1 before one. With a viscosity FIELD active (a property model for 'mu', the 'mu' field) the local viscosity is that field and this value is only the reference viscosity of the pressure update.
+        """
+
+    @property
+    def dt(self) -> float | None:
+        """
+        The time step in force (the caller's time unit): the value of the last set_dt, or the one step_adaptive picked. None before either.
+        """
+
     def set_dt(self, dt: float) -> None:
         """
-        Set the time step dt (the caller's time unit); the momentum solve is scaled by 1/dt (well-conditioned at large dt). Under a physical domain the FIRST call pins the reference time the internal scales are built on; any later call (step_adaptive makes them) rebuilds the momentum operator at the next step.
+        Set the time step dt (the caller's time unit); the momentum solve is scaled by 1/dt (well-conditioned at large dt). Under a physical domain the FIRST call pins the reference time the internal scales are built on; any later call (step_adaptive makes them) rebuilds the momentum operator at the next step. There is no default: step() and every other call that advances or solves with dt raises until a time step was given.
         """
 
     def set_body_force(self, force: Sequence[float]) -> None:
@@ -3018,12 +3054,12 @@ class SolverColocated:
 
     def set_state(self, u: Annotated[NDArray[numpy.float64], dict(order='F')], v: Annotated[NDArray[numpy.float64], dict(order='F')], w: Annotated[NDArray[numpy.float64], dict(order='F')]) -> None:
         """
-        Upload an initial velocity field (u,v,w each a Fortran-order (nx,ny,nz) float64 array).
+        Upload an initial velocity field (u,v,w each a Fortran-order (nx,ny,nz) float64 array, in the caller's velocity units). With an extent it raises before the first set_dt, which pins the scale the field is converted with.
         """
 
     def step(self) -> None:
         """
-        Advance the solver one time step (semi-implicit: diffusion + projection).
+        Advance the solver one time step (semi-implicit: diffusion + projection). Raises until a time step was given (set_dt).
 
         ATOMIC across the two explicit two-phase stability caps: the Weymouth-Yue boundedness cap and the Brackbill capillary limit are evaluated at the HEAD of the call, so a rejected dt leaves every field bitwise as it was and a retry at a smaller dt is exact. (Before 2026-09-04 the momentum half had already advanced by the rejected dt, so catch-and-halve desynchronised colour and momentum.) The WY pre-check reads the field the call starts from; where the projection itself accelerates the field inside the step, use step_adaptive().
         """
@@ -3039,7 +3075,7 @@ class SolverColocated:
 
     def set_velocity(self, c: int, array: Annotated[NDArray[numpy.float64], dict(order='F')]) -> None:
         """
-        Write component c's inner velocity from a Fortran-order (nx,ny,nz) float64 array (solid rows re-masked). Initial-condition hook: a uniform stream around a fixed body is the Galilean twin of the same body towed through fluid at rest. The array is in the caller's velocity units (length/time), as get_u returns it.
+        Write component c's inner velocity from a Fortran-order (nx,ny,nz) float64 array (solid rows re-masked). Initial-condition hook: a uniform stream around a fixed body is the Galilean twin of the same body towed through fluid at rest. The array is in the caller's velocity units (length/time), as get_u returns it. With an extent it raises before the first set_dt, which pins the scale the field is converted with.
         """
 
     def get_u(self) -> NDArray[numpy.float64]:
@@ -3198,7 +3234,7 @@ class SolverColocated:
 
     def advance_scalars(self) -> None:
         """
-        Advance all registered scalars one dt with the current velocity (also done by step()).
+        Advance all registered scalars one dt with the current velocity (also done by step()). Raises until a time step was given (set_dt).
         """
 
     def enable_vof(self) -> None:
@@ -3222,7 +3258,7 @@ class SolverColocated:
 
     def vof_max_courant(self) -> float:
         """
-        INTERFACE-LOCAL Courant number max|uf|*dt/h over the faces of mixed cells and their face neighbours, with the current velocity and dt (all-reduce max under MPI). This — not the global max — is the number Weymouth's boundedness bound applies to: a global max over-throttles badly (measured on Zalesak: 0.314 at a quiescent domain corner while the interface never exceeded 0.157). Pick dt as dt*cfl_target/vof_max_courant().
+        INTERFACE-LOCAL Courant number max|uf|*dt/h over the faces of mixed cells and their face neighbours, with the current velocity and dt (all-reduce max under MPI). This — not the global max — is the number Weymouth's boundedness bound applies to: a global max over-throttles badly (measured on Zalesak: 0.314 at a quiescent domain corner while the interface never exceeded 0.157). Pick dt as dt*cfl_target/vof_max_courant(). Raises until a time step was given (set_dt).
         """
 
     def set_vof_cfl_limit(self, value: float) -> None:
@@ -3448,7 +3484,7 @@ class SolverColocated:
 
     def vof_step_limits(self) -> dict:
         """
-        Both explicit two-phase step limits at the current state, and which one binds: the largest dt the interface-local Weymouth-Yue CFL cap admits ('cfl_dt'), the Brackbill capillary limit ('capillary_dt'), and min(cfl_dt, capillary_cfl*capillary_dt) with a 'capillary_binds' flag. At pore-scale capillary numbers the capillary limit is expected to bind first.
+        Both explicit two-phase step limits at the current state, and which one binds: the largest dt the interface-local Weymouth-Yue CFL cap admits ('cfl_dt'), the Brackbill capillary limit ('capillary_dt'), and min(cfl_dt, capillary_cfl*capillary_dt) with a 'capillary_binds' flag. At pore-scale capillary numbers the capillary limit is expected to bind first. Needs no time step, so a first dt can be picked from it: 'courant', the Courant number at the current dt, is None until one was given; the other four do not depend on dt.
         """
 
     def enable_phase_change(self, rho_gas: float, rho_liquid: float, h_lv: float = 1.0) -> None:
@@ -3819,7 +3855,6 @@ def predict_hierarchy(gnx: int, gny: int, gnz: int, np: int, levels: int, telesc
     weights: per-cell weights, exactly what diagnostics.rebalance_by_weights takes (global x-fastest, gnx*gny*gnz values). Given, the forecast is the hierarchy AFTER that rebalance: level 0 is its aligned weighted ORB (split planes on multiples of 2^a, a the largest alignment whose weight imbalance stays within 1.05; decomposition_levels / max_imbalance are then ignored, as the rebalance ignores set_decomposition), and a stage may be a repartition onto fewer ranks (reported as telescopes-out). The return is then the pair (rows, align), align = 2^a -- the value rebalance_by_weights returns and a co-decomposing dem takes as migrate_to_weights(weights, align=...). None (default): the rows alone, unchanged. min_extent is in cells (a count, not a length).
     """
 
-has_mpi: bool
 has_mpi: bool
 
 class _AndersonAccelerator:

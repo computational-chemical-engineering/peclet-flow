@@ -94,9 +94,13 @@ void Solver<Grid>::advectVofKinematic(double dtPhysArg) {
 template <class Grid>
 typename Solver<Grid>::VofStepLimits Solver<Grid>::vofStepLimits() {
   VofStepLimits L;
-  L.courant = vofMaxCourant();
-  L.cflDt = (L.courant > 0.0) ? dtPhys_ * vofCflLimit_ / L.courant
-                              : std::numeric_limits<double>::infinity();
+  // cfl_dt = limit * h / max|uf| holds no time step. With one it is taken from the Courant number
+  // of that step; without one from the velocity in its own unit, cells per internal time unit.
+  const double cells = vofCourantOver(dtSet_ ? dt_ : 1.0);
+  const double time = dtSet_ ? dtPhys_ : u_.timeToPhys();
+  if (dtSet_)
+    L.courant = cells;
+  L.cflDt = (cells > 0.0) ? time * vofCflLimit_ / cells : std::numeric_limits<double>::infinity();
   L.capillaryDt = capillaryDt();
   const double cap = capillaryCfl_ * L.capillaryDt;
   L.capillaryBinds = cap < L.cflDt;
