@@ -524,6 +524,14 @@ if(PECLET_FLOW_BUILD_TESTS)
     set_tests_properties(drag_pressure_loop_np2 PROPERTIES ENVIRONMENT "${_flow_py_env}"
                          LABELS verify PROCESSORS 2 SKIP_RETURN_CODE 77)
   endif()
+  # The outflow backflow term in the cut cells of a solid that reaches the outlet: equal to an implicit drag
+  # with the same coefficient, to round-off (it acted as beta / D, D the cut-cell row scale).
+  add_test(NAME backflow_cut_cells
+           COMMAND ${Python_EXECUTABLE}
+                   ${CMAKE_CURRENT_SOURCE_DIR}/tests/python/test_backflow_cut_cells.py
+           WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
+  set_tests_properties(backflow_cut_cells PROPERTIES ENVIRONMENT "${_flow_py_env}"
+                       LABELS verify SKIP_RETURN_CODE 77)
   # Walls without a solid: a selected velocity multigrid gives way to 'gauss_seidel' under drag, variable
   # density or implicit advection (its folded operator holds none of them): bitwise.
   add_test(NAME velocity_mg_walls_fallback

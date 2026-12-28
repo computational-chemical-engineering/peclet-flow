@@ -112,7 +112,7 @@ void Solver<Grid>::applyBackflowStab(int c) {
   int dims[3] = {e.x, e.y, e.z};
   long st[3] = {1, e.x, (long)e.x * e.y};
   FV AC = C[c].AC;
-  CCConst u = CCConst(C[c].u);
+  CCConst u = CCConst(C[c].u), rs = CCConst(C[c].rscale);
   const int a = c;  // the normal component of a face on axis a is component a
   for (int s = 0; s < 2; ++s) {
     if (bc_[2 * a + s] != 3 || !touchesGlobalFace(2 * a + s))
@@ -130,7 +130,9 @@ void Solver<Grid>::applyBackflowStab(int c) {
           const long i = (long)p0 * sb + (long)p1 * sc + (long)bic * sa;
           const double back = sgn * u(i);  // > 0 exactly where the outflow reverses (|min(u.n,0)|)
           if (back > 0.0)
-            AC(i) += (MReal)(beta * rho * back);  // dissipative diagonal (u_ext = 0)
+            // dissipative diagonal (u_ext = 0), times the row scale of a cut cell (1 elsewhere) as
+            // every other term of the row, or it acts as beta / rscale there
+            AC(i) += (MReal)(rs(i) * (beta * rho * back));
         });
   }
 }

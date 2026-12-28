@@ -2777,7 +2777,8 @@ class Solver {
   // dissipative (u_ext=0), so it is implicit + unconditionally stable, and INERT where the outlet
   // is outgoing (u.n>=0) -> the channel and any non-reversing outflow stay byte-identical. Applied
   // to C[c].AC after buildAdvStencil (per Picard iteration, lagged at u^k); only the component
-  // normal to each outflow face.
+  // normal to each outflow face. In a cut cell of a solid at the outlet it carries the row scale
+  // `rscale` (tests/python/test_backflow_cut_cells.py).
   void applyBackflowStab(int c);
 
 
