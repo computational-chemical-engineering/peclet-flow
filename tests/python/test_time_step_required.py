@@ -174,7 +174,7 @@ def test_vof_limits():
                 out.append([np.array(a) for a in (r.get_u(), r.get_v(), r.get_w(), r.get_p(), r.get_vof())])
             check(f"{tag}: the run is unchanged", np.any(out[0][0]) and all(map(np.array_equal, *out)))
             if flow == "inlet":
-                continue
+                continue  # test_first_step_inlet
             out = []
             for by_hand in (False, True):  # step_adaptive as the first call
                 r = two_phase(cls, extent, flow)
@@ -187,6 +187,30 @@ def test_vof_limits():
                 out.append((np.array(r.get_u()), np.array(r.get_vof()), first, r.dt))
             check(f"{tag}: step_adaptive without set_dt", np.any(out[0][0]) and all(map(np.array_equal, *out)),
                   f"dt = {out[0][2]:.6g}")
+
+
+def test_first_step_inlet():
+    print("   the first step beside an inflow face: the boundary velocity is held in units of the first dt")
+    for extent in (None, 0.06):
+        for blocks in (False, True):
+            dt = 0.2 * 0.25 * (1.0 if extent is None else extent / N) / 0.3  # 0.2 cfl_dt
+            out = []
+            for how in ("set_dt", "limits, set_dt", "step_adaptive"):
+                s = two_phase(pf.Solver, extent, "inlet")
+                if blocks:
+                    s.enable_vof_blocks_from_field([(4, 4, 4, 8, 8, 8)])
+                if how == "limits, set_dt":
+                    s.vof_step_limits()
+                if how == "step_adaptive":
+                    s.step_adaptive(dt_max=dt)
+                else:
+                    s.set_dt(dt)
+                    s.step()
+                out.append([np.array(a) for a in (s.get_u(), s.get_v(), s.get_w(), s.get_p(), s.get_vof())])
+            d = [max(np.abs(a - b).max() for a, b in zip(out[0], o)) for o in out[1:]]
+            check(f"{'cells' if extent is None else 'extent'}{', blocks' if blocks else ''}",
+                  np.any(out[0][0]) and max(d) == 0.0, "difference from set_dt + step after "
+                  f"vof_step_limits {d[0]:.1e}, with step_adaptive {d[1]:.1e}; max|u| = {np.abs(out[0][0]).max():.2g}")
 
 
 def test_properties():
@@ -241,6 +265,7 @@ def test_initial_velocity():
 if __name__ == "__main__":
     test_refusals()
     test_vof_limits()
+    test_first_step_inlet()
     test_properties()
     test_initial_velocity()
     print("PASS" if not FAIL else f"FAIL: {len(FAIL)} of the checks")

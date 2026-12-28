@@ -92,11 +92,26 @@ void Solver<Grid>::advectVofKinematic(double dtPhysArg) {
 }
 
 template <class Grid>
+double Solver<Grid>::vofCellsPerTime() {
+  // The bridge to the colour block writes the boundary values into the velocity, in the unit of
+  // time in force. The first set_dt changes that unit under an extent, so they are taken out again.
+  CCField keep[3];
+  for (int c = 0; c < 3; ++c) {
+    keep[c] = CCField("vofKeepVelocity", n_);
+    Kokkos::deep_copy(keep[c], C[c].u);
+  }
+  const double cells = vofCourantOver(1.0);
+  for (int c = 0; c < 3; ++c)
+    Kokkos::deep_copy(C[c].u, keep[c]);
+  return cells;
+}
+
+template <class Grid>
 typename Solver<Grid>::VofStepLimits Solver<Grid>::vofStepLimits() {
   VofStepLimits L;
   // cfl_dt = limit * h / max|uf| holds no time step. With one it is taken from the Courant number
   // of that step; without one from the velocity in its own unit, cells per internal time unit.
-  const double cells = vofCourantOver(dtSet_ ? dt_ : 1.0);
+  const double cells = dtSet_ ? vofCourantOver(dt_) : vofCellsPerTime();
   const double time = dtSet_ ? dtPhys_ : u_.timeToPhys();
   if (dtSet_)
     L.courant = cells;
@@ -171,6 +186,7 @@ double Solver<Grid>::stepAdaptive(double cflTarget, double capillaryCflTarget, d
         "explicit two-phase limits vof_step_limits() reports)");
   if (!(cflTarget > 0.0) || !(capillaryCflTarget > 0.0) || !(dtMax > 0.0))
     throw std::runtime_error("step_adaptive: cfl_target, capillary_cfl and dt_max must be > 0");
+  const bool first = !dtSet_;  // the setDt below then pins the unit of the boundary velocities
   const VofStepLimits L = vofStepLimits();
   double dt = cflTarget * L.cflDt;
   const double dc = capillaryCflTarget * L.capillaryDt;
@@ -184,8 +200,9 @@ double Solver<Grid>::stepAdaptive(double cflTarget, double capillaryCflTarget, d
                              ") - pass a finite dt_max when neither limit is active");
   setDt(dt);
   // The limits were just evaluated on this exact state, so `step()`'s own head-of-step
-  // pre-check (item 1) would repeat the interface-local reduction and the g=3 fill for nothing.
-  vofPrecheckDone_ = true;
+  // pre-check (item 1) would repeat the interface-local reduction and the g=3 fill for nothing --
+  // but for the first dt, after which the boundary velocities are filled in the new unit.
+  vofPrecheckDone_ = !first;
   step();
   return dt;
 }

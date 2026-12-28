@@ -3315,6 +3315,8 @@ class Solver {
   double vofMaxCourant();
   // The same over a given INTERNAL time: with 1.0 it is max|uf|/h in cells per internal time unit.
   double vofCourantOver(double dtInt);
+  // vofCourantOver(1.0), leaving the velocity bitwise as it was: for the limits before the first dt.
+  double vofCellsPerTime();
 
 
   // The interface-local Courant number of the step just taken (0 before the first step).
