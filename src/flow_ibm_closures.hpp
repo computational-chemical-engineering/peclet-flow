@@ -635,7 +635,7 @@ void Solver<Grid>::addDragDiagonal(int c) {
   CCExec space;
   C3 e = e_;
   FV AC = C[c].AC;
-  CCConst beta = CCConst(dragBeta_);
+  CCConst beta = CCConst(dragBeta_), rs = CCConst(C[c].rscale);
   const long sc = strideOf(c);
   // Porous continuity: the projection's operator/correction carry the FACE drag relaxation
   // w_f = idt/(idt + beta_f), beta_f = 1/2(beta(i)+beta(i-sc)) (buildPorousCoeffDrag /
@@ -650,13 +650,18 @@ void Solver<Grid>::addDragDiagonal(int c) {
   // cell value, half a cell off the face, while its RHS target beta*u_p in force_* is placed by the
   // same Grid::atVelocity), the cell value collocated. Target and diagonal must agree, or a uniform
   // particle velocity does not give a uniform steady gas velocity.
+  // The row of a cut cell carries the cut-cell scale D = rscale (ibmModifyStencil, called just
+  // before this): time term, viscous links and the whole right-hand side, the drag target included.
+  // The drag carries it too, or it acts as beta/D. The row divided by D then has the diagonal idt +
+  // beta_f in every cell, cut or not, which is the w_f of the projection. rscale == 1 off the cut
+  // cells.
   using MD = MDRange3<CCExec>;
   Kokkos::parallel_for(
       "peclet::flow::add_drag_diag", MD(space, {G, G, G}, {e.x - G, e.y - G, e.z - G}),
       KOKKOS_LAMBDA(int x, int y, int z) {
         const long i = (long)x + (long)y * e.x + (long)z * (long)e.x * e.y;
         const double bd = Grid::atVelocity(beta, i, sc);
-        AC(i) = (MReal)((double)AC(i) + bd);
+        AC(i) = (MReal)((double)AC(i) + rs(i) * bd);
       });
 }
 

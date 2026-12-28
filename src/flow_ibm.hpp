@@ -5124,9 +5124,9 @@ class Solver {
 
 
   // Add the drag coefficient at the unknown's location, Grid::atVelocity(beta) (face mean on the
-  // MAC grid, cell value collocated), to the momentum diagonal of component c. Called after
-  // each stencil (re)build when hasDrag_. All-fluid (rscale==1) is exact; the drag×cut-cell-IBM
-  // interaction (rscale≠1) is untested (documented).
+  // MAC grid, cell value collocated), to the momentum diagonal of component c, times the row scale
+  // `rscale` of a cut cell. Called after each stencil (re)build (which sets rscale) when hasDrag_.
+  // Gate: tests/python/test_drag_cut_cells.py.
   void addDragDiagonal(int c);
 
 

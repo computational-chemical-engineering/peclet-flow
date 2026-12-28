@@ -500,6 +500,30 @@ if(PECLET_FLOW_BUILD_TESTS)
            WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
   set_tests_properties(drag_velocity_solver PROPERTIES ENVIRONMENT "${_flow_py_env}"
                        LABELS verify SKIP_RETURN_CODE 77)
+  # The implicit drag has its full weight in the cut cells of an immersed solid (it acted as beta / D, D
+  # the cut-cell row scale): Brinkman flow between plates, its order, walls and particles that co-move.
+  add_test(NAME drag_cut_cells
+           COMMAND ${Python_EXECUTABLE}
+                   ${CMAKE_CURRENT_SOURCE_DIR}/tests/python/test_drag_cut_cells.py
+           WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
+  set_tests_properties(drag_cut_cells PROPERTIES ENVIRONMENT "${_flow_py_env}"
+                       LABELS verify SKIP_RETURN_CODE 77)
+  # The pressure loop of the porous mode at an immersed wall: one step removes a pressure disturbance to
+  # 1e-9 of it (0.06 to 0.42 were left while the drag had the wrong weight in cut cells).
+  add_test(NAME drag_pressure_loop
+           COMMAND ${Python_EXECUTABLE}
+                   ${CMAKE_CURRENT_SOURCE_DIR}/tests/python/test_drag_pressure_loop.py
+           WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
+  set_tests_properties(drag_pressure_loop PROPERTIES ENVIRONMENT "${_flow_py_env}"
+                       LABELS verify SKIP_RETURN_CODE 77)
+  if(PECLET_FLOW_MPI)
+    add_test(NAME drag_pressure_loop_np2
+             COMMAND ${MPIEXEC_EXECUTABLE} -np 2 ${MPIEXEC_PREFLAGS} ${Python_EXECUTABLE}
+                     ${CMAKE_CURRENT_SOURCE_DIR}/tests/python/test_drag_pressure_loop.py
+             WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
+    set_tests_properties(drag_pressure_loop_np2 PROPERTIES ENVIRONMENT "${_flow_py_env}"
+                         LABELS verify PROCESSORS 2 SKIP_RETURN_CODE 77)
+  endif()
   # Walls without a solid: a selected velocity multigrid gives way to 'gauss_seidel' under drag, variable
   # density or implicit advection (its folded operator holds none of them): bitwise.
   add_test(NAME velocity_mg_walls_fallback

@@ -40,6 +40,33 @@ A_{p,f} = idt + β_f
   three-way consistency (diagonal ↔ operator ↔ correction) makes the incremental predictor cancel a
   pressure perturbation exactly in one step; with any mismatch the pressure loop has gain
   `|1 − (idt+β_f)/A_p^{momentum}|` and a fixed bed diverges whenever `β > ρ/dt`.
+- **Cut cells of an immersed solid.** The row of a cut cell is the equation above multiplied by its
+  cut-cell scale `D_f` (`rscale`; `θ(1+θ)` next to one flat wall at `θ` cells), the whole right-hand
+  side included. The drag carries `D_f` as well, so the row divided by `D_f` has the diagonal
+  `idt + β_f` in every cell, a pressure change `δP` moves `u*_f` by `−∂δP/(idt + β_f)` (the viscous
+  part aside, as elsewhere), and the `w_f` below holds in cut cells without a factor of its own.
+  *Until 2026-12 the drag was added to the diagonal without `D_f`.* It then acted as `β_f/D_f`: five
+  times too strong at `θ = 0.17`, up to two times too weak for `θ → 1`. Walls and particles moving
+  with one velocity did not carry the gas along, and one step of the pressure loop left the fraction
+  `1 − (idt + β_f)/(idt + β_f/D_f)` of a pressure perturbation (between 0 and 1 for `D_f < 1`,
+  down to −1 for `D_f → 2`) where it should leave none. Gates: `tests/python/test_drag_cut_cells.py`
+  for the weight of the drag (the one-dimensional scheme; walls and particles that move together) and
+  `tests/python/test_drag_pressure_loop.py` for the pressure loop (one step leaves less than `1e-9`
+  of a disturbance at a sphere and in a square duct; before, 0.06 to 0.42).
+  *Fixed walls on a coarse grid do not become more accurate.* The extra force of the old scheme acted
+  on one cell, where the velocity is of order `h`; its effect on the flow rate is of second order, and
+  it cancelled part of the error of the wall closure. The error of `dp/dx` in the developed flow through
+  a porous slit between immersed plates (width `W` of `N` cells, `ε = 0.45`, r.m.s. over three wall
+  positions, against the exact Brinkman solution) is now larger:
+
+  | `βW²/μ` | scheme | `N` = 12 | 24 | 36 |
+  |---|---|---|---|---|
+  | 200 | drag × `D_f` | 1.48 % | 0.41 % | 0.19 % |
+  | 200 | before | 0.38 % | 0.19 % | 0.12 % |
+  | 5000 | drag × `D_f` | 2.45 % | 1.12 % | 0.62 % |
+  | 5000 | before | 1.64 % | 0.46 % | 0.19 % |
+
+  An order or an error of the flow rate between fixed walls is therefore no test of the drag's weight.
 - **Convection**: fully-implicit first-order upwind (FOU) in the stencil + explicit
   deferred-correction TVD (Koren) — unconditionally stable at the large coupled dt. Enabled by the
   coupling by default.
