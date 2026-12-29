@@ -579,6 +579,20 @@ if(PECLET_FLOW_BUILD_TESTS)
     set_tests_properties(thin_periodic_box_np2 PROPERTIES ENVIRONMENT "${_flow_py_env}"
                          LABELS verify PROCESSORS 2 SKIP_RETURN_CODE 77)
   endif()
+  # An outflow on the low side of an axis gives the mirror image of one on the high side.
+  add_test(NAME low_side_outflow
+           COMMAND ${Python_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/python/test_low_side_outflow.py
+           WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
+  set_tests_properties(low_side_outflow PROPERTIES ENVIRONMENT "${_flow_py_env}"
+                       LABELS verify SKIP_RETURN_CODE 77)
+  if(PECLET_FLOW_MPI)
+    add_test(NAME low_side_outflow_np2
+             COMMAND ${MPIEXEC_EXECUTABLE} -np 2 ${MPIEXEC_PREFLAGS} ${Python_EXECUTABLE}
+                     ${CMAKE_CURRENT_SOURCE_DIR}/tests/python/test_low_side_outflow.py
+             WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
+    set_tests_properties(low_side_outflow_np2 PROPERTIES ENVIRONMENT "${_flow_py_env}"
+                         LABELS verify PROCESSORS 2 SKIP_RETURN_CODE 77)
+  endif()
   # Walls without a solid: a selected velocity multigrid gives way to 'gauss_seidel' under drag, variable
   # density or implicit advection (its folded operator holds none of them): bitwise.
   add_test(NAME velocity_mg_walls_fallback
