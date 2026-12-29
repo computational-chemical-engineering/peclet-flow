@@ -30,7 +30,9 @@
 //       lemma of the static solid clearance on a battery of walls and spheres, a single-defect
 //       sweep and (review S2a) non-periodic domain faces two spheres touch, with the solver's
 //       Neumann-copied mask ghosts and, as the sensitivity case, raw ones (details at
-//       testSolidClearance).
+//       testSolidClearance);
+//   (l) the row split of vof/sharp_rows.hpp: averaged face props off the row lists plus the sharp
+//       ones on them is the one-pass kernel, bitwise (flags and lists vs a host oracle).
 // The host oracles of (e) and (f) transcribe the owner set and its mean (§5.8) independently.
 #include <algorithm>
 #include <array>
@@ -44,12 +46,14 @@
 #include <random>
 #include <sstream>
 #include <string>
+#include <type_traits>
 #include <vector>
 
 #include "cut_cell_ibm.hpp"
 #include "full_stress.hpp"
 #include "grid_layout.hpp"  // Staggered::offset; mac_ibm.hpp (buildIbmOverlay, ibmSolidMask)
 #include "mac_approx_projection.hpp"  // buildCellFraction
+#include "vof/sharp_rows.hpp"
 #include "vof/sharp_viscous.hpp"
 
 #ifndef SHARP_VISCOUS_REF
@@ -1093,6 +1097,158 @@ void testBand() {
   CHECK(badSym == 0 && badM == 0, "symmetric M-matrix");
   CHECK(nCellIf > 100 && badSplit == 0,
         "WO-5b split: 2mu(C) implicit, 0 explicit on interfacial cells");
+}
+
+// (l) The row split (vof/sharp_rows.hpp): a row kernel run as the averaged face props on the rows
+// without a band face plus `SharpFaceProps` on the listed others is the one pass with
+// `SharpFaceProps`, bit for bit. In both roles and per component: the premise -- on a row outside
+// the list all six β, idiag and μ* are the averaged ones, bitwise; the flags against a brute-force
+// host oracle; the lists; then the two production kernels, split against whole, with random
+// velocities, row scales and regular-node masks.
+long countRowMismatch(const sv::SharpRows& R, const sv::SharpFaceProps& sp, const Blk& b) {
+  const sv::SvByte flag = R.flag;
+  const int bit = 1 << sp.c;
+  const long s1 = b.st[1], s2 = b.st[2];
+  long bad = 0;
+  Kokkos::parallel_reduce(
+      "test::row_mismatch",
+      MDRange3<CCExec>(CCExec(), {b.G, b.G, b.G}, {b.e[0] - b.G, b.e[1] - b.G, b.e[2] - b.G}),
+      KOKKOS_LAMBDA(int x, int y, int z, long& acc) {
+        const long i = x + y * s1 + z * s2, st[3] = {1, s1, s2};
+        if (flag(i) & bit)
+          return;
+        bool same = sp.idiag(i) == sp.base.idiag(i) && sp.muRef(i) == sp.base.muRef(i);
+        for (int a = 0; a < 3; ++a)
+          for (int sg = -1; sg <= 1; sg += 2) {
+            const long j = i + sg * st[a];
+            same = same && sp.beta(i, j) == sp.base.beta(i, j) &&
+                   sp.beta(j, i) == sp.base.beta(j, i);  // the kernels take both orders
+          }
+        acc += same ? 0 : 1;
+      },
+      bad);
+  return bad;
+}
+
+bool sameBits(DV a, DV b) {
+  const auto x = toHost(a), y = toHost(b);
+  return std::memcmp(x.data(), y.data(), x.size() * sizeof(double)) == 0;
+}
+
+template <bool kSolid>
+bool splitStressSame(const Blk& b, const Geo& o, const sv::SharpRows& R,
+                     const sv::SharpFaceProps& sp, DV rs, const RegConst (&reg)[3], double wc,
+                     bool skipLo) {
+  const C3 e{b.e[0], b.e[1], b.e[2]};
+  const CCConst v[3] = {o.v[0], o.v[1], o.v[2]};
+  DV whole("whole", b.cells), split("split", b.cells);
+  Kokkos::deep_copy(whole, 0.3);
+  Kokkos::deep_copy(split, 0.3);
+  addFullStressRhs<sv::SharpFaceProps, kSolid>(sp.c, whole, CCConst(rs), v, sp, e, b.G, wc, skipLo,
+                                               reg);
+  R.split(sp, [&](const auto& fp, const auto& cells) {
+    addFullStressRhs<std::decay_t<decltype(fp)>, kSolid>(sp.c, split, CCConst(rs), v, fp, e, b.G,
+                                                         wc, skipLo, reg, cells);
+  });
+  Kokkos::fence();
+  return sameBits(whole, split);
+}
+
+void testRowSplit() {
+  long nRow = 0, nList = 0, badBeta = 0, badFlag = 0, badList = 0, badBand = 0, badStress = 0;
+  std::mt19937 rng(20261222);
+  std::uniform_real_distribution<double> U(-1.0, 1.0);
+  for (int an = 0; an < 2; ++an)
+    for (double ratio : {1e-2, 1e3}) {
+      Blk b(15, 12, 13);
+      double ell[3] = {1.0, 1.0, 1.0};
+      if (an) {
+        ell[1] = 1.5;
+        ell[2] = 2.0;
+      }
+      const double w[3] = {1.0 / (ell[0] * ell[0]), 1.0 / (ell[1] * ell[1]),
+                           1.0 / (ell[2] * ell[2])};
+      std::vector<double> col, pm[3], pa, v[3], rsH(b.cells);
+      sphereGeom(b, ell, col, pm, pa);
+      for (auto& x : v) {
+        x.resize(b.cells);
+        for (double& q : x)
+          q = U(rng);
+      }
+      for (double& q : rsH)
+        q = 0.5 + 0.25 * U(rng);
+      const int dlo[3] = {-kBig, -kBig, -kBig}, dhi[3] = {kBig, kBig, kBig};
+      const double muA = ratio, muB = 1.0;
+      Geo o = makeGeo(b, col, pm, pa, v, dlo, dhi, 1e-12, muA, muB, ell);
+      DV mu = muField(b, col, muA, muB), rs = toDev(rsH);
+      RegConst reg[3];
+      for (int c = 0; c < 3; ++c) {  // about one node in eight not regular
+        RegMask m("reg", b.cells);
+        auto h = Kokkos::create_mirror_view(m);
+        for (long i = 0; i < b.cells; ++i)
+          h(i) = U(rng) > -0.75;
+        Kokkos::deep_copy(m, h);
+        reg[c] = m;
+      }
+      const sv::SvList list("list", b.cells);
+      const long nl = sv::sharpRhsCompact(o.g, b.G, list);
+      sv::SharpRows R;
+      R.allocate(b.cells);
+      R.build(o.g, list, nl);
+      Kokkos::fence();
+      const auto flag = toHost(R.flag), cls = toHost(o.cls);
+      for (int c = 0; c < 3; ++c) {
+        // the oracle: the cells beta() tests on the row's six faces, face by face
+        std::vector<long> want;
+        for (int z = b.G; z < b.e[2] - b.G; ++z)
+          for (int y = b.G; y < b.e[1] - b.G; ++y)
+            for (int x = b.G; x < b.e[0] - b.G; ++x) {
+              const long i = b.id(x, y, z), sc = b.st[c];
+              bool hit = cls[i] || cls[i - sc];  // the cell links
+              for (int a = 0; a < 3; ++a)
+                for (int up = 0; up < 2 && a != c; ++up) {
+                  const long k = i + up * b.st[a], sa = b.st[a];
+                  hit = hit || cls[k] || cls[k - sa] || cls[k - sc] || cls[k - sa - sc];
+                }
+              badFlag += hit != (((flag[i] >> c) & 1) != 0);
+              if (hit)
+                want.push_back(i);
+              ++nRow;
+            }
+        nList += (long)want.size();
+        const auto got = Kokkos::create_mirror_view_and_copy(Kokkos::HostSpace(), R.rows[c]);
+        badList += R.count.n[c] != (long)want.size();
+        for (long r = 0; r < std::min(R.count.n[c], (long)want.size()); ++r)
+          badList += got(r) != want[r];
+        const auto si = sharpFP(o, mu, c, 0.7);
+        const auto se = sharpFP(o, mu, c, 0.7, sv::SvRole::kExplicit);
+        for (const auto& sp : {si, se}) {
+          badBeta += countRowMismatch(R, sp, b);
+          Bands W(b.cells), S(b.cells);
+          const auto bands = [&](Bands& B, const auto& fp, const auto& cells) {
+            ibmBuildDiffusionVar(B.A[0], B.A[1], B.A[2], B.A[3], B.A[4], B.A[5], B.A[6], b.e[0],
+                                 b.e[1], b.e[2], b.G, fp, w[0], w[1], w[2], cells);
+          };
+          bands(W, sp, AllCells());
+          R.split(sp, [&](const auto& fp, const auto& cells) { bands(S, fp, cells); });
+          Kokkos::fence();
+          for (int q = 0; q < 7; ++q)
+            badBand += !sameBits(W.A[q], S.A[q]);
+        }
+        for (bool skipLo : {false, true}) {
+          badStress += !splitStressSame<false>(b, o, R, se, rs, reg, w[c], skipLo);
+          badStress += !splitStressSame<true>(b, o, R, se, rs, reg, w[c], skipLo);
+        }
+      }
+    }
+  std::printf(
+      "(l) row split: %ld rows, %ld with a band face; unlisted rows not bitwise 'averaged' %ld, "
+      "flags %ld, lists %ld wrong; split vs whole: %ld bands, %ld stress fields differ\n",
+      nRow, nList, badBeta, badFlag, badList, badBand, badStress);
+  CHECK(nList > 1000 && nList < nRow / 2, "the split is exercised on both halves");
+  CHECK(badBeta == 0, "SharpFaceProps is the averaged value on every unlisted row, both roles");
+  CHECK(badFlag == 0 && badList == 0, "row flags and lists vs the face-by-face oracle");
+  CHECK(badBand == 0 && badStress == 0, "split kernels bitwise the one-pass kernels");
 }
 
 // Host transcription of the explicit band terms of the u_c rows (§5.4): sample arrays, then the
@@ -2326,6 +2482,7 @@ int main(int argc, char** argv) {
     CHECK(clsDigest == 0x1e926bf13441dab6ULL,
           "no solid: classes differ from the pre-change "
           "classifier (WO-B1 step 1 digest 1e926bf13441dab6)");
+    testRowSplit();  // after the digest check: it classifies fields of its own
   }
   Kokkos::finalize();
   if (failures)
