@@ -126,8 +126,8 @@ class CycleRecombination {
 
   // The six sums of one step, reduced as one value.
   struct Sums {
-    double a[M];    // <y, y_j>
-    double yy, fy;  // <y, y>, <f, y>
+    double a[M];                           // <y, y_j>
+    double yy, fy;                         // <y, y>, <f, y>
     KOKKOS_FUNCTION Sums() : Sums(0.0) {}  // not explicit: Kokkos' CUDA reduction writes T v = {}
     KOKKOS_FUNCTION explicit Sums(double v) : a{v, v, v, v}, yy(v), fy(v) {}
     KOKKOS_FUNCTION Sums& operator+=(const Sums& o) {
