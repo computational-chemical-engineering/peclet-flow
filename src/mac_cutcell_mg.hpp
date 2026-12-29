@@ -34,6 +34,7 @@
 #include "mac_pressure.hpp"
 #include "mg_bottom_direct.hpp"              // §13: the direct preconditioner of the device bottom
 #include "peclet/core/solver/graph_amg.hpp"  // decomposition-agnostic algebraic bottom solve
+#include "periodic_ghosts.hpp"
 #include "star_elimination.hpp"  // StarOverlay + starApplyDelta (mode-B fluid-only PCG matvec)
 
 // Multi-rank (MPI) path is opt-in: the single-GPU module never links MPI, so all distributed code
@@ -6437,10 +6438,7 @@ class CutcellMG {
         "peclet::flow::mg_pfill", MDRange2<CCExec>(space, {0, 0}, {dims[b], dims[c]}),
         KOKKOS_LAMBDA(int p0, int p1) {
           const long base = (long)p0 * sb + (long)p1 * sc;
-          for (int gl = 0; gl < G; ++gl) {
-            ff(base + (long)gl * sa) = ff(base + (long)(gl + N) * sa);
-            ff(base + (long)(G + N + gl) * sa) = ff(base + (long)(G + gl) * sa);
-          }
+          wrapGhostLine(ff, base, sa, N, G);
         });
   }
 #ifdef PECLET_FLOW_MPI

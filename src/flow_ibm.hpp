@@ -51,6 +51,7 @@
 #include "mac_velocity_mg.hpp"
 #include "peclet/core/field/field_set.hpp"
 #include "peclet/core/solver/anderson.hpp"  // AndersonRole of the march state (MarchState)
+#include "periodic_ghosts.hpp"
 #include "property_closures.hpp"
 #include "scalar_cutcell_geometry.hpp"  // cut-cell scalars: the geometry record (WO-2)
 #include "scalar_cutcell_operator.hpp"  // cut-cell scalars: operator + per-scalar state (WO-3)

@@ -1183,6 +1183,10 @@ void Solver<Grid>::fillGhostsFaces(CCField f) {
     return;
   }  // halo gives all ghosts; the 7-pt smoother uses the faces
 #endif
+  if (nx_ < G || ny_ < G || nz_ < G) {
+    fillGhosts(f);  // an outer ghost images a ghost: only the sequential passes reach it
+    return;
+  }
   CCExec space;
   C3 e = e_;
   const int Nx = nx_, Ny = ny_, Nz = nz_;
@@ -1193,17 +1197,18 @@ void Solver<Grid>::fillGhostsFaces(CCField f) {
       KOKKOS_LAMBDA(long n) {
         const int ix = (int)(n % Nx), iy = (int)((n / Nx) % Ny), iz = (int)(n / ((long)Nx * Ny));
         const long i = (long)(ix + G) * sx + (long)(iy + G) * sy + (long)(iz + G) * sz;
+        // not else-if: with fewer than 2 G cells a cell can have its image at both ends
         if (ix < G)
           ff(i + (long)Nx * sx) = ff(i);
-        else if (ix >= Nx - G)
+        if (ix >= Nx - G)
           ff(i - (long)Nx * sx) = ff(i);
         if (iy < G)
           ff(i + (long)Ny * sy) = ff(i);
-        else if (iy >= Ny - G)
+        if (iy >= Ny - G)
           ff(i - (long)Ny * sy) = ff(i);
         if (iz < G)
           ff(i + (long)Nz * sz) = ff(i);
-        else if (iz >= Nz - G)
+        if (iz >= Nz - G)
           ff(i - (long)Nz * sz) = ff(i);
       });
 }
@@ -1223,10 +1228,7 @@ void Solver<Grid>::fillAxis(CCField f, int axis) {
       "peclet::flow::ibm_pfill", MDRange2<CCExec>(space, {0, 0}, {dims[b], dims[c]}),
       KOKKOS_LAMBDA(int p0, int p1) {
         const long base = (long)p0 * sb + (long)p1 * sc;
-        for (int gl = 0; gl < G; ++gl) {
-          ff(base + (long)gl * sa) = ff(base + (long)(gl + N) * sa);
-          ff(base + (long)(G + N + gl) * sa) = ff(base + (long)(G + gl) * sa);
-        }
+        wrapGhostLine(ff, base, sa, N, G);
       });
 }
 

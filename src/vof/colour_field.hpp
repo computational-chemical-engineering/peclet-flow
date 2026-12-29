@@ -48,6 +48,7 @@
 #include <Kokkos_Core.hpp>
 
 #include "mac_stencils.hpp"  // peclet::flow::SExec, SField, I3, L3
+#include "periodic_ghosts.hpp"
 #include "policy.hpp"
 
 namespace peclet::flow::vof {
@@ -89,10 +90,7 @@ inline void periodicFill(SField f, I3 e, int g, bool px, bool py, bool pz) {
         "vof::periodicFill", MDRange2<SExec>(SExec(), {0, 0}, {dims[b], dims[c]}),
         KOKKOS_LAMBDA(int p0, int p1) {
           const long base = static_cast<long>(p0) * sb + static_cast<long>(p1) * sc;
-          for (int gl = 0; gl < g; ++gl) {
-            f(base + static_cast<long>(gl) * sa) = f(base + static_cast<long>(gl + N) * sa);
-            f(base + static_cast<long>(g + N + gl) * sa) = f(base + static_cast<long>(g + gl) * sa);
-          }
+          wrapGhostLine(f, base, sa, N, g);
         });
   }
 }

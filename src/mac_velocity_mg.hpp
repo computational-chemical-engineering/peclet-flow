@@ -34,6 +34,7 @@
 #include "mac_ibm.hpp"            // ibmRbgsStencilColor (pin smoother), MConst
 #include "mac_velocity_mg_cut_cell.hpp"
 #include "mac_velocity_mg_stop.hpp"
+#include "periodic_ghosts.hpp"
 #include "policy.hpp"
 #include "staggered_advection.hpp"  // fou_operator_aniso (upwind-convective coarse op)
 
@@ -1164,10 +1165,7 @@ class VelocityMG {
         "peclet::flow::vmg_pfill", MDRange2<CCExec>(space, {0, 0}, {dims[b], dims[c]}),
         KOKKOS_LAMBDA(int p0, int p1) {
           const long base = (long)p0 * sb + (long)p1 * sc;
-          for (int gl = 0; gl < G; ++gl) {
-            ff(base + (long)gl * sa) = ff(base + (long)(gl + N) * sa);
-            ff(base + (long)(G + N + gl) * sa) = ff(base + (long)(G + gl) * sa);
-          }
+          wrapGhostLine(ff, base, sa, N, G);
         });
   }
 

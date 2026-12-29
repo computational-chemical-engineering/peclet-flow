@@ -14,6 +14,7 @@
 
 #include "mac_stencils.hpp"  // SField/SConst, I3, L3
 #include "mac_transfer.hpp"  // restrict_, prolong, T3
+#include "periodic_ghosts.hpp"
 #include "policy.hpp"
 
 namespace peclet::flow {
@@ -32,10 +33,7 @@ inline void mgPeriodicFill(SField f, I3 e, int N, int g) {
         "peclet::flow::mg_pfill", MD(space, {0, 0}, {dims[b], dims[c]}),
         KOKKOS_LAMBDA(int p0, int p1) {
           const long base = (long)p0 * sb + (long)p1 * sc;
-          for (int gl = 0; gl < g; ++gl) {
-            ff(base + (long)gl * sa) = ff(base + (long)(gl + N) * sa);
-            ff(base + (long)(g + N + gl) * sa) = ff(base + (long)(g + gl) * sa);
-          }
+          wrapGhostLine(ff, base, sa, N, g);
         });
   }
 }

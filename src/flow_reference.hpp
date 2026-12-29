@@ -17,6 +17,7 @@
 #include "mac_reductions.hpp"
 #include "mac_stencils.hpp"
 #include "mac_transfer.hpp"
+#include "periodic_ghosts.hpp"
 #include "policy.hpp"
 #include "staggered_advection.hpp"
 
@@ -229,11 +230,7 @@ class FlowReference {
         "peclet::flow::pfill", MD(space, {0, 0}, {dims[b], dims[c]}),
         KOKKOS_LAMBDA(int p0, int p1) {
           const long base = (long)p0 * sb + (long)p1 * sc;
-          for (int gl = 0; gl < G; ++gl) {
-            // low ghost gl  <- inner plane (gl + N)   ; high ghost (G+N+gl) <- inner plane (G+gl)
-            ff(base + (long)gl * sa) = ff(base + (long)(gl + N) * sa);
-            ff(base + (long)(G + N + gl) * sa) = ff(base + (long)(G + gl) * sa);
-          }
+          wrapGhostLine(ff, base, sa, N, G);
         });
   }
 
