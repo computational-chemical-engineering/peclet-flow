@@ -1419,8 +1419,9 @@ void Solver<Grid>::buildOpenFaceField() {
     }
     B3 e{e_.x, e_.y, e_.z};
     for (int a = 0; a < 3; ++a)
-      if (bc_[2 * a + 1] == 3 && touchesGlobalFace(2 * a + 1))
-        bcNeumannGhost(ufOpen_[a], e, G, a, 1);
+      for (int s = 0; s < 2; ++s)
+        if (bc_[2 * a + s] == 3 && touchesGlobalFace(2 * a + s))
+          bcOutflowComp(ufOpen_[a], e, G, a, s, /*comp=*/a, /*fold=*/0);
   }
 }
 
