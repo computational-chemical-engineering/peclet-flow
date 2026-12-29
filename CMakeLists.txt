@@ -675,6 +675,22 @@ if(PECLET_FLOW_BUILD_TESTS)
                            LABELS verify PROCESSORS ${_np} SKIP_RETURN_CODE 77)
     endforeach()
   endif()
+  # A closed domain face is not surface of a moving body: no flux through a closed box, the area of the body
+  # and the traction as without domain walls.
+  add_test(NAME moving_body_domain_walls
+           COMMAND ${Python_EXECUTABLE}
+                   ${CMAKE_CURRENT_SOURCE_DIR}/tests/python/test_moving_body_domain_walls.py
+           WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
+  set_tests_properties(moving_body_domain_walls PROPERTIES ENVIRONMENT "${_flow_py_env}"
+                       LABELS verify SKIP_RETURN_CODE 77)
+  if(PECLET_FLOW_MPI)
+    add_test(NAME moving_body_domain_walls_np2
+             COMMAND ${MPIEXEC_EXECUTABLE} -np 2 ${MPIEXEC_PREFLAGS} ${Python_EXECUTABLE}
+                     ${CMAKE_CURRENT_SOURCE_DIR}/tests/python/test_moving_body_domain_walls.py
+             WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
+    set_tests_properties(moving_body_domain_walls_np2 PROPERTIES ENVIRONMENT "${_flow_py_env}"
+                         LABELS verify PROCESSORS 2 SKIP_RETURN_CODE 77)
+  endif()
   # The AUTO scheme's fallback to gauge-exact is kept at the next geometry build and after a rebalance (np 2),
   # and VoF counts also when it is enabled before the geometry: bitwise an explicit 'gauge-exact'.
   add_test(NAME collocated_auto_kept

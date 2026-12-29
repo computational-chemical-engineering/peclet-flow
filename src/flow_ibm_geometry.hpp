@@ -447,23 +447,40 @@ void Solver<Grid>::setSolidBuildOpenness() {
                               apertureOrder_);
   }
 #endif
-  if (hasBc_) {  // FLUX openness (beta): a face is OPEN only where it carries normal flux --
-                 // outflow, or
-    B3 e2{e_.x, e_.y, e_.z};
-    CCField oa[3] = {ox_, oy_, oz_};  // an inflow with nonzero normal velocity. Walls
-    for (int a = 0; a < 3; ++a)
-      for (int s = 0; s < 2; ++s) {    // and tangential-only Dirichlet faces (e.g. a
-        const int t = bc_[2 * a + s];  // lid: type 2 with zero normal vel) are CLOSED.
-        const bool open = (t == 3) || (t == 2 && (bcProf_[2 * a + s].extent(0) > 0 ||
-                                                  std::fabs(bcVel_[2 * a + s][a]) > 1e-12));
-        if (t != 0 && !open && touchesGlobalFace(2 * a + s))
-          bcZeroOpenness(oa[a], e2, G, a, s);  // rank-owned global face only
-      }
-  }  // the MG re-derives the OPERATOR openness alpha (inflow Neumann -> closed) per level via
-     // setBC.
+  closeDomainFaces();  // the MG re-derives the OPERATOR openness alpha (inflow Neumann -> closed)
+                       // per level via setBC.
   if (hasBc_)
     checkSealedInflowCells();
   bridgeOpenness();
+}
+
+// FLUX openness (beta): a face is OPEN only where it carries normal flux -- outflow, or an inflow
+// with nonzero normal velocity. Walls and tangential-only Dirichlet faces (e.g. a lid: type 2 with
+// zero normal velocity) are CLOSED.
+template <class Grid>
+void Solver<Grid>::closeDomainFaces() {
+  CCField oa[3] = {ox_, oy_, oz_};
+  for (int f = 0; f < 6; ++f) {
+    closedFaceOpen_[f] = CCField();
+    const int a = f / 2, s = f % 2, t = bc_[f];
+    const bool open =
+        (t == 3) || (t == 2 && (bcProf_[f].extent(0) > 0 || std::fabs(bcVel_[f][a]) > 1e-12));
+    if (t == 0 || open || !touchesGlobalFace(f))
+      continue;  // rank-owned global face only
+    const int dims[3] = {e_.x, e_.y, e_.z};
+    closedFaceOpen_[f] =
+        CCField("closedFaceOpen", (std::size_t)dims[(a + 1) % 3] * dims[(a + 2) % 3]);
+    mgSaveFacePlane(closedFaceOpen_[f], CCConst(oa[a]), e_, G, a, s);
+    bcZeroOpenness(oa[a], B3{e_.x, e_.y, e_.z}, G, a, s);
+  }
+}
+
+template <class Grid>
+BodyWallArea Solver<Grid>::bodyWallArea() const {
+  BodyWallArea w{{CCConst(ox_), CCConst(oy_), CCConst(oz_)}, {}, e_, G};
+  for (int f = 0; f < 6; ++f)
+    w.closed[f] = CCConst(closedFaceOpen_[f]);
+  return w;
 }
 
 template <class Grid>

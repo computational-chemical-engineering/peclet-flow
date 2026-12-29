@@ -704,18 +704,15 @@ void Solver<Grid>::addWallFluxDivergence(CCField d) {
     return;
   CCExec space;
   const C3 e = e_;
-  CCConst oxv = CCConst(ox_), oyv = CCConst(oy_), ozv = CCConst(oz_);
+  const BodyWallArea area = bodyWallArea();
   CCConst wx = CCConst(uwCell_[0]), wy = CCConst(uwCell_[1]), wz = CCConst(uwCell_[2]);
   using MD = MDRange3<CCExec>;
   Kokkos::parallel_for(
       "peclet::flow::wall_flux_div", MD(space, {G, G, G}, {e.x - G, e.y - G, e.z - G}),
       KOKKOS_LAMBDA(int x, int y, int z) {
-        const long sx = 1, sy = e.x, sz = (long)e.x * e.y;
-        const long i = (long)x + (long)y * sy + (long)z * sz;
-        const double ax = -(oxv(i + sx) - oxv(i));
-        const double ay = -(oyv(i + sy) - oyv(i));
-        const double az = -(ozv(i + sz) - ozv(i));
-        d(i) += wx(i) * ax + wy(i) * ay + wz(i) * az;
+        const long i = (long)x + (long)y * e.x + (long)z * (long)e.x * e.y;
+        const int p[3] = {x, y, z};
+        d(i) += wx(i) * area(0, p) + wy(i) * area(1, p) + wz(i) * area(2, p);
       });
   space.fence();
 }

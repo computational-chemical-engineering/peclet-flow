@@ -35,6 +35,7 @@
 
 #include "peclet/core/geom/device_scene.hpp"
 
+#include "body_wall_area.hpp"
 #include "collocated_varrho.hpp"  // rung V8: the collocated variable-density (mass-adjoint) kernels
 #include "face_props.hpp"
 #include "full_stress.hpp"
@@ -2296,10 +2297,18 @@ class Solver {
   // The wall area VECTOR is exact from the aperture identity -- apply the divergence theorem to
   // the constant field e_a over the cell's fluid region and the open-face terms telescope:
   //     A_wall = -(oE - oW, oN - oS, oT - oB)      (in h=1 cell units, matching divergOpen)
+  // with the GEOMETRIC openness on a closed domain face (bodyWallArea): a wall of the domain is not
+  // part of a body. Without that the domain walls moved fluid at the speed of the nearest body.
   // so continuity over the fluid region reads  div_open(u) + u_w . A_wall = 0. divergOpen has
   // already written the first term into `d`; this adds the second, leaving rhs = -(d) untouched
   // in form. Inert unless a moving instance exists.
   void addWallFluxDivergence(CCField d);
+
+  /// The wall-area vector of the bodies (body_wall_area.hpp) for the device kernels.
+  BodyWallArea bodyWallArea() const;
+  /// Close the domain faces without normal flux in ox_/oy_/oz_, keeping their geometric openness
+  /// in closedFaceOpen_.
+  void closeDomainFaces();
 
 
 
@@ -5690,6 +5699,9 @@ class Solver {
   // the cut cells consume it — moving geometry reads a wall velocity off the owner, and resolved
   // CFD-DEM posts the hydrodynamic force back to it. Empty until a scene is sampled.
   Kokkos::View<int*, CCMem> cutOwner_;
+  // The geometric openness of the domain faces that closeDomainFaces() closed, one plane per face
+  // (2*axis + side); empty for an open or periodic face and for a face of another rank.
+  CCField closedFaceOpen_[6];
   // MOVING GEOMETRY (Layer 3 rungs 2-3). Per-scene-instance rigid-body motion: host copies (KBs,
   // rank-replicated like the scene itself) plus the device mirrors the kernels capture. All-zero
   // motion => hasMotion_ stays false and EVERY path below is skipped, so a static solver is

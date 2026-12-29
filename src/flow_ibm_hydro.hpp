@@ -41,7 +41,7 @@ std::vector<double> Solver<Grid>::hydroForceTorque() {
   // hp ratios below turn the index-velocity gradient pair into the physical strain rate.
   const double kA0 = u_.vol / u_.hp[0], kA1 = u_.vol / u_.hp[1], kA2 = u_.vol / u_.hp[2];
   const double hp0 = u_.hp[0], hp1 = u_.hp[1], hp2 = u_.hp[2];
-  CCConst oxv = CCConst(ox_), oyv = CCConst(oy_), ozv = CCConst(oz_);
+  const BodyWallArea area = bodyWallArea();
   CCConst U = CCConst(C[0].u), Vv = CCConst(C[1].u), W = CCConst(C[2].u);
   CCConst Pf = CCConst(P_);
   CCConst sd = CCConst(sdf_);
@@ -60,8 +60,8 @@ std::vector<double> Solver<Grid>::hydroForceTorque() {
       KOKKOS_LAMBDA(int x, int y, int z) {
         const long st[3] = {1, e.x, (long)e.x * e.y};
         const long i = (long)x + (long)y * st[1] + (long)z * st[2];
-        const double A[3] = {-(oxv(i + st[0]) - oxv(i)), -(oyv(i + st[1]) - oyv(i)),
-                             -(ozv(i + st[2]) - ozv(i))};
+        const int cell[3] = {x, y, z};
+        const double A[3] = {area(0, cell), area(1, cell), area(2, cell)};
         if (A[0] == 0.0 && A[1] == 0.0 && A[2] == 0.0)
           return;  // no wall passes through this cell
         const int oi = own((std::size_t)(x - G) + (std::size_t)(y - G) * nx +
@@ -601,17 +601,16 @@ std::array<double, 3> Solver<Grid>::wallAreaProbe() {
     return out;
   CCExec space;
   const C3 e = e_, og = og_;
-  CCConst oxv = CCConst(ox_), oyv = CCConst(oy_), ozv = CCConst(oz_);
+  const BodyWallArea area = bodyWallArea();
   double sx = 0, sy = 0, sz = 0;
   Kokkos::parallel_reduce(
       "peclet::flow::wall_area_probe",
       MDRange3<CCExec>(space, {G, G, G}, {e.x - G, e.y - G, e.z - G}),
       KOKKOS_LAMBDA(int x, int y, int z, double& ax, double& ay, double& az) {
-        const long st[3] = {1, e.x, (long)e.x * e.y};
-        const long i = (long)x + (long)y * st[1] + (long)z * st[2];
-        ax += (double)(x - G + og.x) * -(oxv(i + st[0]) - oxv(i));
-        ay += (double)(y - G + og.y) * -(oyv(i + st[1]) - oyv(i));
-        az += (double)(z - G + og.z) * -(ozv(i + st[2]) - ozv(i));
+        const int p[3] = {x, y, z};
+        ax += (double)(x - G + og.x) * area(0, p);
+        ay += (double)(y - G + og.y) * area(1, p);
+        az += (double)(z - G + og.z) * area(2, p);
       },
       sx, sy, sz);
   space.fence();
@@ -632,17 +631,16 @@ double Solver<Grid>::wallFluxImbalance() {
     return 0.0;
   CCExec space;
   const C3 e = e_;
-  CCConst oxv = CCConst(ox_), oyv = CCConst(oy_), ozv = CCConst(oz_);
+  const BodyWallArea area = bodyWallArea();
   CCConst wx = CCConst(uwCell_[0]), wy = CCConst(uwCell_[1]), wz = CCConst(uwCell_[2]);
   double sum = 0.0;
   Kokkos::parallel_reduce(
       "peclet::flow::wall_flux_sum",
       MDRange3<CCExec>(space, {G, G, G}, {e.x - G, e.y - G, e.z - G}),
       KOKKOS_LAMBDA(int x, int y, int z, double& acc) {
-        const long sx = 1, sy = e.x, sz = (long)e.x * e.y;
-        const long i = (long)x + (long)y * sy + (long)z * sz;
-        acc += wx(i) * -(oxv(i + sx) - oxv(i)) + wy(i) * -(oyv(i + sy) - oyv(i)) +
-               wz(i) * -(ozv(i + sz) - ozv(i));
+        const long i = (long)x + (long)y * e.x + (long)z * (long)e.x * e.y;
+        const int p[3] = {x, y, z};
+        acc += wx(i) * area(0, p) + wy(i) * area(1, p) + wz(i) * area(2, p);
       },
       sum);
 #ifdef PECLET_FLOW_MPI
