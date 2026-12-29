@@ -107,7 +107,7 @@ static int testLevelTable(int rank, int size) {
   int levels[2];
   for (int minBlock : {1, 2}) {
     VelocityMG mg;
-    mg.initMpi(dec, 32, MPI_COMM_WORLD, /*inPlace=*/true, /*minPoints=*/4, minBlock);
+    mg.initMpi(dec, 32, MPI_COMM_WORLD, /*inPlace=*/true, {4, minBlock});
     levels[minBlock - 1] = mg.nLevels();
   }
   if (rank == 0)
@@ -119,8 +119,8 @@ static int testLevelTable(int rank, int size) {
 
 static int testCoarseDistance(const BlockDecomposer<3>& dec, const Sdf& sdf, int rank) {
   VelocityMG mg, ref;
-  mg.initMpi(dec, 32, MPI_COMM_WORLD, true, 4, 2);
-  ref.init(N, N, N, 32, 4);
+  mg.initMpi(dec, 32, MPI_COMM_WORLD, true, {4, 2});
+  ref.init(N, N, N, 32, {4, 1});
   for (VelocityMG* m : {&mg, &ref}) {
     VelocityMG::Level& l = m->level(0);
     CCField s("sdf", l.n);

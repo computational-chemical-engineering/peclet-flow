@@ -27,6 +27,7 @@
 #ifdef PECLET_FLOW_MPI
 #include <mpi.h>
 #endif
+#include <type_traits>
 #include <vector>
 
 #include "mac_cutcell.hpp"
@@ -92,23 +93,7 @@ class CycleRecombination {
       return true;
     }
     Sums q;
-    switch (stored_) {
-      case 0:
-        sums<0>(x, q);
-        break;
-      case 1:
-        sums<1>(x, q);
-        break;
-      case 2:
-        sums<2>(x, q);
-        break;
-      case 3:
-        sums<3>(x, q);
-        break;
-      default:
-        sums<M>(x, q);
-        break;
-    }
+    withPairs(stored_, [&](auto m) { sums<m()>(x, q); });
     sumOverRanks(q);
     if (q.yy == 0.0)
       return false;
@@ -123,23 +108,7 @@ class CycleRecombination {
     }
     const double alpha = q.fy / left;
     const int used = stored_, slot = stored_ == M ? 0 : stored_;
-    switch (used) {
-      case 0:
-        update<0>(x, coef, alpha, slot);
-        break;
-      case 1:
-        update<1>(x, coef, alpha, slot);
-        break;
-      case 2:
-        update<2>(x, coef, alpha, slot);
-        break;
-      case 3:
-        update<3>(x, coef, alpha, slot);
-        break;
-      default:
-        update<M>(x, coef, alpha, slot);
-        break;
-    }
+    withPairs(used, [&](auto m) { update<m()>(x, coef, alpha, slot); });
     norm2_[slot] = left;
     stored_ = slot + 1;
     return true;
@@ -155,9 +124,20 @@ class CycleRecombination {
 
   CCConst correction() const { return f_; }  // f at the present point, indexed by Cells::stored
 
+  // The six sums of one step, reduced as one value.
   struct Sums {
-    double a[M] = {};       // <y, y_j>
-    double yy = 0, fy = 0;  // <y, y>, <f, y>
+    double a[M];    // <y, y_j>
+    double yy, fy;  // <y, y>, <f, y>
+    KOKKOS_FUNCTION Sums() : Sums(0.0) {}  // not explicit: Kokkos' CUDA reduction writes T v = {}
+    KOKKOS_FUNCTION explicit Sums(double v) : a{v, v, v, v}, yy(v), fy(v) {}
+    KOKKOS_FUNCTION Sums& operator+=(const Sums& o) {
+      for (int j = 0; j < M; ++j)
+        a[j] += o.a[j];
+      yy += o.yy;
+      fy += o.fy;
+      return *this;
+    }
+    KOKKOS_FUNCTION friend Sums operator+(Sums l, const Sums& r) { return l += r; }
   };
 
   // public: device lambdas
@@ -192,22 +172,21 @@ class CycleRecombination {
     const Cells cells = cells_;
     ccReduce3Lanes(
         "peclet::flow::recomb_sums", lo_, hi_,
-        KOKKOS_LAMBDA(int lx, int ly, int lz, double& a0, double& a1, double& a2, double& a3,
-                      double& yy, double& fy) {
+        KOKKOS_LAMBDA(int lx, int ly, int lz, Sums& s) {
           const long i = cells.stored(lx, ly, lz), ix = cells.x(lx, ly, lz);
           const double y = f(i) - (x(ix) - (xb(i) + f(i)));
           if (m > 0)
-            a0 += y * y0(i);
+            s.a[0] += y * y0(i);
           if (m > 1)
-            a1 += y * y1(i);
+            s.a[1] += y * y1(i);
           if (m > 2)
-            a2 += y * y2(i);
+            s.a[2] += y * y2(i);
           if (m > 3)
-            a3 += y * y3(i);
-          yy += y * y;
-          fy += f(i) * y;
+            s.a[3] += y * y3(i);
+          s.yy += y * y;
+          s.fy += f(i) * y;
         },
-        q.a[0], q.a[1], q.a[2], q.a[3], q.yy, q.fy);
+        q);
   }
 
   // p = f - sum c_j p_j, y -= sum c_j y_j (first m pairs), stored in `slot`; xb += alpha p,
@@ -248,6 +227,22 @@ class CycleRecombination {
   }
 
  private:
+  // run(std::integral_constant<int, m>) for the m pairs in the window: the kernels are compiled
+  // per m.
+  template <class Run>
+  static void withPairs(int m, Run&& run) {
+    if (m == 0)
+      run(std::integral_constant<int, 0>{});
+    else if (m == 1)
+      run(std::integral_constant<int, 1>{});
+    else if (m == 2)
+      run(std::integral_constant<int, 2>{});
+    else if (m == 3)
+      run(std::integral_constant<int, 3>{});
+    else
+      run(std::integral_constant<int, M>{});
+  }
+
   // The idle arrays that are large enough first, then arrays of this object.
   void assignArrays(const std::vector<CCField>& idle) {
     std::vector<CCField> use;

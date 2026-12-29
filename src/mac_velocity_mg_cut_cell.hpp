@@ -13,13 +13,21 @@
 
 namespace peclet::flow {
 
+// A coarse level seen from level 0: the extents of both blocks (ghost width g) and the cells of
+// level 0 per coarse cell.
+struct CoarseLattice {
+  C3 ext, ext0, cfac;
+  int g;
+};
+
 // Signed distance at the velocity points of a coarse level (doc/velocity_mg_sw_design.md §3.1),
-// inner points only: one trilinear sample of the level-0 cell-centred field `sdf0` (block `ext0`).
+// inner points only: one trilinear sample of the level-0 cell-centred field `sdf0`.
 // The coarse point is the MEAN POSITION of its cfac_a children per axis, because the transfers
 // average and copy children; on the staggered axis that is not the face of the coarse cell. `off`
 // = the component's offset (staggered: -1/2 on its own axis).
-inline void sampleCoarseDistance(CCField s, CCConst sdf0, C3 ext, C3 ext0, C3 cfac, Off3 off,
-                                 int g) {
+inline void sampleCoarseDistance(CCField s, CCConst sdf0, CoarseLattice level, Off3 off) {
+  const C3 ext = level.ext, ext0 = level.ext0, cfac = level.cfac;
+  const int g = level.g;
   CCExec space;
   using MD = MDRange3<CCExec>;
   const double cx = g + 0.5 * (cfac.x - 1) + off.x, cy = g + 0.5 * (cfac.y - 1) + off.y,
@@ -33,8 +41,10 @@ inline void sampleCoarseDistance(CCField s, CCConst sdf0, C3 ext, C3 ext0, C3 cf
       });
 }
 
-// First ghost plane of domain face (a, side) = `factor` times the inner plane next to it.
-inline void scaleIntoGhost(CCField x, C3 e, int g, int a, int side, double factor) {
+// First ghost plane of domain face `face` (-x, +x, -y, +y, -z, +z) = `factor` times the inner plane
+// next to it.
+inline void scaleIntoGhost(CCField x, C3 e, int g, int face, double factor) {
+  const int a = face / 2, side = face % 2;
   CCExec space;
   const int dims[3] = {e.x, e.y, e.z};
   const long st[3] = {1, e.x, (long)e.x * e.y};
@@ -52,11 +62,15 @@ inline void scaleIntoGhost(CCField x, C3 e, int g, int a, int side, double facto
 
 // Shortley-Weller closure of ONE axis of a row in the fluid (s > 0), divided by the row factor D
 // of level 0 (doc/velocity_mg_sw_design.md §3.2; equal to ibmFillEntry<0> + ibmModifyStencil over
-// D). sm/sp = the distance at the minus/plus neighbour; om/op = the off-diagonals of the row
+// D). sm/sp = the distance at the minus/plus neighbour; `off` = the off-diagonals of the row
 // without a wall, which need not be equal or symmetric; ac = its diagonal. A neighbour exactly on
 // the wall (0) is no crossing, as on level 0.
+struct AxisOffDiagonals {
+  double minus, plus;
+};
 KOKKOS_INLINE_FUNCTION void cutCellAxisClosure(double s, double sm, double sp, double& ac,
-                                               double& om, double& op) {
+                                               AxisOffDiagonals& off) {
+  double &om = off.minus, &op = off.plus;
   auto wall = [s](double sn) {  // crossing fraction, clamped as in ibmFillEntry
     const double th = s / (s - sn);
     return th < 1e-4 ? 1e-4 : (th > 1.0 ? 1.0 : th);
@@ -79,14 +93,23 @@ KOKKOS_INLINE_FUNCTION void cutCellAxisClosure(double s, double sm, double sp, d
   }
 }
 
+// The arrays of a coarse operator, and the constant row without a wall: diagonal
+// idiag + 2 (bx + by + bz), off-diagonals -bx, -by, -bz.
+struct CutCellRows {
+  FPV AC, AW, AE, AS, AN, AB, AT;
+  CCField pin;
+};
+struct HelmholtzRow {
+  double bx, by, bz, idiag;
+};
+
 // CUT-CELL coarse operator: `pin` = 1 and an identity row where the distance s <= 0, else the
 // const-coeff Helmholtz row closed per axis at the walls. No row factor: the rows approximate the
 // unscaled equation. `s` needs one valid ghost layer.
-inline void buildCutCellRows(FPV AC, FPV AW, FPV AE, FPV AS, FPV AN, FPV AB, FPV AT, CCField pin,
-                             CCConst s, C3 e, int g, double bx, double by, double bz,
-                             double idiag) {
+inline void buildCutCellRows(const CutCellRows& rows, CCConst s, C3 e, int g, HelmholtzRow open) {
   CCExec space;
   using MD = MDRange3<CCExec>;
+  const CutCellRows a = rows;
   Kokkos::parallel_for(
       "peclet::flow::vmg_cut_cell_rows", MD(space, {g, g, g}, {e.x - g, e.y - g, e.z - g}),
       KOKKOS_LAMBDA(int lx, int ly, int lz) {
@@ -94,24 +117,24 @@ inline void buildCutCellRows(FPV AC, FPV AW, FPV AE, FPV AS, FPV AN, FPV AB, FPV
         const long i = (long)lx + (long)ly * sy + (long)lz * sz;
         const double sc = s(i);
         if (sc <= 0.0) {
-          pin(i) = 1.0;
-          AC(i) = (MReal)1.0;
-          AW(i) = AE(i) = AS(i) = AN(i) = AB(i) = AT(i) = (MReal)0.0;
+          a.pin(i) = 1.0;
+          a.AC(i) = (MReal)1.0;
+          a.AW(i) = a.AE(i) = a.AS(i) = a.AN(i) = a.AB(i) = a.AT(i) = (MReal)0.0;
           return;
         }
-        double ac = idiag + 2.0 * (bx + by + bz);
-        double ow = -bx, oe = -bx, os = -by, on = -by, ob = -bz, ot = -bz;
-        cutCellAxisClosure(sc, s(i - sx), s(i + sx), ac, ow, oe);
-        cutCellAxisClosure(sc, s(i - sy), s(i + sy), ac, os, on);
-        cutCellAxisClosure(sc, s(i - sz), s(i + sz), ac, ob, ot);
-        pin(i) = 0.0;
-        AC(i) = (MReal)ac;
-        AW(i) = (MReal)ow;
-        AE(i) = (MReal)oe;
-        AS(i) = (MReal)os;
-        AN(i) = (MReal)on;
-        AB(i) = (MReal)ob;
-        AT(i) = (MReal)ot;
+        double ac = open.idiag + 2.0 * (open.bx + open.by + open.bz);
+        AxisOffDiagonals x{-open.bx, -open.bx}, y{-open.by, -open.by}, z{-open.bz, -open.bz};
+        cutCellAxisClosure(sc, s(i - sx), s(i + sx), ac, x);
+        cutCellAxisClosure(sc, s(i - sy), s(i + sy), ac, y);
+        cutCellAxisClosure(sc, s(i - sz), s(i + sz), ac, z);
+        a.pin(i) = 0.0;
+        a.AC(i) = (MReal)ac;
+        a.AW(i) = (MReal)x.minus;
+        a.AE(i) = (MReal)x.plus;
+        a.AS(i) = (MReal)y.minus;
+        a.AN(i) = (MReal)y.plus;
+        a.AB(i) = (MReal)z.minus;
+        a.AT(i) = (MReal)z.plus;
       });
 }
 

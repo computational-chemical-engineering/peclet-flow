@@ -449,60 +449,6 @@ bool Solver<Grid>::velocityMgChebyshev() const {
 }
 
 template <class Grid>
-void Solver<Grid>::setVelocityMgCoarse(bool cutCell, int maxLevels, bool keepMask, bool recombine) {
-  if ((cutCell || recombine) && maxLevels != 0 && maxLevels < 2)
-    throw std::invalid_argument(
-        "set_velocity_mg_coarse: max_levels must be 0 (chosen from the time step) or at least 2");
-  vmgCutCell_ = cutCell;
-  vmgRecombine_ = recombine;
-  vmgMaxLevels_ = maxLevels;
-  vmgKeepMask_ = keepMask;
-  vmgDecided_ = false;  // the next step() builds the hierarchy at the depth this needs
-}
-
-template <class Grid>
-std::string Solver<Grid>::velocityMgCoarseRefusal() const {
-  if (Grid::collocated)
-    return "SolverColocated";
-  if (hasBc_)
-    if (const std::string reason = velocityMgCoarseRefusalBc(); !reason.empty())
-      return reason;
-  if (u_.aniso && !vmgCutCell_)
-    return "unequal cell sizes with the staircase; 'cut_cell' does";
-  if (implicitAdv())  // with a solid and domain BCs the first-order part is always implicit
-    return "implicit advection (set_implicit_advection): around a sphere at a cell Reynolds "
-           "number of 10 the momentum solve does not reach its tolerance in 20 cycles";
-  if (varProps_)
-    return "a variable viscosity";
-  if (varRho_)
-    return "a variable density";
-  if (hasDrag_)
-    return "implicit drag (enable_drag)";
-  if (porous_)
-    return "the porous continuity (set_porous_continuity)";
-  if (wallSlip_)
-    return "a wall slip length";
-  if (vmgCheb_)
-    return "the Chebyshev smoother (set_velocity_mg_smoother)";
-  return "";
-}
-
-// The domain faces that the option does not support, or "".
-template <class Grid>
-std::string Solver<Grid>::velocityMgCoarseRefusalBc() const {
-  if (!vmgCutCell_)
-    return "domain boundary conditions (set_domain_bc) with the staircase; 'cut_cell' does";
-  if (!hasSolid_)
-    return "domain boundary conditions (set_domain_bc) without a solid";
-  for (int a = 0; a < 3; ++a)
-    if (bc_[2 * a] == 3)
-      return "an outflow on the low side of an axis: the momentum solve of this release does not "
-             "reach its tolerance there, with any coarse operator. Put the outflow on the high "
-             "side";
-  return "";
-}
-
-template <class Grid>
 double Solver<Grid>::velocityResidualTolerance() const {
   if (velResTol_ >= 0.0)
     return velResTol_;
@@ -1766,18 +1712,6 @@ void Solver<Grid>::noteMomentumExit(bool guard, double r, double bound, double r
 }
 
 template <class Grid>
-void Solver<Grid>::solveVelocityMg(int c) {
-  vmg_.lendIdleArrays({r_, z_, pp_, Ap_});  // scratch of one pressure solve, written before read
-  lastMomentumSweeps_ += vmg_.solve(CCConst(C[c].b), C[c].u, vmgVcycles_, 2, 2, 8, velTol_,
-                                    vmgComm(), velocityResidualTolerance());
-  vmg_.lendIdleArrays({});
-  lastMomentumResid_ = std::max(lastMomentumResid_, vmg_.lastResidualRatio());
-  momentumStall_ = vmg_.lastStallResidual();
-  momentumStallRatio_ = vmg_.lastResidualRatio();
-  vmgLevelsUsed_[c] = vmg_.activeLevels();
-}
-
-template <class Grid>
 void Solver<Grid>::checkMomentumExit(int c) {
   if (!(momentumStall_ >= 0.0))
     return;
@@ -1999,32 +1933,6 @@ void Solver<Grid>::chebSolveComp(int c) {
   lastMomentumSweeps_ += used;
 }
 
-// CUT-CELL coarse op of component c: level 0 exactly as with the staircase (same pin, same mask).
-template <class Grid>
-void Solver<Grid>::setCutCellCoarse(int c) {
-  const Off3 off = Grid::offset(c);
-  if (vmgKeepMask_)
-    ibmCleanFluidMask(vmgClean_, CCConst(sdf_), e_, off);
-  else
-    thresholdMask(vmgClean_, CCConst(C[c].mask), 0.5);  // 1 - pin: the cut points take part
-  if (vmg_.coarseDistanceStale(c))
-    vmg_.setCoarseDistance(c, CCConst(sdf_), off);
-  vmg_.setCutCell(c, CCConst(C[c].mask), CCConst(vmgClean_), mu_, rho_ / dt_, vmgRecombine_);
-}
-
-// Coarse op of component c with an immersed solid and domain BCs: staircase Helmholtz (+ FOU from
-// the restricted advecting velocity when the fine stencil carries implicit advection) + domain-face
-// folds.
-template <class Grid>
-void Solver<Grid>::setStaircaseCoarseBc(int c) {
-  const Off3 off = Grid::offset(c);
-  ibmVolfrac(vmgTheta_, CCConst(sdf_), e_, off, u_.aniso, u_.hp[0], u_.hp[1], u_.hp[2], u_.w[0],
-             u_.w[1], u_.w[2]);
-  ibmCleanFluidMask(vmgClean_, CCConst(sdf_), e_, off);
-  vmg_.setStaircaseBc(c, CCConst(vmgTheta_), CCConst(C[c].mask), CCConst(vmgClean_), mu_,
-                      rho_ / dt_, 0.5, /*upwind=*/implicitAdv(), rho_);
-}
-
 template <class Grid>
 void Solver<Grid>::smoothComp(int c) {
   vmgLevelsUsed_[c] = 0;
@@ -2050,23 +1958,7 @@ void Solver<Grid>::smoothComp(int c) {
     }
   }
   if (mixedVelocityMg()) {
-    // MIXED: immersed solid + domain BCs (the packed bed with an inlet/outlet). Fine = the sharp
-    // cut-cell stencil, solid pin, clean-fluid exclude + held-face exclude; coarse = staircase
-    // Helmholtz + domain-face folds (VelocityMG::setStaircaseBc), or the cut-cell rows. The BC hook
-    // re-imposes the level-0 velocity BC after every ghost fill, exactly as the RB-GS path's
-    // fillVelGhosts(c,1).
-    vmg_.setFineStencil(FPC(C[c].AC), FPC(C[c].AW), FPC(C[c].AE), FPC(C[c].AS), FPC(C[c].AN),
-                        FPC(C[c].AB), FPC(C[c].AT));
-    if (vmgCutCell_ && vmgDeep_)
-      setCutCellCoarse(c);
-    else
-      setStaircaseCoarseBc(c);
-    // fold=0: level 0 is the UNFOLDED cut-cell stencil, so its wall ghosts are reflections
-    // (exactly the bcStencilPath RB-GS convention); the folded coarse levels hold theirs at 0.
-    fillVelGhosts(c, 0);
-    vmg_.setBcApplyL0([this, c](CCField x) { applyVelocityBcCompTo(x, c, 0, true); });
-    solveVelocityMg(c);
-    maskVelocity(c);
+    smoothMixedVelocityMg(c);
     return;
   }
   if (bcStencilPath()) {
@@ -2091,19 +1983,8 @@ void Solver<Grid>::smoothComp(int c) {
                  stencilResidual(c), stencilBnorm(c));
     return;
   }
-  if (hasBc_ &&
-      useVelocityMg_) {  // domain-BC velocity multigrid: const-coeff aniso op + no-slip/inflow/
-    // outflow boundary fold on every level (CUDA setDiffusionConstAllLevels +
-    // setDiffusionBoundaryFold).
-    vmg_.setDomainBcOp(c, mu_, rho_ / dt_);  // per component (the fold is component-dependent)
-    fillVelGhosts(
-        c, 1);  // set the level-0 boundary ghosts (wall fold=0, inflow value, outflow zero-grad)
-    // Re-impose the velocity BC on the vel-MG's level-0 iterate each colour/residual (the
-    // const-coeff smoother updates the held Dirichlet faces) -> the vel-MG converges to the RB-GS
-    // fixed point (not the ~2% drift CUDA's vmg leaves at the boundary corners).
-    // (the hook applies the BC only: VelocityMG::fill owns the periodic wrap / halo exchange)
-    vmg_.setBcApplyL0([this, c](CCField x) { applyVelocityBcCompTo(x, c, 1, true); });
-    solveVelocityMg(c);
+  if (hasBc_ && useVelocityMg_) {  // domain-BC velocity multigrid
+    smoothWallsVelocityMg(c);
     return;
   }
   if (hasBc_) {  // domain-BC (no immersed solid): CUDA's double const-coeff diff_k + dcorr fold
@@ -2136,31 +2017,8 @@ void Solver<Grid>::smoothComp(int c) {
     maskVelocity(c);
     return;
   }
-  if (useVelocityMg_) {  // IBM velocity multigrid: fine = sharp As_[c]; coarse op depends on the
-                         // regime.
-    vmg_.setFineStencil(FPC(C[c].AC), FPC(C[c].AW), FPC(C[c].AE), FPC(C[c].AS), FPC(C[c].AN),
-                        FPC(C[c].AB), FPC(C[c].AT));
-    if (implicitFou_ && advectsMomentum()) {
-      // UPWIND-CONVECTIVE coarse op (advection-dominated): aniso const-coeff diffusion + dt*FOU
-      // from the restricted advecting velocity (restrictAdvVelocities ran once in step()). No pin
-      // / no exclude mask.
-      vmg_.buildUpwindCoarse(c, mu_, rho_ / dt_, rho_);
-    } else if (vmgCutCell_ && vmgDeep_) {
-      setCutCellCoarse(c);
-    } else {
-      // STAIRCASE coarse op (diffusion-only): theta classification + clean-fluid exclude (exact
-      // == RB-GS).
-      const Off3 off =
-          Grid::offset(c);  // velocity-unknown placement (staggered: -1/2 face; collocated: 0)
-      ibmVolfrac(vmgTheta_, CCConst(sdf_), e_, off, u_.aniso, u_.hp[0], u_.hp[1], u_.hp[2], u_.w[0],
-                 u_.w[1], u_.w[2]);
-      ibmCleanFluidMask(vmgClean_, CCConst(sdf_), e_, off);
-      vmg_.setStaircase(CCConst(vmgTheta_), CCConst(C[c].mask), CCConst(vmgClean_), mu_, rho_ / dt_,
-                        0.5, /*recombine=*/vmgRecombine_ && vmgDeep_);
-    }
-    addCoarseDrag(c);
-    solveVelocityMg(c);
-    maskVelocity(c);  // re-impose no-slip at solid (the masked solve leaves them at the pin value)
+  if (useVelocityMg_) {  // IBM velocity multigrid
+    smoothIbmVelocityMg(c);
     return;
   }
   // IBM / periodic: Robust-Scaled cut-cell stencil (float). The 7-point smoother reads faces

@@ -1297,8 +1297,22 @@ class Solver {
   void initVelocityMg();
   bool velocityMgCoarseOption() const { return vmgCutCell_ || vmgRecombine_; }
   int velocityMgLevelsFromDiffusion() const;
+  // The table of the velocity multigrid: levels built at most, levels a cycle uses (0 = all built;
+  // more only with the cut-cell or recombined levels), the smallest coarsest level.
+  struct VelocityMgTable {
+    int depth, active;
+    VelocityMG::CoarsestSize coarsest;
+  };
+  VelocityMgTable velocityMgTable() const;
+  void buildVelocityMg(const VelocityMgTable& table);
+  // Coarse operators of component c (flow_ibm_velocity_mg.hpp).
+  void classifyStaircase(int c);
   void setCutCellCoarse(int c);
   void setStaircaseCoarseBc(int c);
+  // smoothComp with the velocity multigrid: solid between domain faces, domain faces alone, periodic.
+  void smoothMixedVelocityMg(int c);
+  void smoothWallsVelocityMg(int c);
+  void smoothIbmVelocityMg(int c);
 
 
   void setSolidBuildOpenness();
@@ -5967,6 +5981,7 @@ using IbmSolver = Solver<Staggered>;
 #include "flow_ibm_mpi.hpp"
 #include "flow_ibm_diagnostics.hpp"
 #include "flow_ibm_steady.hpp"
+#include "flow_ibm_velocity_mg.hpp"
 #include "policy.hpp"
 #endif  // PECLET_FLOW_INSTANTIATING
 

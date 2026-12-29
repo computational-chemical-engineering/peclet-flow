@@ -133,6 +133,7 @@ static void bind_diagnostics(nb::module_& m, const char* name) {
       "a simulation. It holds a reference to the solver and no state of its own; the setters "
       "that CHANGE RESULTS say so in their docstring.");
   fb::bindDiagnosticsSolverOptions<Grid>(cls);
+  fb::bindDiagnosticsVelocityMgCoarse<Grid>(cls);
   fb::bindDiagnosticsScalar<Grid>(cls);
   fb::bindDiagnosticsPressure<Grid>(cls);
   fb::bindDiagnosticsMomentum<Grid>(cls);

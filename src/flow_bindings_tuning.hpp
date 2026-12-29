@@ -14,6 +14,42 @@ namespace peclet::flow::bindings {
 
 /// `SolverDiagnostics` (and its collocated twin): face interpolation, pressure projection and
 /// advection switches, outer iterations, velocity solver.
+// The coarse levels of the velocity multigrid: the option and the levels used.
+template <class Grid, class C>
+inline void bindDiagnosticsVelocityMgCoarse(C& cls) {
+  using D = Diagnostics<Grid>;
+  cls.def(
+      "set_velocity_mg_coarse",
+      [](D& diag, const std::string& mode, int max_levels, bool keep_mask,
+         std::optional<bool> recombine) {
+        if (mode != "staircase" && mode != "cut_cell")
+          throw std::invalid_argument(
+              "set_velocity_mg_coarse: expected 'staircase' or 'cut_cell', got '" + mode + "'");
+        const bool cutCell = mode == "cut_cell";
+        diag.s->setVelocityMgCoarse(cutCell, max_levels, keep_mask, recombine.value_or(cutCell));
+      },
+      nb::arg("mode"), nb::arg("max_levels") = 0, nb::arg("keep_mask") = true,
+      nb::arg("recombine") = nb::none(),
+      "EXPERIMENTAL. How the coarse levels of the velocity multigrid see an immersed solid. "
+      "'staircase' (DEFAULT) pins the cells that are at least half solid; its depth is the "
+      "`levels` of set_velocity_multigrid. 'cut_cell' places the walls by the signed distance at "
+      "the coarse velocity points, combines the last few V-cycles so that the iteration cannot "
+      "diverge, and takes the number of levels from mu dt/(rho h^2) in every step, at most "
+      "max_levels when that is not 0; at 16 or below it runs the three-level staircase. The "
+      "solution is the same within the tolerance; the number of V-cycles changes. It does not "
+      "select the multigrid (see set_velocity_solver). Staggered grid and constant "
+      "properties only, on any number of ranks; 'cut_cell' also on stretched cells and with domain "
+      "boundary conditions, except an outflow on the low side of an axis; step() raises ValueError "
+      "otherwise. For "
+      "tests: recombine=False leaves out the combination, recombine=True adds it to the "
+      "staircase, on the same levels; keep_mask=False lets the cut cells of the finest level "
+      "take part in the transfers of 'cut_cell'.");
+  cls.def(
+      "velocity_multigrid_levels", [](D& diag) { return diag.s->velocityMgLevelsUsed(); },
+      "Levels of the velocity multigrid in the last momentum solve, per component; 0 where "
+      "another solver ran.");
+}
+
 template <class Grid, class C>
 inline void bindDiagnosticsSolverOptions(C& cls) {
   using D = Diagnostics<Grid>;
@@ -257,36 +293,6 @@ inline void bindDiagnosticsSolverOptions(C& cls) {
       "separate residual and update pass where a Gauss-Seidel sweep fuses the two. Kept "
       "because it is the apparatus for a question that gets asked repeatedly. degree=0 "
       "follows the V-cycle's own pre/post/bottom counts.");
-  cls.def(
-      "set_velocity_mg_coarse",
-      [](D& diag, const std::string& mode, int max_levels, bool keep_mask,
-         std::optional<bool> recombine) {
-        if (mode != "staircase" && mode != "cut_cell")
-          throw std::invalid_argument(
-              "set_velocity_mg_coarse: expected 'staircase' or 'cut_cell', got '" + mode + "'");
-        const bool cutCell = mode == "cut_cell";
-        diag.s->setVelocityMgCoarse(cutCell, max_levels, keep_mask, recombine.value_or(cutCell));
-      },
-      nb::arg("mode"), nb::arg("max_levels") = 0, nb::arg("keep_mask") = true,
-      nb::arg("recombine") = nb::none(),
-      "EXPERIMENTAL. How the coarse levels of the velocity multigrid see an immersed solid. "
-      "'staircase' (DEFAULT) pins the cells that are at least half solid; its depth is the "
-      "`levels` of set_velocity_multigrid. 'cut_cell' places the walls by the signed distance at "
-      "the coarse velocity points, combines the last few V-cycles so that the iteration cannot "
-      "diverge, and takes the number of levels from mu dt/(rho h^2) in every step, at most "
-      "max_levels when that is not 0; at 16 or below it runs the three-level staircase. The "
-      "solution is the same within the tolerance; the number of V-cycles changes. It does not "
-      "select the multigrid (see set_velocity_solver). Staggered grid and constant "
-      "properties only, on any number of ranks; 'cut_cell' also on stretched cells and with domain "
-      "boundary conditions, except an outflow on the low side of an axis; step() raises ValueError "
-      "otherwise. For "
-      "tests: recombine=False leaves out the combination, recombine=True adds it to the "
-      "staircase, on the same levels; keep_mask=False lets the cut cells of the finest level "
-      "take part in the transfers of 'cut_cell'.");
-  cls.def(
-      "velocity_multigrid_levels", [](D& diag) { return diag.s->velocityMgLevelsUsed(); },
-      "Levels of the velocity multigrid in the last momentum solve, per component; 0 where "
-      "another solver ran.");
   cls.def(
       "velocity_solver",
       [](D& diag) {

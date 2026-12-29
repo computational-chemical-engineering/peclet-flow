@@ -25,7 +25,6 @@
 
 #include <functional>
 #include <Kokkos_Core.hpp>
-#include <limits>
 #include <string>
 #include <vector>
 
@@ -34,6 +33,7 @@
 #include "mac_cutcell_mg.hpp"     // restrictAvg, prolongAdd, FPV/FPC
 #include "mac_ibm.hpp"            // ibmRbgsStencilColor (pin smoother), MConst
 #include "mac_velocity_mg_cut_cell.hpp"
+#include "mac_velocity_mg_stop.hpp"
 #include "policy.hpp"
 #include "staggered_advection.hpp"  // fou_operator_aniso (upwind-convective coarse op)
 
@@ -408,9 +408,15 @@ class VelocityMG {
     return r;
   }
 
-  // periodic uniform hierarchy (halve each axis while even and at least `minPoints` points remain,
-  // capped at nLevels).
-  void init(int nx, int ny, int nz, int nLevels, int minPoints = 2) {
+  // The smallest coarsest level: an axis is halved only while at least `points` points remain on
+  // the global grid and `block` points in every block.
+  struct CoarsestSize {
+    int points, block;
+  };
+
+  // periodic uniform hierarchy (halve each axis while even and `coarsest` allows it, capped at
+  // nLevels).
+  void init(int nx, int ny, int nz, int nLevels, CoarsestSize coarsest = {2, 1}) {
     lv_.clear();
     markCoarseDistanceStale();
     C3 inner{nx, ny, nz}, cf{1, 1, 1};
@@ -421,7 +427,7 @@ class VelocityMG {
       v.ext = C3{inner.x + 2 * G, inner.y + 2 * G, inner.z + 2 * G};
       v.cfac = cf;
       v.n = (std::size_t)v.ext.x * v.ext.y * v.ext.z;
-      auto can = [&](int d) { return (d % 2 == 0) && (d / 2 >= minPoints); };
+      auto can = [&](int d) { return (d % 2 == 0) && (d / 2 >= coarsest.points); };
       C3 next = inner;
       C3 ratio{1, 1, 1};
       if (L + 1 < nLevels) {
@@ -472,15 +478,24 @@ class VelocityMG {
                                                      peclet::core::IVec<3>{gnx, gny, gnz}),
             nLevels, comm, /*inPlace=*/false);
   }
+  // Every block of `d` has an even origin and size on axis `ax` and keeps `minBlock` points there.
+  static bool blocksCanHalve(const peclet::core::decomp::BlockDecomposer<3>& d, int ax,
+                             int minBlock) {
+    for (std::size_t b = 0; b < d.numBlocks(); ++b) {
+      const auto blk = d.block(b);
+      if (blk.origin[ax] % 2 != 0 || blk.size[ax] % 2 != 0 || blk.size[ax] / 2 < minBlock)
+        return false;
+    }
+    return true;
+  }
   // The solver's hierarchy: level 0 on the caller's decomposition (the velocity block IbmSolver
   // already exchanges on), coarse levels = that decomposition coarsened IN PLACE, so an axis
   // coarsens only while every rank's block origin and size are even on it (the same gate as
   // CutcellMG without telescoping; with inPlace=false a fresh plain ORB is built per level, which
   // only the standalone ctest wants). Every rank sees the same replicated decomposition, so the
-  // level count agrees globally with no communication. `minPoints` = as in init, on the global
-  // grid; `minBlock` = the points per axis that every block of a coarsened axis must keep.
+  // level count agrees globally with no communication.
   void initMpi(const peclet::core::decomp::BlockDecomposer<3>& dec0, int nLevels, MPI_Comm comm,
-               bool inPlace = true, int minPoints = 2, int minBlock = 1) {
+               bool inPlace = true, CoarsestSize coarsest = {2, 1}) {
     lv_.clear();
     markCoarseDistanceStale();
     distributed_ = true;
@@ -490,14 +505,9 @@ class VelocityMG {
     std::array<bool, 3> per{true, true, true};
     const auto& g0 = dec0.globalSize();
     C3 gs{(int)g0[0], (int)g0[1], (int)g0[2]}, cf{1, 1, 1};
-    auto can = [&](int d) { return (d % 2 == 0) && (d / 2 >= minPoints); };
-    auto evenOn = [minBlock](const peclet::core::decomp::BlockDecomposer<3>& d, int ax) {
-      for (std::size_t b = 0; b < d.numBlocks(); ++b) {
-        const auto blk = d.block(b);
-        if (blk.origin[ax] % 2 != 0 || blk.size[ax] % 2 != 0 || blk.size[ax] / 2 < minBlock)
-          return false;
-      }
-      return true;
+    auto can = [&](int d) { return (d % 2 == 0) && (d / 2 >= coarsest.points); };
+    auto evenOn = [coarsest](const peclet::core::decomp::BlockDecomposer<3>& d, int ax) {
+      return blocksCanHalve(d, ax, coarsest.block);
     };
     peclet::core::decomp::BlockDecomposer<3> dec = dec0;
     for (int L = 0; L < nLevels; ++L) {
@@ -612,10 +622,10 @@ class VelocityMG {
 
   // staircase coarse op: level-0 pin = fine solid mask, resMask = clean-fluid mask; coarse levels
   // classify by restricted theta and build a const-coeff Helmholtz. nu_dt = mu, idiag = rho/dt, h0
-  // = 1. `recombine`: the next solve recombines its V-cycles (see solve).
+  // = 1.
   void setStaircase(CCConst theta0, CCConst solid0, CCConst resmask0, double nu_dt, double idiag,
-                    double thresh, bool recombine = false) {
-    recombine_ = recombine;
+                    double thresh) {
+    recombine_ = false;
     usePin_ = true;
     useResMask_ = true;  // staircase: pin classified-solid cells + exclude the IBM band
     Level& f = lv_[0];
@@ -644,7 +654,7 @@ class VelocityMG {
       Level& c = lv_[L];
       if (c.sd[comp].extent(0) != c.n)
         c.sd[comp] = CCField("vmg_sd", c.n);
-      sampleCoarseDistance(c.sd[comp], sdf0, c.ext, lv_[0].ext, c.cfac, off, G);
+      sampleCoarseDistance(c.sd[comp], sdf0, CoarseLattice{c.ext, lv_[0].ext, c.cfac, G}, off);
       fill(c, c.sd[comp]);
       if (bcMode_)
         setDistanceGhosts(c, comp);
@@ -665,7 +675,7 @@ class VelocityMG {
       if (bc_[f] == 0 || !touches(c, f))
         continue;
       const bool zeroOnFace = f / 2 == comp && bc_[f] != 3;
-      scaleIntoGhost(c.sd[comp], c.ext, G, f / 2, f % 2, zeroOnFace ? onFace[f % 2] : 1.0);
+      scaleIntoGhost(c.sd[comp], c.ext, G, f, zeroOnFace ? onFace[f % 2] : 1.0);
       if (zeroOnFace && m == 1.0 && f % 2 == 0)
         zeroPlane(c.sd[comp], c.ext, comp, G);  // held: a distance of 0 pins it
     }
@@ -681,10 +691,8 @@ class VelocityMG {
   // transfers); coarse levels = the wall-distance closure on the distances of setCoarseDistance.
   // Per component, before its solve: the three components share the seven arrays of a level. With
   // domain BCs (setBC) also what setStaircaseBc adds: held face excluded, folds on coarse levels.
-  // `recombine`: the next solve recombines its V-cycles (see solve).
-  void setCutCell(int comp, CCConst solid0, CCConst resmask0, double nu_dt, double idiag,
-                  bool recombine = false) {
-    recombine_ = recombine;
+  void setCutCell(int comp, CCConst solid0, CCConst resmask0, double nu_dt, double idiag) {
+    recombine_ = false;
     usePin_ = true;
     useResMask_ = true;
     Level& f = lv_[0];
@@ -692,11 +700,11 @@ class VelocityMG {
     Kokkos::deep_copy(f.resMask, resmask0);
     for (int L = 1; L < nActive_; ++L) {
       Level& c = lv_[L];
-      const double bx = nu_dt * w_[0] / (double)(c.cfac.x * c.cfac.x),
-                   by = nu_dt * w_[1] / (double)(c.cfac.y * c.cfac.y),
-                   bz = nu_dt * w_[2] / (double)(c.cfac.z * c.cfac.z);
-      buildCutCellRows(c.AC, c.AW, c.AE, c.AS, c.AN, c.AB, c.AT, c.pin, CCConst(c.sd[comp]), c.ext,
-                       G, bx, by, bz, idiag);
+      const HelmholtzRow open{nu_dt * w_[0] / (double)(c.cfac.x * c.cfac.x),
+                              nu_dt * w_[1] / (double)(c.cfac.y * c.cfac.y),
+                              nu_dt * w_[2] / (double)(c.cfac.z * c.cfac.z), idiag};
+      buildCutCellRows(CutCellRows{c.AC, c.AW, c.AE, c.AS, c.AN, c.AB, c.AT, c.pin},
+                       CCConst(c.sd[comp]), c.ext, G, open);
     }
     if (bcMode_)
       addDomainFaces(comp, nu_dt, nActive_);
@@ -728,6 +736,10 @@ class VelocityMG {
       }
     addDomainFaces(comp, nu_dt, (int)lv_.size());
   }
+
+  // The solves on the operator just set recombine their V-cycles (see solve); every operator build
+  // switches it off.
+  void recombineCycles(bool on) { recombine_ = on; }
 
   // Domain faces of an operator with an immersed solid: the held face of the normal component (its
   // -side plane lands at index G) leaves the transfers, and levels 1 to n - 1 get the folds.
@@ -962,123 +974,43 @@ class VelocityMG {
   //               the criterion that measures convergence itself; a warm start that already
   //               solves the equation stops at once. resTol takes precedence when both are set.
   // Returns the cycles run; lastResidualRatio() is max|r|/max|b| at exit (resTol mode only).
-  // With recombine_ (setCutCell / setStaircase) each cycle starts from the combination of the last
-  // few that has the smallest correction (doc/velocity_mg_sw_design.md §3.5); the solution returned
-  // is still the output of a V-cycle. Without a new minimum of max|r| in kCyclesWithoutMinimum
-  // cycles the combination is restarted once, and the solve ends when that brings none either. The
-  // residual exists for resTol > 0 only; otherwise the solve ends on `tol` or nvc as without it.
+  // With recombineCycles(true) each cycle starts from the combination of the last few that has the
+  // smallest correction (doc/velocity_mg_sw_design.md §3.5); the solution returned is still the
+  // output of a V-cycle. When max|r| finds no new minimum for some cycles (VelocityMgStop), the
+  // combination is restarted once, and the solve ends when that brings none either. The residual
+  // exists for resTol > 0 only; otherwise the solve ends on `tol` or nvc as without it.
   int solve(CCConst b, CCField x, int nvc, int pre, int post, int bottom, double tol = 0.0,
             Comm comm = nullComm(), double resTol = 0.0) {
     pre_ = pre;
     post_ = post;
     bottom_ = bottom;
     Level& l0 = lv_[0];
-#ifdef PECLET_FLOW_MPI
-    if (recombine_ && distributed_ && comm == MPI_COMM_NULL)
-      throw std::invalid_argument(
-          "VelocityMG::solve: recombined cycles on several ranks need the communicator");
-#endif
-    // H-2d (doc/vof_projection_cost_design.md §8, perf A5's pattern): on a single rank the solve
-    // runs on the caller's Views -- level 0's rhs and x are rebound to b and x and restored at
-    // exit -- instead of staging copies in and out. No pass writes level 0's rhs (the V-cycle
-    // writes rhs on the coarse levels only, by restriction), so the const b is only read.
-    struct Restore {
-      Level& l;
-      CCField rhs, x;
-      bool on;
-      ~Restore() {
-        if (on) {
-          l.rhs = rhs;
-          l.x = x;
-        }
-      }
-    } restore{l0, l0.rhs, l0.x, false};
-    if (!distributed_ && b.extent(0) == l0.n && x.extent(0) == l0.n) {
-      restore.on = true;
-      l0.rhs = CCField(const_cast<double*>(b.data()), l0.n);  // unmanaged alias, read only
-      l0.x = x;
-    } else {
-      Kokkos::deep_copy(l0.rhs, b);
-      Kokkos::deep_copy(l0.x, x);
-    }
+    requireSolveComm(comm);
+    CallerArrays caller(l0, b, x, distributed_);
     if (chebSmooth_)
       chebLevelBounds(comm);
-    // The forcing may enter through a Dirichlet ghost (an inflow) rather than through b, so the
-    // convergence scale is max(max|b|, max|A x|) with max|A x| = max|b - r| from the initial
-    // residual -- max|b| alone is ~0 on the first step from rest and the stop never triggers.
-    const bool useRes = resTol > 0.0;
-    const bool useDu = !useRes && tol > 0.0;
-    if (useDu && prev_.extent(0) != l0.n)
-      prev_ = CCField("vmg_prev", l0.n);
-    double du0 = 0.0, bnorm = 0.0;
-    int used = nvc;
-    lastResRatio_ = lastStallResidual_ = -1.0;
-    if (useRes) {  // scale only; at least one cycle always runs (see IbmSolver::velSweepLoop)
-      const double r0 = level0Residual(comm);
-      bnorm =
-          std::max(solveMax(maxAbsInner(CCConst(l0.rhs), l0.ext, G), comm),
-                   solveMax(maxAbsDiffInner(CCConst(l0.rhs), CCConst(l0.res), l0.ext, G), comm));
-      lastResRatio_ = bnorm > 0.0 ? r0 / bnorm : 0.0;
-    }
+    beginStop(tol, resTol, comm);
     if (recombine_)
       recombination_.begin(CCConst(l0.x), l0.ext, G, distributed_ ? comm : nullComm(),
-                           idleArrays(restore.on, restore.rhs, restore.x));
-    double rPrev = -1.0, rMin = std::numeric_limits<double>::infinity();
-    int sinceMin = 0;
-    bool restarted = false;  // since the last new minimum of max|r|
+                           idleArrays(caller.bound, caller.rhs, caller.x));
+    int used = nvc;
     for (int v = 0; v < nvc; ++v) {
-      if (useDu)
+      if (stop_.useUpdate)
         Kokkos::deep_copy(prev_, l0.x);
       vcycle(0);
-      if (useRes) {
-        const double r = level0Residual(comm);
-        lastResRatio_ = bnorm > 0.0 ? r / bnorm : 0.0;
-        // round-off floor / stagnation guard (see IbmSolver::velSweepLoop). Recombined cycles lower
-        // the correction, not max|r|, which may rise for a cycle in a good solve: guard below.
-        const bool floor = r <= 1e-14 * bnorm || (!recombine_ && rPrev >= 0.0 && r >= rPrev);
-        rPrev = r;
-        ++sinceMin;
-        if (r < rMin) {
-          rMin = r;
-          sinceMin = 0;
-          restarted = false;
-        }
-        if (r <= resTol * bnorm || floor) {
-          lastStallResidual_ = stallResidual(r, resTol * bnorm);
-          used = v + 1;
-          break;
-        }
-      } else if (useDu) {
-        const double du = solveMax(maxAbsDiffInner(CCConst(l0.x), CCConst(prev_), l0.ext, G), comm);
-        if (v == 0)
-          du0 = du;
-        if (du <= tol * du0) {
-          used = v + 1;
-          break;
-        }
-      }
-      if (recombine_ && v + 1 < nvc &&
-          (sinceMin >= kCyclesWithoutMinimum || !recombination_.step(l0.x))) {
-        if (useRes && restarted) {  // not converged
-          lastStallResidual_ = stallResidual(rPrev, resTol * bnorm);
-          used = v + 1;
-          break;
-        }
-        recombination_.restart(CCConst(l0.x));
-        restarted = true;
-        sinceMin = 0;
+      if (cycleEndsSolve(comm) || (recombine_ && v + 1 < nvc && !recombine(l0.x))) {
+        used = v + 1;
+        break;
       }
     }
-    if (!restore.on)
+    if (!caller.bound)
       Kokkos::deep_copy(x, l0.x);
     return used;
   }
-  double lastResidualRatio() const { return lastResRatio_; }
+  double lastResidualRatio() const { return stop_.ratio(); }
   // max|r| of the last solve if the round-off / stagnation guard, or that of the recombined cycles,
   // ended it above resTol, else -1.
-  double lastStallResidual() const { return lastStallResidual_; }
-  // the residual a guard stopped at if it is above the bound asked for, else -1
-  static double stallResidual(double r, double bound) { return r <= bound ? -1.0 : r; }
+  double lastStallResidual() const { return stop_.stall(); }
 
   // Arrays of the caller that nobody reads or writes during the next solves, for the recombination
   // to work in; their contents are lost. An empty list ends the loan and lets go of them.
@@ -1240,6 +1172,81 @@ class VelocityMG {
   }
 
  private:
+  // H-2d (doc/vof_projection_cost_design.md §8, perf A5's pattern): on a single rank a solve runs
+  // on the caller's Views -- level 0's rhs and x are rebound to b and x and restored at exit --
+  // instead of staging copies in and out. No pass writes level 0's rhs (the V-cycle writes rhs on
+  // the coarse levels only, by restriction), so the const b is only read.
+  struct CallerArrays {
+    Level& l;
+    CCField rhs, x;  // level 0's own
+    bool bound;
+    CallerArrays(Level& l0, CCConst b, CCField x0, bool distributed)
+        : l(l0)
+        , rhs(l0.rhs)
+        , x(l0.x)
+        , bound(!distributed && b.extent(0) == l0.n && x0.extent(0) == l0.n) {
+      if (bound) {
+        l.rhs = CCField(const_cast<double*>(b.data()), l.n);  // unmanaged alias, read only
+        l.x = x0;
+      } else {
+        Kokkos::deep_copy(l.rhs, b);
+        Kokkos::deep_copy(l.x, x0);
+      }
+    }
+    CallerArrays(const CallerArrays&) = delete;
+    CallerArrays& operator=(const CallerArrays&) = delete;
+    ~CallerArrays() {
+      if (bound) {
+        l.rhs = rhs;
+        l.x = x;
+      }
+    }
+  };
+
+  void requireSolveComm([[maybe_unused]] Comm comm) const {
+#ifdef PECLET_FLOW_MPI
+    if (recombine_ && distributed_ && comm == MPI_COMM_NULL)
+      throw std::invalid_argument(
+          "VelocityMG::solve: recombined cycles on several ranks need the communicator");
+#endif
+  }
+
+  // The forcing may enter through a Dirichlet ghost (an inflow) rather than through b, so the
+  // convergence scale is max(max|b|, max|A x|) with max|A x| = max|b - r| from the initial
+  // residual -- max|b| alone is ~0 on the first step from rest and the stop never triggers.
+  void beginStop(double tol, double resTol, Comm comm) {
+    const Level& l0 = lv_[0];
+    stop_ = VelocityMgStop(tol, resTol);
+    if (stop_.useUpdate && prev_.extent(0) != l0.n)
+      prev_ = CCField("vmg_prev", l0.n);
+    if (!stop_.useResidual)
+      return;
+    // scale only; at least one cycle always runs (see IbmSolver::velSweepLoop)
+    const double r0 = level0Residual(comm);
+    stop_.setScale(
+        r0, std::max(solveMax(maxAbsInner(CCConst(l0.rhs), l0.ext, G), comm),
+                     solveMax(maxAbsDiffInner(CCConst(l0.rhs), CCConst(l0.res), l0.ext, G), comm)));
+  }
+
+  // The stop test after a cycle. True: the solve ends.
+  bool cycleEndsSolve(Comm comm) {
+    if (stop_.useResidual)
+      return stop_.residualEnds(level0Residual(comm), recombine_);
+    const Level& l0 = lv_[0];
+    return stop_.useUpdate && stop_.updateEnds(solveMax(
+                                  maxAbsDiffInner(CCConst(l0.x), CCConst(prev_), l0.ext, G), comm));
+  }
+
+  // x = the output of a cycle -> the start of the next one. False: the solve ends, not converged.
+  bool recombine(CCField x) {
+    if (!stop_.stagnates() && recombination_.step(x))
+      return true;
+    if (stop_.givesUp())
+      return false;
+    recombination_.restart(CCConst(x));
+    return true;
+  }
+
   // The arrays lent and, while solve() runs on the caller's rhs and x, those of level 0.
   std::vector<CCField> idleArrays(bool onCallerArrays, CCField rhs0, CCField x0) const {
     std::vector<CCField> a = idle_;
@@ -1253,10 +1260,7 @@ class VelocityMG {
   std::vector<Level> lv_;
   int nActive_ = 0;                                // levels a V-cycle uses (setActiveLevels)
   bool distanceReady_[3] = {false, false, false};  // Level::sd holds the present geometry
-  bool recombine_ = false;                         // set by the operator build of each solve
-  static constexpr int kCyclesWithoutMinimum =
-      4;  // restart, then stop, of recombined cycles; the longest run in
-          // a converging solve of the model was 2
+  bool recombine_ = false;                         // recombineCycles
   CycleRecombination recombination_;
   std::vector<CCField> idle_;       // lendIdleArrays
   double w_[3] = {1.0, 1.0, 1.0};   // per-axis metric weight (setMetric); 1.0 = isotropic lattice
@@ -1274,10 +1278,9 @@ class VelocityMG {
   std::function<void(CCField)> bcApplyL0_;  // re-impose the velocity BC on level 0 (domain-BC mode)
   CCConst empty_;                           // zero-extent View -> "no pin / no mask" to the kernels
   bool distributed_ = false;                // multi-rank (initMpi); fill() exchanges on every level
-  CCField prev_;                // previous iterate for the update-tolerance stop (solve tol > 0)
-  double lastResRatio_ = -1.0;  // max|r|/max|b| at exit of the last resTol-mode solve
-  double lastStallResidual_ = -1.0;
-  int heldComp_ = -1;  // component of the last domain-BC operator build (held-face exclude)
+  CCField prev_;         // previous iterate for the update-tolerance stop (solve tol > 0)
+  VelocityMgStop stop_;  // of the last solve
+  int heldComp_ = -1;    // component of the last domain-BC operator build (held-face exclude)
 };
 
 }  // namespace peclet::flow

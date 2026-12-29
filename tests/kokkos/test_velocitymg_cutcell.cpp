@@ -78,8 +78,8 @@ void testRows() {
 
   Rows sw(n), ref(n);
   CCField pin("pin", n), scale("scale", n), inhom("inhom", n), solid("solid", n);
-  buildCutCellRows(sw.a[0], sw.a[1], sw.a[2], sw.a[3], sw.a[4], sw.a[5], sw.a[6], pin, CCConst(s),
-                   e, G, b[0], b[1], b[2], idiag);
+  buildCutCellRows(CutCellRows{sw.a[0], sw.a[1], sw.a[2], sw.a[3], sw.a[4], sw.a[5], sw.a[6], pin},
+                   CCConst(s), e, G, HelmholtzRow{b[0], b[1], b[2], idiag});
 
   Kokkos::deep_copy(scale, 1.0);
   ibmBuildDiffusion(ref.a[0], ref.a[1], ref.a[2], ref.a[3], ref.a[4], ref.a[5], ref.a[6], e.x, e.y,
@@ -172,10 +172,11 @@ void testGeneralRow() {
       };
       const double s = 1.0, sp = side == 1 ? 1.0 : 1.0 - 1.0 / t;
       const double sm = side == 0 ? 1.0 : 1.0 - 1.0 / (side == 1 ? t : t2);
-      double ac = 3.0, wm = om, wp = op;
-      cutCellAxisClosure(s, sm, sp, ac, wm, wp);
+      double ac = 3.0;
+      AxisOffDiagonals w{om, op};
+      cutCellAxisClosure(s, sm, sp, ac, w);
       const double open = 3.0 * v(0) + om * v(-1) + op * v(1);
-      const double closed = ac * v(0) + wm * v(-1) + wp * v(1);
+      const double closed = ac * v(0) + w.minus * v(-1) + w.plus * v(1);
       worst = std::max(worst, std::fabs(closed - open) / (std::fabs(ac * v(0)) + 1.0));
     }
   }
@@ -341,7 +342,7 @@ void testWarmStart() {
   const int N = 64;
   const double beta = 1e4, radius = std::cbrt(3.0 * 0.01 / (4.0 * M_PI)) * N;
   VelocityMG mg;
-  mg.init(N, N, N, 5, 4);
+  mg.init(N, N, N, 5, {4, 1});
   const C3 e = mg.level(0).ext;
   const std::size_t n = mg.level(0).n;
   CCField sdf("sdf", n), solid("solid", n), clean("clean", n), scale("scale", n), inhom("inhom", n);
@@ -372,7 +373,8 @@ void testWarmStart() {
   mulMask(b, CCConst(scale));
   mg.setFineStencil(row.a[0], row.a[1], row.a[2], row.a[3], row.a[4], row.a[5], row.a[6]);
   mg.setCoarseDistance(0, CCConst(sdf), off);
-  mg.setCutCell(0, CCConst(solid), CCConst(clean), 1.0, 1.0 / beta, /*recombine=*/true);
+  mg.setCutCell(0, CCConst(solid), CCConst(clean), 1.0, 1.0 / beta);
+  mg.recombineCycles(true);
   mg.solve(CCConst(b), x, 60, 2, 2, 8, 0.0, VelocityMG::nullComm(), 1e-13);
   std::printf("warm start: solution to %.1e", mg.lastResidualRatio());
   CHECK(mg.lastResidualRatio() <= 1e-11);
@@ -381,7 +383,8 @@ void testWarmStart() {
     hx(i) *= 1.01;
   Kokkos::deep_copy(x, hx);
   mg.setActiveLevels(2);
-  mg.setCutCell(0, CCConst(solid), CCConst(clean), 1.0, 1.0 / beta, /*recombine=*/true);
+  mg.setCutCell(0, CCConst(solid), CCConst(clean), 1.0, 1.0 / beta);
+  mg.recombineCycles(true);
   const int cycles = mg.solve(CCConst(b), x, 120, 2, 2, 8, 0.0, VelocityMG::nullComm(), 1e-10);
   std::printf("; from 1.01 x* on 2 levels %d cycles to %.1e\n", cycles, mg.lastResidualRatio());
   CHECK(mg.lastResidualRatio() <= 1e-10);
@@ -394,7 +397,8 @@ void testWarmStart() {
   CHECK(given < 400 && mg.lastResidualRatio() > 1e-14 && mg.lastStallResidual() > 0.0);
   // A genuine failure: coarse rows 1000 times too small, so every coarse correction is 1000 times
   // too large and the combination of a few cycles cannot make up for it.
-  mg.setCutCell(0, CCConst(solid), CCConst(clean), 1e-3, 1e-3 / beta, /*recombine=*/true);
+  mg.setCutCell(0, CCConst(solid), CCConst(clean), 1e-3, 1e-3 / beta);
+  mg.recombineCycles(true);
   Kokkos::deep_copy(x, 0.0);
   const int bad = mg.solve(CCConst(b), x, 400, 2, 2, 8, 0.0, VelocityMG::nullComm(), 1e-10);
   std::printf("; bad coarse rows: %d cycles, %.1e, reported %.1e", bad, mg.lastResidualRatio(),
@@ -409,7 +413,7 @@ void testWarmStart() {
 void testFloor() {
   const int N = 16;
   VelocityMG mg;
-  mg.init(N, N, N, 3, 4);
+  mg.init(N, N, N, 3, {4, 1});
   const C3 e = mg.level(0).ext;
   const std::size_t n = mg.level(0).n;
   CCField sdf("sdf", n), solid("solid", n), clean("clean", n), b("b", n), x("x", n);
@@ -426,7 +430,8 @@ void testFloor() {
                     e.z, 0.1, 1.0);
   mg.setFineStencil(row.a[0], row.a[1], row.a[2], row.a[3], row.a[4], row.a[5], row.a[6]);
   mg.setCoarseDistance(0, CCConst(sdf), Off3{-0.5f, 0.0f, 0.0f});
-  mg.setCutCell(0, CCConst(solid), CCConst(clean), 0.1, 1.0, /*recombine=*/true);
+  mg.setCutCell(0, CCConst(solid), CCConst(clean), 0.1, 1.0);
+  mg.recombineCycles(true);
   const int cycles = mg.solve(CCConst(b), x, 100, 2, 2, 8, 0.0, VelocityMG::nullComm(), 1e-18);
   std::printf("; floor after %d cycles at %.1e, reported %.1e\n", cycles, mg.lastResidualRatio(),
               mg.lastStallResidual());
