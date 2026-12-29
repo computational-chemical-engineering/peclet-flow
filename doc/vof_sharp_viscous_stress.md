@@ -631,7 +631,8 @@ escalation trigger "spread > 1e-8" and the census-zero bitwise class are withdra
     reflection-equivariant (ξ = δ against 1 − δ, the octant undo in `plicAlpha`, MYC sum order).
 - Near ties arise without a y-symmetry plane on a face as well: S = 2, cy = 3.3 has 12 exact and 14
   near ties on xz edges (x/z symmetries of the sampled colour) and a defect of 5.06e-5.
-- The defect does not shrink with h (S = 1 → 2: 6.68e-5 → 5.91e-5).
+- How the defect depends on h is not known. The two runs (S = 1 → 2: 6.68e-5 → 5.91e-5) do not compare
+  grids: they started with a velocity 20 and 40 times too high (`set_velocity` before `set_dt`).
 - At a tied edge the candidates' fractions or normals differ by up to 0.335 (N = 24): an O(1) local
   change of the operator.
 - "Near ties as ties" combined with B's tie order mirrored: 1.8e-15 – 2.9e-15 in every row. That is two
