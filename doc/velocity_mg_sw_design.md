@@ -124,6 +124,8 @@ An axis that cannot be coarsened: cubic cells, periodic box, one step from rest 
 | cylinder, radius 20, 128x128x1 | 327 cycles | not converged: 600 cycles, residual 0.48 |
 | cylinder, radius 20, 256x256x1 | **not converged**: 600 cycles, residual 1.4e-7 | not converged: 600 cycles, residual 0.71 |
 
+The last cylinder is near the limit where the solve stalls: with its centre moved by 0.13 cell along x and y, or with beta 1e5, the option **gives up** at residual 0.43 (264 cycles) and 0.80 (54 cycles), and `step()` warns.
+
 ### 3.7 Cost
 Exchanges per cycle: 10 per level plus 16 on the coarsest, so 56 with 5 levels against 36 now. The recombination adds no exchange and no operator application: one reduction of 6 values and two kernels per cycle, about 15 % of the memory traffic of a cycle (counted, not measured). Per geometry: 3 (levels - 1) exchanges. Memory: `s_l` for three components, 0.43 values per cell, and 10 values per cell for the recombination: 84 bytes, about 5 % of flow's 1.65 to 1.9 kB per cell. Part of the 10 are borrowed arrays (3.5): measured at N 256 on CUDA, one rank, a whole step takes 14.40 GiB; 15.22 with all 10 allocated. With `init_mpi` level 0's own two arrays are in use, so the saving is smaller.
 Per solve the rows of l >= 1 are rebuilt (1/7 of the points of level 0, no trilinear sample), but `ibmVolfrac` and the copy of theta on level 0 are not needed. Rows cannot be kept: the three components share the seven arrays.
