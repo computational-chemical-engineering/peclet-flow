@@ -119,8 +119,9 @@ void Solver<Grid>::applyBackflowStab(int c) {
       continue;  // rank-owned outflow faces only
     const long sa = st[a];
     const int na = dims[a];
-    const int bic = (s == 0) ? G : (na - G - 1);  // outflow-adjacent inner normal-velocity cell
-    const double sgn = (s == 0) ? 1.0 : -1.0;     // reversal (u.n<0): u>0 at -a, u<0 at +a
+    // the last row solved before the outflow face: staggered, index G is the low face itself (held)
+    const int bic = (s == 0) ? (Grid::collocated ? G : G + 1) : (na - G - 1);
+    const double sgn = (s == 0) ? 1.0 : -1.0;  // reversal (u.n<0): u>0 at -a, u<0 at +a
     const int b = (a + 1) % 3, cc = (a + 2) % 3;
     const long sb = st[b], sc = st[cc];
     using MD2 = MDRange2<CCExec>;
