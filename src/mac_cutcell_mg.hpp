@@ -2805,9 +2805,10 @@ class CutcellMG {
   // H-2b (§8): p = z and r^T z into slot k. On the host single-rank fused-wrap V-cycle (even
   // level 0 with a coarser level) in ONE pass over the inner cells, with dotTo's body and order:
   // there no pass writes a ghost of z (precondVcycle zeroes it, the wrap smoother and residual
-  // fill nothing, prolongAdd writes inner cells), so z's ghosts are +0 and p's, never copied, stay
-  // the +0 they always hold. Elsewhere the copy and dotTo (§2: a device sum-fusion can change the
-  // reduction tree).
+  // fill nothing, prolongAdd writes inner cells), so z's ghosts are +0; p's are not copied and keep
+  // what they held: +0, or values of a momentum solve that worked in p
+  // (VelocityMG::lendIdleArrays). No result depends on them. Elsewhere the copy and dotTo (§2: a
+  // device sum-fusion can change the reduction tree).
   void copyDotTo(Level& lv, CCField p, CCField r, CCField z, int k) {
     if (!(kHostMemory && fusedWrapSmooth(lv) && lv_.size() > 1)) {
       Kokkos::deep_copy(CCExec(), p, z);
