@@ -97,8 +97,8 @@ All header-only Kokkos C++20 in `namespace peclet::flow`.
 
 - `src/flow_ibm.hpp` — `template <class Grid> class Solver` (`IbmSolver` = `Solver<Staggered>`):
   nested structs, every member DECLARATION with its docstring, the whole state block. Out-of-line
-  DEFINITIONS live in thirteen domain headers `src/flow_ibm_{core,project,scene,geometry,hydro,vof,
-  phase_change,closures,scalars,scalars_cutcell,bc,mpi,diagnostics}.hpp`, each reopening the
+  DEFINITIONS live in fifteen domain headers `src/flow_ibm_{core,project,velocity_mg,scene,geometry,
+  hydro,vof,phase_change,closures,scalars,scalars_cutcell,bc,mpi,diagnostics,steady}.hpp`, each reopening the
   namespace; declarations and state never move out. Which member lives where: ref §2.
   `src/flow_bindings.cpp` is the nanobind module; `src/flow_solver_*.cpp` the instantiations (also
   of `AndersonAccelerator<Grid>`, `src/anderson_accelerator.hpp`).

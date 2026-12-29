@@ -1,19 +1,19 @@
 # Cut-cell walls on the coarse levels of the velocity multigrid: design
 
-**Status:** design, 27 Dec 2026, revision 3 (3.5 and C11: one restart before the solve is given up, from the check of C11), branch `vmg-sw`, line numbers at `d719ddd`. WO-1 is implemented (`019d3b4` to `a27e016`), the rest is not. Off by default. Landing needs a Desk card and a user decision (section 9).
-**Evidence:** a numpy model of the V-cycle that gives the rates of flow 1.4.0, with the staircase, within 8e-4 (187 cases, x component, periodic, cubic cells). It is **not the solver**. WO-1 found the solver equal to it within 2e-4 for the plain cycles with SW rows (16 cases); the recombination of 3.5 has been run in the model only.
+**Status:** implemented as `diagnostics.set_velocity_mg_coarse("cut_cell")`, off by default, 29 Dec 2026 (design: revision 3, 27 Dec). WO-1 to WO-5 are done, except implicit advection: it misses G10 and is refused (3.6). Functions are named without line numbers. Where the code differs from the design as first written, the text says so. Landing needs a Desk card and a user decision (section 9).
+**Evidence:** a numpy model of the V-cycle that gives the rates of flow 1.4.0, with the staircase, within 8e-4 (187 cases, x component, periodic, cubic cells). It is **not the solver**. WO-1 found the solver equal to it within 2e-4 for the plain cycles with SW rows (16 cases); WO-2 the same for the recombined cycles (G2: the same number of cycles in 48 of 48 cases).
 Rates and cycles: `tests/study/velocity_mg_sw_model.json`. Model scripts: `scratch/vmg_sw/` of this worktree (not committed), on top of `model/mg.py` of the M3 study. `check/` is `peclet-papers/work/M3/vmg_sw/check/` (independent check).
 
 **Design in five lines.**
 1. On levels l >= 1 the staircase is replaced by the Shortley-Weller (SW) stencil: the wall-distance closure of level 0, divided by its row factor D, with the signed distance sampled at the coarse velocity points.
 2. Level 0 does not change: stencil, solid pin, clean-fluid mask in both transfers, residual not divided by D, stop test. **Neither registered rejection is reversed.**
 3. The number of levels follows from beta = mu dt/(rho h^2) alone. For beta <= 16 the present three-level staircase runs, bit for bit.
-4. Above that, the cycles are recombined: each step minimises the correction over the last few cycles. The iteration can then not diverge, whatever the coarse levels do, and no level is ever removed or dropped. Cost: one reduction per cycle and 80 bytes per cell.
+4. Above that, the cycles are recombined: each step minimises the correction over the last few cycles. The iteration can then not diverge, whatever the coarse levels do, and no level is ever removed or dropped. Cost: one reduction per cycle, and 80 bytes per cell of arrays that are mostly borrowed (3.7).
 5. Model, 64 cases: largest rate 0.087, at most 13 cycles to 1e-10 (plain cycles 0.217 and 18). Hold-out set of 104 other cases: all converge, at most 21 cycles; plain cycles on the same levels diverge in 30 of them.
 
 ## 1. Problem and scope
 The release (three levels, staircase) has rates up to 0.97 (measured in the solver, sphere 0.216, N 192), and diverges for a simple cubic sphere at solid fraction 0.216 with five levels. Wanted: at most 0.35 for beta 1 to 1e4 in dense 3-D geometry, on CPU, CUDA and several ranks.
-In scope: staggered grid, static or moving immersed solid, constant mu and rho; periodic box first, then domain walls, implicit first-order advection and stretched cells (WO-5).
+In scope: staggered grid, static or moving immersed solid, constant mu and rho; periodic box first, then domain walls and stretched cells (WO-5). Implicit first-order advection was in scope too, but missed its gate.
 Out of scope: pressure multigrid, removal of the staircase, the default, AMR, `SteadyStokes` (it keeps its own staircase hierarchy), the message at an early stop (roadmap 1.5).
 
 ## 2. Invariants
@@ -41,22 +41,23 @@ else:       pin = 0, AC = idiag; per axis a with b = b_a^l, neighbours s-, s+, t
   both < 0             AC += 2 b / (th- th+)    off- = off+ = 0
 ```
 This is `ibmFillEntry<0>` + `ibmModifyStencil` divided by `D_rescale` (claim C1); write it directly, without an overlay, and test it against them (U1). `s' == 0` counts as no crossing, as on level 0; the neighbour is pinned.
-With implicit advection the row to start from is `buildAdvCoarse`'s (`o-`, `o+` differ). The same closure on a general row, per axis:
-`s+ < 0`: `AC -= o+ 2(1-th)/th`, `o- += o+ (1-th)/(1+th)`, `o+ = 0`; both: `AC += o+ (th-+1)(th+-1)/(th- th+) + o- (th++1)(th--1)/(th- th+)`, both 0. Write the kernel in this form from the start; for `o = -b` it gives the table.
+With implicit advection (refused, 3.6; not in the code) the row to start from would be `buildAdvCoarse`'s (`o-`, `o+` differ). The same closure on a general row, per axis:
+`s+ < 0`: `AC -= o+ 2(1-th)/th`, `o- += o+ (1-th)/(1+th)`, `o+ = 0`; both: `AC += o+ (th-+1)(th+-1)/(th- th+) + o- (th++1)(th--1)/(th- th+)`, both 0. For `o = -b` it gives the table, which is what `buildCutCellRows` contains.
 The minimum theta is the 1e-4 of level 0. Raising it to 1/2 widens the pores again: 0.276 instead of 0.217.
 
 ### 3.3 Transfers
 Unchanged code. Level 0: `mulMask` before `restrictAvg`, `prolongMasked`, with `resMask` = clean-fluid mask. Levels l >= 1: plain `restrictAvg` and `prolongAdd`; rows of 3.2 have no coupling to solid points, except to a point exactly on the wall (`s' = 0`); what `prolongAdd` leaves there is read once before the next sweep resets it (rate only).
 Mask dropped (only if the user decides so): pass `resMask` = 1 - pin instead of the clean mask (still 0 on the held domain face). No other change, no division by D.
 
-### 3.4 Domain walls (WO-5; refused before)
-- Tangential components: the wall lies at half a coarse cell on every level; keep today's fold (`+b`), outflow (`-b`) and free-slip rules of `setStaircaseBc` (610).
+### 3.4 Domain walls
+- Tangential components: the wall lies at half a coarse cell on every level; keep today's fold (`+b`), outflow (`-b`) and free-slip rules of `setStaircaseBc` (`foldDomainFaces`).
 - **Normal component** at a wall, inflow or free-slip face (types 1, 2, 4): today the coarse zero is at the ghost point, which widens the box by one coarse cell. With the SW rows and that rule the sphere *diverges* on five levels; with the true position the rate is 0.198.
   So treat the face as a crossing in 3.2, with `th- = (m-1)/(2m)` for the first coarse point and `th+ = (m+1)/(2m)` for the last (`m = cfac_c`), on the rank that owns the face (`touches`). For `m = 1` the first point lies on the wall: pin it.
+  In the code (`setDistanceGhosts`) the ghost value of the coarse distance puts its zero at these places; the rows need no case of their own.
 
 ### 3.5 Number of levels, and recombination of the cycles
-- **Table:** coarsen as `init`/`initMpi` do, but an axis only while at least 4 points remain globally (now 2) and, distributed, every block keeps at least 2. Build the full table once; `nActive` says how many levels a solve uses.
-- **From beta:** the smallest number of levels >= 2 whose coarsest level has `max b_a^l <= idiag` over the coarsened axes, or the whole table. 64^3: 3 levels for beta <= 16, 4 for <= 64, then 5. The solid plays no role: a level without a solid point stays. Coarsest level: 8 sweeps, always.
+- **Table:** coarsen as `init`/`initMpi` do, but an axis only while at least 4 points remain globally (the release: 2) and, distributed, every block keeps at least 2 (the release: 1): `VelocityMG::CoarsestSize`. Build the full table once; `nActive` says how many levels a solve uses.
+- **From beta:** the smallest number of levels >= 2 whose coarsest level has `max b_a^l <= idiag` over the axes, or the whole table (`velocityMgLevelsFromDiffusion`; on stretched cells the axes coarsen as in the hierarchy). 64^3: 3 levels for beta <= 16, 4 for <= 64, then 5. The solid plays no role: a level without a solid point stays. Coarsest level: 8 sweeps, always.
 - **The rule asks for 3 levels or fewer (beta <= 16):** run `setStaircase` with 3 levels, the release, without recombination. There, at N 64, the staircase needs 7 to 12 cycles.
 - **It asks for more:** SW rows, and the V-cycles G are recombined, also when the decomposition allows only 2 or 3 levels. `f(x) = G(x) - x` is zero only at the solution. State: a point `xb`, its correction `f`, and up to M = 4 stored pairs `(p_j, y_j)` with `c_j = <y_j,y_j>`.
 
@@ -77,9 +78,9 @@ cycle k = 1, 2, ...:
   if the window holds M pairs: empty it;   store (p, y, s')
 ```
 - **Why it is safe** (C11): `|f|_2` cannot grow in exact arithmetic. The 1e-12 is rounding of the single reduction, not a tuned value: 1e-10 to 1e-14 give the same cycles. At 1e-8 one test stalls.
-- **Stop:** `max|r| <= resTol m` or `<= 1e-14 m`, with `m = max(max|b|, max|A x0|)`, as now. The rule `r_k >= r_{k-1}` must not be used on this path: r rises for a cycle in good solves, and the rule then returns a wrong velocity. No new minimum of `max|r|` in 4 cycles: restart once as at k = 1; if 4 more cycles bring no new minimum, end the solve as not converged. The longest run without one in a converging solve was 2 on the levels of this section (about 250 solves), but with 2 levels or bad coarse levels `f` drifts far enough to stand still above the tolerance, and the restart cures that (`peclet-papers/work/M3/vmg_sw/C11_CHECK_2026-12-27.md`, 4). That is the place for the message of roadmap 1.5.
+- **Stop** (`VelocityMgStop`): `max|r| <= resTol m` or `<= 1e-14 m`, with `m = max(max|b|, max|A x0|)`, as now. The rule `r_k >= r_{k-1}` must not be used on this path: r rises for a cycle in good solves, and the rule then returns a wrong velocity. No new minimum of `max|r|` in 4 cycles: restart once as at k = 1; if 4 more cycles bring no new minimum, end the solve as not converged. The longest run without one in a converging solve was 2 on the levels of this section (about 250 solves), but with 2 levels or bad coarse levels `f` drifts far enough to stand still above the tolerance, and the restart cures that (`peclet-papers/work/M3/vmg_sw/C11_CHECK_2026-12-27.md`, 4). A solve ended above the tolerance sets `lastStallResidual`; `step()` warns unless the residual is at round-off (`checkMomentumExit`). Running out of cycles is not reported, as in the release.
   `r` exists for `resTol > 0` only. For `resTol = 0` the solve ends as now, on the update criterion or the number of cycles; the branch is then taken for s == 0 only and never ends the solve.
-- **Kernels:** two on level 0 per cycle, inner cells only (the next sweep fills the ghosts): one with the M + 2 sums, one that forms p, y, xb, f and x in one pass (read all stored values of a cell before writing the slot). Staggered components one after another, so one set of 2 + 2M = 10 arrays serves all; allocate at first use.
+- **Kernels:** two on level 0 per cycle, inner cells only (the next sweep fills the ghosts): one with the M + 2 sums, one that forms p, y, xb, f and x in one pass (read all stored values of a cell before writing the slot). Staggered components one after another, so one set of 2 + 2M = 10 arrays serves all. `CycleRecombination::begin` takes arrays that are idle during the momentum solve and allocates the rest.
 - **Reproducible** like the pressure PCG: the sums depend in the last digits on the number of ranks and threads. Runs with the option off, or with beta <= 16, keep their bit identity.
 
 | Model, beta 1e4, N 64 unless stated, from rest: cycles to 1e-10 | this design | plain cycles, same levels | release |
@@ -97,16 +98,22 @@ cycle k = 1, 2, ...:
 **The recombination does most of the work.** With the present staircase in place of the SW rows, on the same levels, it gives at most 17 cycles and rate 0.221 in the 64 cases; the SW rows save a further 18 % of the cycles for beta >= 100. On the hold-out set at N 64 the staircase needs 1472 cycles in total against 1126, at most 30 against 21, and misses the criterion in 5 of 96.
 
 ### 3.6 What the option does with other settings
+`velocityMgCoarseRefusal` decides. A refused setting raises `std::invalid_argument` (Python: `ValueError`) that names it, at the first `step()` and before any field changes.
+
 | Setting | Behaviour |
 |---|---|
 | components x, y, z | same formulas through `off`; model y, z in the beds: at most 11 cycles, as x |
-| stretched cells, semi-coarsening | formulas hold (theta is a ratio along one axis, `b_a` per axis); **not in the model**: refused until gate G13 passes |
-| domain walls; implicit first-order advection | refused until WO-5; advection has no model evidence, G10 decides |
 | moving solid | the distance is recomputed when `sdf_` changes; wall velocity enters the right-hand side only |
-| collocated grid, variable mu or rho, drag, porous, wall slip length > 0, Chebyshev smoother | refused: `std::invalid_argument` that names the setting, at the first `step()` before any field changes |
+| stretched cells, semi-coarsening | supported (theta is a ratio along one axis, `b_a` per axis); G13 passes with 15 or 16 cycles. Not in the model |
+| solid with domain boundaries | supported, with the face rules of 3.4 (G10: 9 to 12 cycles). Not with advection: see the next row |
+| implicit first-order advection | **refused**: around a sphere at a cell Reynolds number of 10 the solve does not reach 1e-10 in 20 cycles (G10); lost dominance of the coarse rows is not the main cause, the cause is not known. **With a solid and domain boundaries the first-order part of the advection is always implicit, so there the option needs `set_advection(False)`** |
+| outflow on the low side of an axis | **refused**: no coarse operator reaches the tolerance there |
+| domain boundaries without a solid | refused: that solve has its own constant-coefficient operator |
+| drag, porous continuity, variable mu or rho, wall slip length > 0, Chebyshev smoother, collocated grid | refused. Drag: the release adds it to its staircase rows (`addCoarseDrag`), the cut-cell rows have no such term |
+| recombined staircase (`mode="staircase", recombine=True`, for tests) | as above; in addition domain boundaries and stretched cells are refused |
 
 ### 3.7 Cost
-Exchanges per cycle: 10 per level plus 16 on the coarsest, so 56 with 5 levels against 36 now. The recombination adds no exchange and no operator application: one reduction of 6 values and two kernels per cycle, about 15 % of the memory traffic of a cycle (counted, not measured). Per geometry: 3 (levels - 1) exchanges. Memory: `s_l` for three components, 0.43 values per cell, and 10 values per cell for the recombination: 84 bytes, about 5 % of flow's 1.65 to 1.9 kB per cell.
+Exchanges per cycle: 10 per level plus 16 on the coarsest, so 56 with 5 levels against 36 now. The recombination adds no exchange and no operator application: one reduction of 6 values and two kernels per cycle, about 15 % of the memory traffic of a cycle (counted, not measured). Per geometry: 3 (levels - 1) exchanges. Memory: `s_l` for three components, 0.43 values per cell, and 10 values per cell for the recombination: 84 bytes, about 5 % of flow's 1.65 to 1.9 kB per cell. Part of the 10 are borrowed arrays (3.5): measured at N 256 on CUDA, one rank, a whole step takes 14.40 GiB; 15.22 with all 10 allocated. With `init_mpi` level 0's own two arrays are in use, so the saving is smaller.
 Per solve the rows of l >= 1 are rebuilt (1/7 of the points of level 0, no trilinear sample), but `ibmVolfrac` and the copy of theta on level 0 are not needed. Rows cannot be kept: the three components share the seven arrays.
 
 ## 4. The two registered rejections
@@ -147,13 +154,13 @@ dt = 200 of June is beta 20. The model reproduces the divergence at one level th
 
 So the model shows two causes. Live solid rows on level 0 against coarse identity rows without a pin diverge at one level, whatever the depth (C7). The area-fraction operator has no wall resistance and diverges also when level 0 is pinned: on four levels from beta 20 to 320, on two levels only marginally (1.02).
 **The condition for dropping the mask is therefore: solid pinned on level 0 and on every coarse level**, and a coarse operator with walls. Flow and this design meet it. In the solver, G11 passed without the mask (WO-1: 8 of 8 converge, largest rate 0.71).
-*How flow carries solid points today:* pinned to 0 in the smoother (`ibmRbgsStencilColor`, `pin`) and in the residual (`residualVarPin`, 38) on all levels, in the periodic and the mixed staircase path. The model does the same. Exception: `buildUpwindCoarse` (periodic, implicit advection) switches pin and mask off, with live rows on all levels; the option does not use it.
+*How flow carries solid points today:* pinned to 0 in the smoother (`ibmRbgsStencilColor`, `pin`) and in the residual (`residualVarPin`) on all levels, in the periodic and the mixed staircase path. The model does the same. Exception: `buildUpwindCoarse` (periodic, implicit advection) switches pin and mask off, with live rows on all levels; the option does not use it.
 **Not reversed in this design.** If the user wants the faster version, this section and gate G11 are the basis for the new decision.
 
 ## 5. Derivation, claim by claim
 Assumptions A1: the distance is linear along a coarse edge that crosses the wall. A2: mu, rho constant, no advection. A3: exact arithmetic, unless stated.
 - **C1 Rows.** The parabola through (-1, u-), (0, u), (th, 0) has second derivative `2 u-/(1+th) - 2u/th`; through (-th-, 0), (0, u), (th+, 0) it is `-2u/(th- th+)`. With A1 this gives 3.2, equal to level 0's closure divided by D. *Check:* U1. Confirmed independently (`peclet-papers/work/M3/DERIVATION_CHECK_2026-12-27.md`, items 1, 2, 5).
-- **C2 Sign and dominance** (A2). Off-diagonals are <= 0; the row sum is `idiag` plus, per axis, 0, `2b/(th(1+th)) >= b` or `2b/(th- th+) >= 2b`. This holds for any `b_a >= 0`, so on every level: a strictly dominant M-matrix with `A_l^-1 >= 0`, `|A_l^-1|_inf <= dt/rho` (unpinned rows), for which red-black sweeps converge. It is not symmetric. Confirmed independently (same file, items 3, 4), also for unequal cells. *Without A2:* with implicit upwind fluxes dominance also depends on the discrete divergence of the coarse advecting velocity (item 8), so WO-5 must count the non-dominant rows.
+- **C2 Sign and dominance** (A2). Off-diagonals are <= 0; the row sum is `idiag` plus, per axis, 0, `2b/(th(1+th)) >= b` or `2b/(th- th+) >= 2b`. This holds for any `b_a >= 0`, so on every level: a strictly dominant M-matrix with `A_l^-1 >= 0`, `|A_l^-1|_inf <= dt/rho` (unpinned rows), for which red-black sweeps converge. It is not symmetric. Confirmed independently (same file, items 3, 4), also for unequal cells. *Without A2:* with implicit upwind fluxes dominance also depends on the discrete divergence of the coarse advecting velocity (item 8), so WO-5 counted the non-dominant rows (up to half of the coarse rows of the sphere; advection is refused, 3.6).
 - **C3 Solution.** If r = 0 at all unpinned points, the correction is 0 for any coarse operator, mask or depth. This assumes that the solve ends on the tolerance: a solve ended by the cycle cap or by the stagnation stop depends on the coarse levels.
 - **C4 Correction factor.** Let phi be an eigenvector on both levels (unscaled operators, eigenvalues lam_0 and lam_l), no mask, level l solved exactly. The correction is `(lam_0/lam_l) phi`: too large when lam_0/lam_l > 1, growing above 2. In the cycle the error at the wall is not that of the mode, and the overcorrection is larger: with the staircase 1.75 for a ratio of 1.46, and divergence is seen from 1.89.
   The ratio gives the trend for the staircase; it does not predict the rate, and not for beds. Nothing in 3.5 is built on it. *Check:* `check/c4.txt`.
@@ -169,16 +176,18 @@ Assumptions A1: the distance is linear along a coarse edge that crosses the wall
   **In exact arithmetic `|f|_2` cannot grow between restarts, for any coarse operator, and the error stays below `|(MA)^-1| |f_1|`; the iteration can stall.** In rounding, `f` drifts from the true correction, so it is recomputed once before the solve is given up. The orthogonality `<f,y_j> = 0` that the single reduction uses is the result of the earlier steps. This is GCR with the cycle as preconditioner, in the norm of the correction, restarted; after a full window the newest pair stays. The published name is *recombining iterants*: A. Brandt and V. Mikulinsky, SIAM J. Sci. Comput. 16 (1995) 20-28, doi 10.1137/0916002 (**not yet read**: which norm they minimise is open).
   *Why this norm:* from rest `|r_1| / |r_0|` is 2 to 57 also for good cycles, because r weighs rough errors with b/idiag; minimising |r| rejects the first cycles and stalls (section 7). *Why restarted:* a sliding Anderson window has no such bound, and diverges in the test below. *Check:* confirmed independently with the added assumptions above (M nonsingular, one fixed cycle and right-hand side per solve); two branches of the box corrected (`C11_CHECK_2026-12-27.md`).
 
-## 6. Changes per file
-| File | Change |
+## 6. Where it is in the code
+| File | Content |
 |---|---|
-| `src/mac_velocity_mg.hpp` | kernels `sampleCoarseDistance`, `buildCutCellRows` (writes pin as well); `Level::sd[3]`, allocated on first use; `setCoarseDistance(comp, sdf0, off)`; `setCutCell(comp, solid0, resmask0, nu_dt, idiag)`; `nActive_` in `vcycle` (all present since WO-1); in `solve`: the recombination and the stop of 3.5, switched by one flag that only `setCutCell` sets (`setStaircase*` and `buildUpwindCoarse` clear it); `minPoints` (default 2) and `minBlock` (default 1) in `init`/`initMpi` |
-| `src/cycle_recombination.hpp` (new) | a small class with `begin(x0)` and `step(x)`, the 10 arrays (allocated on first use), the box and the communicator; no knowledge of the multigrid, so that U3 can test it alone |
-| `src/flow_ibm.hpp`, `_core.hpp` | `vmgCoarse_`, `setVelocityMgCoarse(mode, maxLevels, keepMask)`, a function that returns the reason for a refusal; `smoothComp` 1952 (periodic), 1855 (WO-5): choose `setStaircase` or `setCutCell` |
-| `src/flow_ibm_geometry.hpp` | `setSolidDevice` (134) and every rebuild of the table mark the coarse distances stale; `initVelocityMg` (353) builds the full table when the option is on |
-| `src/flow_bindings_tuning.hpp` | `diagnostics.set_velocity_mg_coarse("staircase" or "cut_cell", max_levels=0)`; `diagnostics.velocity_multigrid_levels()` returns the levels used per component |
+| `src/mac_velocity_mg_cut_cell.hpp` (new) | kernels `sampleCoarseDistance` and `buildCutCellRows` (writes pin as well) |
+| `src/mac_velocity_mg.hpp` | `Level::sd[3]`, allocated on first use; `setCoarseDistance`, `setDistanceGhosts` (3.4), `markCoarseDistanceStale`; `setCutCell(comp, solid0, resmask0, nu_dt, idiag)`; `setActiveLevels`; `CoarsestSize` in `init`/`initMpi`; `recombineCycles(on)`, which every operator build switches off; in `solve`: `recombine` and `lendIdleArrays` |
+| `src/mac_velocity_mg_stop.hpp` (new) | `VelocityMgStop`: the stop of 3.5, of the release and of the recombined cycles, on host numbers only |
+| `src/cycle_recombination.hpp` (new) | `CycleRecombination`: `begin(x0, ...)`, `step(x)`, `restart(x)`, `release()`; no knowledge of the multigrid, so that U3 tests it alone |
+| `src/flow_ibm_velocity_mg.hpp` (new) | the solver side: `setVelocityMgCoarse`, `velocityMgCoarseRefusal`, `velocityMgLevelsFromDiffusion`, `velocityMgTable`, `initVelocityMg`, and the three multigrid branches of `smoothComp`: `smoothIbmVelocityMg` (periodic), `smoothMixedVelocityMg` (solid with domain boundaries), `smoothWallsVelocityMg` |
+| `src/flow_ibm_geometry.hpp` | `setSolidDevice` marks the coarse distances stale; a new table does the same |
+| `src/flow_bindings_tuning.hpp` | `diagnostics.set_velocity_mg_coarse("staircase" or "cut_cell", max_levels=0)`, with `keep_mask` and `recombine` for tests; `diagnostics.velocity_multigrid_levels()` returns the levels used per component |
 
-`set_velocity_multigrid` keeps its signature; its `levels` belongs to the staircase. The option does not choose the solver: AUTO and explicit choice stay as they are. `max_levels = 0` means the rule of 3.5; a value limits the table (tests). Do not use `bindFineStencil` (562) here: the next `setFineStencil` would copy into the solver's own arrays.
+`set_velocity_multigrid` keeps its signature; its `levels` belongs to the staircase. The option does not choose the solver: AUTO and explicit choice stay as they are. `max_levels = 0` means the rule of 3.5; a value limits the table (tests). `bindFineStencil` is not used here: the next `setFineStencil` would copy into the solver's own arrays.
 
 ## 7. Rejected
 - **W-cycle on the staircase** (0.227; 0.24 at N 192; no new operator): level l is visited 2^l times. Seven levels at N 256 mean 126 visits of coarse levels per cycle, each about ten exchanges or some forty GPU kernels.
@@ -203,7 +212,9 @@ Hours are elapsed time for one engineer agent with builds and runs; they are my 
 5. **WO-5, domain walls, advection, stretched cells (3 h).** 3.4 and the general row; one commit each. *Accept:* G10, G13. A case that fails stays refused; that does not block the rest.
 6. **WO-6, closing (3 h, mostly ctest).** Full ctest, `reviewer` on the diff, user guide text, register entries (below), then the card. Landing is by `trs2-peclet`.
 
-| Gate | Criterion, fixed now |
+**Result.** WO-1 to WO-5 are done; their reports with all values are `WO1_REPORT.md` to `WO5_REPORT.md` in `peclet-papers/work/M3/vmg_sw/`. For `cut_cell` every gate passes except the advection part of G10 (5 of 12 cases of the sphere miss), which is therefore refused. For the recombined staircase, which is for tests, the bed of G6 on 3 levels needs 13 cycles against a limit of 12, and G8 gives 0.92 against 0.75 for bed 0.45 at beta 1e4 on the host.
+
+| Gate | Criterion, fixed before the work |
 |---|---|
 | U1 | rows of 3.2 against `ibmFillEntry` + `ibmModifyStencil` divided by D, 1e4 random distance sets incl. slivers and both-sided cuts: relative difference <= 1e-12; row sums as in C2 |
 | U2 | coarse distance of a plane: equal to the plane's value at the p of 3.1 to 1e-13, for x, y, z and cfac (2,2,2), (4,4,4), (2,2,1); periodic ghosts equal the wrapped values |
@@ -243,4 +254,4 @@ The gates must be able to fail: once, with theta set to 1 in the rows, G1 must m
 **Growth with N and the mask (Q1, Q5).** Plain cycles, mask kept: 0.200, 0.217, 0.227, 0.245 at N 64, 128, 192, 256, by extrapolation about 0.29 at 512 and 0.33 to 0.37 at 1024, against a limit of 0.35. With the recombination, beta 1e4 from rest, largest number of cycles at N 64 / 128 / 192 / 256: mask kept 11 / 13 / 13 / 13, mask dropped 9 / 10 / 11 / 11 (four geometries, three at 256).
 So for N up to 256 the count no longer grows from 128 on, and the largest rate stays between 0.07 and 0.09. **The growth with N is no argument for dropping the mask** at the sizes of M3 and of most users (128 to 512; 512 itself was not run). What remains is 2 or 3 cycles per solve.
 
-Not modelled: unequal cells, advection, float32 rows, times, more than one bed per solid fraction, the coupling with the projection. The recombination has not run in the solver yet.
+Not modelled: unequal cells, advection, float32 rows, times, more than one bed per solid fraction, the coupling with the projection.

@@ -28,7 +28,7 @@ four independent np = 1 jobs.
 `src/flow_solver_staggered.cpp` and `src/flow_solver_colocated.cpp` hold the explicit instantiations;
 `cmake/PecletFlowSolver.cmake` builds them into a static library that the module and all 45 tests
 link, and `flow_ibm.hpp` ends with the matching `extern template` declarations. It also includes the
-thirteen domain headers **only in those two TUs** (`PECLET_FLOW_INSTANTIATING`), so everything else
+fifteen domain headers **only in those two TUs** (`PECLET_FLOW_INSTANTIATING`), so everything else
 sees declarations alone and an edit to one domain header rebuilds four objects, not forty-nine. The
 one rule that follows: a member *template* of `Solver` that a test or the bindings calls must be
 defined in `flow_ibm.hpp` itself — an explicit instantiation of the class does not cover member
@@ -57,7 +57,7 @@ rejects the combination at configure time with that explanation, so do not re-at
 - `src/flow_ibm.hpp` — `template <class Grid> class Solver` (`IbmSolver` = `Solver<Staggered>`):
   includes, the nested structs, every member DECLARATION (with its docstring) and the whole state
   block (QUALITY_PLAN G.1: split 2026-09-11, 11886 -> 4046 lines). The out-of-line member
-  DEFINITIONS live in thirteen domain headers included at the bottom — since G.8, only in the two
+  DEFINITIONS live in fifteen domain headers included at the bottom — since G.8, only in the two
   instantiation TUs (each reopens
   `namespace peclet::flow`; declarations + state never move):
   `flow_ibm_core.hpp` (allocation, rho/mu/dt + driver setters, stencils/ghosts/advection inputs,
@@ -78,7 +78,9 @@ rejects the combination at configure time with that explanation, so do not re-at
   `flow_ibm_bc.hpp` (domain BCs/profiles, `pressureBcGhost`, `fillVelGhosts*`,
   `setupBcDiffusion`), `flow_ibm_mpi.hpp` (`initMpi`, `redistribute`, `rebalanceByWeights`, the
   post-repartition field-resize passes; `#ifdef PECLET_FLOW_MPI`-guarded), `flow_ibm_diagnostics.hpp`
-  (state getters, divergence probes, timers, the outflow/backflow census). `src/flow_bindings.cpp`
+  (state getters, divergence probes, timers, the outflow/backflow census), `flow_ibm_steady.hpp`
+  (the residual of the steady equations), `flow_ibm_velocity_mg.hpp` (velocity multigrid: `setVelocityMgCoarse` and its
+  refusals, the table of levels, the multigrid branches of `smoothComp`). `src/flow_bindings.cpp`
   — the nanobind module. `src/flow_solver_staggered.cpp` / `src/flow_solver_colocated.cpp` — the
   two explicit instantiations of the class, the only TUs that compile it (see "Build"), and of
   `AndersonAccelerator<Grid>` (`src/anderson_accelerator.hpp`, the steady-march accelerator).
