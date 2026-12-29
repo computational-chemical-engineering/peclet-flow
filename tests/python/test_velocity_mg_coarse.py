@@ -11,6 +11,10 @@
             velocity of Gauss-Seidel within 1e-9
   walls     cut-cell levels between domain faces (inflow, outflow, walls; walls on all sides): the velocity of
             Gauss-Seidel within 1e-9; at mu dt/(rho h^2) = 16 bitwise the release
+  borrowed  the recombination works in arrays of the pressure solve and of the step: four steps with projection
+            (PCG and FCG; periodic, walls, inflow with outflow) against plain cycles, which borrow nothing: u, v, w
+            and p within 1e-10
+  odd axis  65x64x64, where x cannot be coarsened: converges, in more cycles than 64^3, without a warning
   stall     no stall is reported by a solve that converges, nor by one that ends at round-off above a tolerance of
             1e-15; step() warns once, and the solves are counted, where the cut-cell solve is given up far above
             round-off (a sphere about one cell high at aspect ratio 16; the release fails there too)
@@ -144,6 +148,21 @@ for name, faces in {"channel": CHANNEL, "closed box": BOX}.items():
     check(f"walls solution {name}", difference <= 1e-9, f"difference {difference:.1e}, momentum cycles "
           f"{s.diagnostics.last_step_timers()['momentum_sweeps']}")
 
+C = spheres(32, 7.0)  # plain cycles converge here; with A they are given up in the periodic box
+for name, faces in {"periodic": {}, "channel": CHANNEL, "closed box": BOX}.items():
+    for pressure in ("pcg", "fcg"):
+        pair = [solver(C, 200.0, dict(mode="cut_cell", recombine=r), faces=faces) for r in (True, False)]
+        for s in pair:
+            s.set_velocity_residual_tolerance(1e-13)
+            getattr(s, f"set_pressure_{pressure}")(True, 200, 1e-12)
+            for _ in range(4):
+                s.step()
+        difference = [abs(a - b).max() / abs(b).max() for a, b in zip(*map(state, pair))]
+        cycles = [s.diagnostics.last_step_timers()["momentum_sweeps"] for s in pair]
+        solved = all(s.diagnostics.num_momentum_stalled_solves == 0
+                     and s.diagnostics.last_momentum_residual() <= 1e-13 for s in pair)
+        check(f"borrowed {name} {pressure}", solved and max(difference) <= 1e-10 and levels(pair[0]) == [4, 4, 4],
+              f"solved {solved}, difference u v w p {' '.join(f'{d:.1e}' for d in difference)}, momentum cycles {cycles}")
 
 
 def stall(s):
@@ -164,6 +183,17 @@ for name, option in MODES.items():
         ended = residual <= tol if tol == 1e-10 else tol < residual < 1e-11 and cycles < 180  # 60 per component
         check(f"stall tolerance {tol:g} {name}", ended and told == 0 and count == 0,
               f"{told} warning(s), {count} counted, residual {residual:.1e}, cycles {cycles}")
+
+odd = {}
+for nx in (64, 65):
+    r2 = [(np.arange(n) + 0.5 - 0.5 * n) ** 2 for n in (nx, 64, 64)]
+    sphere = np.asfortranarray(np.sqrt(r2[0][:, None, None] + r2[1][None, :, None] + r2[2][None, None, :]) - 18.0)
+    s = solver(sphere, 1e4, MODES["cut-cell"], project=False)
+    s.set_velocity_multigrid(True, levels=3, vcycles=200)
+    told, count, residual, odd[nx] = stall(s)
+    check(f"odd axis {nx}x64x64", residual <= 1e-10 and told == 0 and count == 0,
+          f"levels {levels(s)}, residual {residual:.1e}, cycles {odd[nx]}")
+check("odd axis costs cycles", odd[64] < odd[65] < 600, f"{odd[64]} against {odd[65]}")
 
 x = np.arange(16) - 7.5
 flat = np.asfortranarray(np.sqrt(x[:, None, None] ** 2 + x[None, :, None] ** 2 + (16 * x[None, None, :]) ** 2) - 9.6)

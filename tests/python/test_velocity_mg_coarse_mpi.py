@@ -6,6 +6,9 @@ The velocity and the cycles against one rank: tests/kokkos_mpi/test_velocitymg_m
   geometry   set_solid after a step: bitwise a new solver with that geometry
   rebalance  a step on blocks of unequal size after rebalance_by_weights: the velocity of Gauss-Seidel within
              1e-9 (16^3, both to the residual 1e-12)
+  borrowed   the recombination works in arrays of the pressure solve and of the step: four steps with projection
+             (PCG and FCG; periodic, walls, inflow with outflow) against plain cycles, which borrow nothing: u, v,
+             w and p within 1e-10
   refusal    ValueError on every rank
 
 Run: OMP_NUM_THREADS=1 PYTHONPATH=<build> mpirun -np 2 python tests/python/test_velocity_mg_coarse_mpi.py
@@ -26,6 +29,8 @@ if not hasattr(pf, "mpi_block"):
     sys.exit(77)
 
 COMM = MPI.COMM_WORLD
+CHANNEL = {"-x": ("inflow", (1.0, 0.0, 0.0)), "+x": ("outflow",), "-y": ("wall",), "+y": ("wall",)}
+BOX = {side + axis: ("wall",) for side in "-+" for axis in "xyz"}
 MODES = {"cut-cell": dict(mode="cut_cell"), "staircase, recombined": dict(mode="staircase", recombine=True)}
 failures = 0
 
@@ -47,7 +52,7 @@ def spheres(N, radius):
                                      + d[2][None, None, :] ** 2) - radius)
 
 
-def solver(N, sdf, beta, option=None, project=True, tol=1e-10):
+def solver(N, sdf, beta, option=None, project=True, tol=1e-10, faces=None):
     s = pf.Solver(*sdf.shape)
     s.init_mpi(N, N, N)
     s.set_rho(1.0)
@@ -59,6 +64,8 @@ def solver(N, sdf, beta, option=None, project=True, tol=1e-10):
     s.set_velocity_residual_tolerance(tol)
     if project:
         s.set_pressure_pcg(True, 200, 1e-9)
+    for face, bc in (faces or {}).items():
+        s.set_domain_bc(face, *bc)
     s.set_solid(sdf, cutcell_pressure=project)
     if option:
         s.diagnostics.set_velocity_mg_coarse(**option)
@@ -123,6 +130,21 @@ def main():
               f"difference {difference:.1e}, blocks changed: {moved}, levels {levels(s)}, "
               f"cycles {s.diagnostics.last_step_timers()['momentum_sweeps']}, "
               f"residual {s.diagnostics.last_momentum_residual():.1e}")
+
+    C = spheres(32, 7.0)  # plain cycles converge here; with A they are given up in the periodic box
+    for name, faces in {"periodic": {}, "channel": CHANNEL, "closed box": BOX}.items():
+        for pressure in ("pcg", "fcg"):
+            pair = [solver(32, C, 200.0, dict(mode="cut_cell", recombine=r), tol=1e-13, faces=faces)
+                    for r in (True, False)]
+            for s in pair:
+                getattr(s, f"set_pressure_{pressure}")(True, 200, 1e-12)
+                for _ in range(4):
+                    s.step()
+            difference = [gmax(a - b) / gmax(b) for a, b in zip(*map(state, pair), strict=True)]
+            solved = all(s.diagnostics.num_momentum_stalled_solves == 0
+                         and s.diagnostics.last_momentum_residual() <= 1e-13 for s in pair)
+            check(f"borrowed {name} {pressure}", solved and max(difference) <= 1e-10 and levels(pair[0]) == [4, 4, 4],
+                  f"solved {solved}, difference u v w p {' '.join(f'{d:.1e}' for d in difference)}")
 
     s = solver(32, A, 1e4, MODES["cut-cell"], project=False)
     s.diagnostics.set_velocity_mg_smoother("chebyshev")
