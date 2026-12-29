@@ -76,6 +76,12 @@ foreach(t cutcellmg_mpi telescope_mpi telescope_varrho_mpi velocitymg_mpi veloci
   endforeach()
 endforeach()
 
+# velocitymg_mpi compares cycle counts at a tolerance of 1e-12, and the sums of the recombined cycles
+# depend in the last digits on the number of threads.
+foreach(np 1 2 4)
+  set_tests_properties(velocitymg_mpi_np${np} PROPERTIES ENVIRONMENT "OMP_NUM_THREADS=1")
+endforeach()
+
 # The same gates of SteadyStokes with pockets across the rank boundaries (theta 0.2) and with ranks
 # that hold no unknown (a ball of radius 6 inside one block).
 foreach(np 1 2 4)

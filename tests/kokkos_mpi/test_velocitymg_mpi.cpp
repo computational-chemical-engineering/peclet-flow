@@ -13,18 +13,19 @@
 // cut-cell rows and staircase, both with recombined cycles (which do sum over the ranks):
 //   levels    the table keeps 2 points per axis in every block; the same number of levels
 //   everywhere distance  the coarse signed distance, ghosts included, bitwise the single-rank one
-//   solve     IbmSolver at mu dt/(rho h^2) = 1e4 against one rank: same levels, same cycles,
-//   velocity
-//             within 1e-11. Three solids: a sphere across the block edges, a sphere inside one
-//             block (the other blocks hold no wall), and a solid that fills one block completely.
-//             Each with a residual tolerance, with a tolerance below round-off (ends by the
-//             stagnation stop), and with a fixed number of cycles.
+//   solve     IbmSolver at mu dt/(rho h^2) = 1e4 against one rank: same levels, velocity within
+//             1e-11. Three solids: a sphere across the block edges, a sphere inside one block (the
+//             other blocks hold no wall), and a solid that fills one block completely. Each with a
+//             residual tolerance (cycles equal or one apart: a residual can end on the tolerance
+//             itself, and then the rounding of the sums decides), with a tolerance below round-off
+//             (ends by the stagnation stop), and with a fixed number of cycles (equal).
 #include <mpi.h>
 
 #include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
 #include <functional>
 #include <Kokkos_Core.hpp>
 #include <vector>
@@ -221,8 +222,10 @@ static int testSolve(const BlockDecomposer<3>& dec, const char* name, const Sdf&
         a.residual, b.residual, diff);
   // at the round-off floor the rounding of the sums decides the cycle in which a solve ends
   const bool floor = resTol > 0 && resTol < 1e-14;
-  const bool ends = floor ? b.cycles < 3 * cap && b.residual < 1e-11
-                          : b.cycles == a.cycles && (resTol == 0.0 || b.residual <= resTol);
+  const int apart = std::abs(b.cycles - a.cycles);
+  const bool ends = floor           ? b.cycles < 3 * cap && b.residual < 1e-11
+                    : resTol == 0.0 ? apart == 0
+                                    : apart <= 1 && b.residual <= resTol;
   return check(sameOnAllRanks(b.cycles) && ends && a.levels == 4 && b.levels == 4 &&
                    diff <= (floor ? 1e-10 : 1e-11) && umax > 0,
                size == 1 ? "solve with a solid, one rank" : "solve with a solid", rank);
