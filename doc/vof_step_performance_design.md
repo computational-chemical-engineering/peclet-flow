@@ -2345,7 +2345,7 @@ adopts lanes (Q-H4).
     computed as today.
   - Same jobs, same order, same additions, so bitwise. 2.83 → ≈ 0.2.
 - **(c) `rhs_var`** (`flow_ibm_project.hpp:988`) and **`ibm_build_diff_var`**
-  (`cut_cell_ibm.hpp:366`). `MDRange3` → `ccFor3` with the body verbatim; each kernel keeps its
+  (`cut_cell_ibm.hpp:367`). `MDRange3` → `ccFor3` with the body verbatim; each kernel keeps its
   execution space (add an `Exec` parameter to the helper if they differ). 2.52 + 3.78 → ≈ 1.5 + 2.2.
 - **(d) Momentum periodic fill** (`Solver::fillAxis`, `ibm_pfill`, one MDRange2 per axis). Where a
   call site fills x, y and z back to back:

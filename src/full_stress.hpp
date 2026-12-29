@@ -73,11 +73,13 @@ KOKKOS_INLINE_FUNCTION double fullStressExcess(bool included, double beta, doubl
 ///             every velocity node it touches is regular; a non-regular row receives nothing.
 ///             A row with all six elements included (complete) is evaluated as without solids; an
 ///             incomplete row takes the near-wall excess rule (doc/vof_viscous_stress_solids.md
-///             §3.4): each included element contributes (beta_e - fp.muRef(i)) d_e.
-template <class FaceProps, bool kSolid>
+///             §3.4): each included element contributes (beta_e - fp.muRef(i)) d_e;
+///   cells     the rows of the box to visit (`AllCells`, or one half of a split pass).
+template <class FaceProps, bool kSolid, class Cells = AllCells>
 inline void addFullStressRhs(int c, CCField bb, CCConst rs, const CCConst (&v)[3], FaceProps fp,
                              C3 e, int g, double wc, bool skipLoC,
-                             const RegConst (&reg)[3] = {RegConst(), RegConst(), RegConst()}) {
+                             const RegConst (&reg)[3] = {RegConst(), RegConst(), RegConst()},
+                             const Cells& cells = Cells()) {
   const long st[3] = {1L, (long)e.x, (long)e.x * e.y};
   const int a1 = (c == 0) ? 1 : 0, a2 = (c == 2) ? 1 : 2;
   const long sc = st[c], s1 = st[a1], s2 = st[a2];
@@ -86,7 +88,7 @@ inline void addFullStressRhs(int c, CCField bb, CCConst rs, const CCConst (&v)[3
   const FullStressRegRow row{rc, ra1, ra2, sc, s1, s2};
   const int lo[3] = {g + ((skipLoC && c == 0) ? 1 : 0), g + ((skipLoC && c == 1) ? 1 : 0),
                      g + ((skipLoC && c == 2) ? 1 : 0)};
-  ccFor3(
+  cells.run(
       "peclet::flow::full_stress_rhs", C3{lo[0], lo[1], lo[2]}, C3{e.x - g, e.y - g, e.z - g},
       KOKKOS_LAMBDA(int x, int y, int z) {
         const long i = (long)x + (long)y * st[1] + (long)z * st[2];

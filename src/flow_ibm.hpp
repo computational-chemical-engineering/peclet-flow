@@ -63,6 +63,7 @@
 #include "vof/colour_field.hpp"  // VoF rung V2a: the G=2 <-> g=3 bridge + the colour ghost policy
 #include "vof/colour_bc.hpp"  // VoF rung V-BC: inflow/outflow/backflow colour + the outside mask
 #include "vof/curvature_field.hpp"  // VoF rung V3: the HF curvature cascade + PV fallback
+#include "vof/sharp_rows.hpp"
 #include "vof/sharp_viscous.hpp"  // the sharp viscous stress at the interface (doc/vof_sharp_viscous_stress.md)
 #include "vof/momentum_advect.hpp"  // VoF rung V2b: momentum-consistent rho^c u_c transport
 #include "vof/surface_tension.hpp"  // VoF rung V4: balanced-force CSF + the capillary dt
@@ -2188,6 +2189,8 @@ class Solver {
   void sharpViscousFit();
   // The component-c face props of the sharp interface for one half of the split (§6.1, WO-5b).
   vof::SharpFaceProps makeSharpFaceProps(int c, vof::SvRole role);
+  // The component-c momentum bands of the sharp interface (its implicit half).
+  void buildSharpDiffusion(int c);
   // The band census of the last step (§9), LOCAL to this rank: interfacial cells, virtual-plane
   // cells, film cells among those, fit fallbacks. Zero while the sharp interface is inactive.
   vof::SharpCensus vofViscousInterfaceCensus() const;
@@ -5804,6 +5807,7 @@ class Solver {
   vof::SvList svList_;        // the fit's worklist of interfacial cells (8 B/cell)
   vof::SvList svRhsList_;     // the band-term worklist (sharpRhsCompact), 8 B/cell
   long svRhsN_ = 0;           // ... and its length this step
+  vof::SharpRows svRows_;     // the momentum rows with a band face, per component (25 B/cell)
   CCField muField_;          // per-cell dynamic viscosity (when varProps_)
   bool muFieldDefault_ = false;  // muField_ still holds the scalar mu: setMu and the scales re-seed
   int varRotMode_ = 0;       // rotational term under varProps: 0 chi*mu_min, 1 chi*mu(i), 2 off

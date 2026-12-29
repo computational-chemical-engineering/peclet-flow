@@ -357,13 +357,14 @@ inline void ibmBuildDiffusion(MV AC, MV AW, MV AE, MV AS, MV AN, MV AB, MV AT, i
 // face betas. Built over INNER cells (neighbour mu at i+-stride must be valid — fill the mu ghosts
 // first). Face means are computed in double, cast to float once (mirroring the constant path).
 // FaceProps: UniformFaceProps reproduces the constant operator; FieldFaceProps reads a mu field.
-template <class FaceProps, class MV>
+// `cells`: the cells of the box to visit (`AllCells`, or one half of a split pass).
+template <class FaceProps, class MV, class Cells = AllCells>
 inline void ibmBuildDiffusionVar(MV AC, MV AW, MV AE, MV AS, MV AN, MV AB, MV AT, int ex, int ey,
                                  int ez, int g, FaceProps fp, double wx = 1.0, double wy = 1.0,
-                                 double wz = 1.0) {
+                                 double wz = 1.0, const Cells& cells = Cells()) {
   // rule H (§4.5; §14 H-3c): host pencil, device MDRange, on the same (default) execution space;
   // the body is verbatim. A cell writes only its own seven coefficients (ccFor3's simd contract).
-  ccFor3(
+  cells.run(
       "peclet::flow::ibm_build_diff_var", C3{g, g, g}, C3{ex - g, ey - g, ez - g},
       KOKKOS_LAMBDA(int lx, int ly, int lz) {
         const long sx = 1, sy = ex, sz = (long)ex * ey;

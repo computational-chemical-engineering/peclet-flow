@@ -1742,6 +1742,10 @@ So there is no measurement on which 'averaged' is the safer default for this mod
 - **Kernels.**
   - All use `ccFor3` / `MDRange3<CCExec>`, x-fastest, with an early-out on non-band cells. The curvature
     worklist (`listI_`) may be reused for the fit; the default is the dense predicate.
+  - The two row kernels that read `SharpFaceProps` (`ibmBuildDiffusionVar`, `addFullStressRhs`) run as a
+    split (`src/vof/sharp_rows.hpp`): averaged face props on the rows without a band face, `SharpFaceProps`
+    on the compacted others, each row whole. Bitwise the one-pass kernels (ctest `sharp_viscous` (l)).
+    Storage 25 B/cell: a flag byte and three `long` lists.
   - The 9×9 Cholesky is in registers; spills are acceptable on a band of O(N²) cells.
   - Fractions are recomputed on the fly (a few `plicVolume` calls each) rather than stored.
 - **Storage.** τ̂ and D̂_nn as four `SField`s on the solver block: 32 B/cell, 28 MB at d/h 24 and 226 MB
@@ -1860,7 +1864,7 @@ T-terms, midsection term, all on `old_`.
 
 **WO-5b. The split on interfacial cells (third pass, §6.1). Do it before any further WO-6 run.**
 - **Change.** `SharpFaceProps` (`src/vof/sharp_viscous.hpp:405-430`) gets a role, implicit or explicit, set
-  by `makeSharpFaceProps(c, role)` (`src/flow_ibm_closures.hpp:766`). In `beta(i, j)`, on the cell link
+  by `makeSharpFaceProps(c, role)` (`src/flow_ibm_closures.hpp:768`). In `beta(i, j)`, on the cell link
   (`ad == geo.st[c]`), let q be the cell between the two u_c faces, the lower of i and j. If
   `geo.cellClass(q) ≠ kSvNone`:
   - the implicit role returns 2·`base.beta(i, j)`;

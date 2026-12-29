@@ -550,6 +550,7 @@ void Solver<Grid>::resizeBlockScratch() {
   svList_ = vof::SvList();
   svRhsList_ = vof::SvList();
   svRhsN_ = 0;
+  svRows_ = vof::SharpRows{};
   // --- transported scalars (their operator is rebuilt; the solution rides the registry) -----
   for (auto& sc : scalars_) {
     resizeIfAllocated(sc.cOld, "scalar_old", n);

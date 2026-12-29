@@ -32,7 +32,7 @@ Terms. **Depth D** = number of levels including the fine one (`nLevels`); level 
 
 ## 1. Problem and scope
 
-**Problem.** The depth is a constant (`int nLevels_ = 4;`, `src/flow_ibm.hpp:4931`). A level halves
+**Problem.** The depth is a constant (`int nLevels_ = 4;`, `src/flow_ibm.hpp:4934`). A level halves
 every coarsenable axis, so at 256³ the depth-4 bottom is 32³ = 32 768 cells per rank, and under
 weak scaling the GLOBAL bottom grows ∝ np (np 32 at 256³/rank: 128×128×64 ≈ 1 M cells). Above the
 direct engine's caps the singular path's agglomerated bottom goes to host GraphAMG

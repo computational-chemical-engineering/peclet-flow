@@ -51,10 +51,10 @@ face-based and therefore reusable by a collocated solver with no change.
 - `src/mac_cutcell_mg.hpp` (`CutcellMG`) — the entire rotational pressure solve (V-cycle / MG-PCG /
   Chebyshev, MPI-folded) is reused unchanged. This is the "same rotational method".
 - `src/cut_cell_ibm.hpp` + the diffusion stencil build in `src/mac_ibm.hpp` — the Robust-Scaled IBM
-  overlay is **already parameterized by a velocity offset** `Off3 off` (`flow_ibm.hpp:191`).
+  overlay is **already parameterized by a velocity offset** `Off3 off` (`flow_ibm.hpp:192`).
 
 **Staggered-specific (needs a collocated counterpart):**
-1. **Component offsets** — `offs[3]` (`flow_ibm.hpp:191`, `:424`). Staggered passes
+1. **Component offsets** — `offs[3]` (`flow_ibm.hpp:192`, `:424`). Staggered passes
    `{-0.5,0,0},{0,-0.5,0},{0,0,-0.5}`; collocated passes `{0,0,0}` for all three.
 2. **Advection** — `src/staggered_advection.hpp` `adv_vel()` (line 43) interpolates advecting velocities
    onto the faces of *staggered* control volumes. The one piece of real math that must be rewritten for a
@@ -81,7 +81,7 @@ Per step, after the cell-centered predictor `u*` (existing IBM implicit diffusio
 4. **Correct the centers**: `u_c −= grad_c(phi)`, with the central-difference cell gradient
    `grad_c phi|_x = ½(phi(i+1) − phi(i−1))` (= the average of the two adjacent face gradients).
 5. **Rotational pressure update**: `P += (rho/dt)·phi − mu·div(u_f*)` — unchanged
-   (`flow_ibm.hpp:533`).
+   (`flow_ibm.hpp:534`).
 
 The face field is *exactly* divergence-free; the cell field is only approximately so — this is precisely
 the Almgren–Bell–Colella approximate projection. No Rhie–Chow term, hence no `D_f` interpolation through

@@ -290,17 +290,19 @@ void Solver<Grid>::addFullStressRhsComp(int c) {
   const bool skipLo = bc_[2 * c] != 0 && touchesGlobalFace(2 * c);
   const CCConst v[3] = {CCConst(old_[0]), CCConst(old_[1]), CCConst(old_[2])};
   if (sharpActive_) {  // the band transpose with the row's own face mu, then the band terms
-    if (hasSolid_) {   // regular-node masks + the near-wall excess rule (vof_viscous_stress_solids
-                       // §3.4)
-      const RegConst reg[3] = {fsReg_[0], fsReg_[1], fsReg_[2]};
-      addFullStressRhs<vof::SharpFaceProps, true>(c, C[c].b, CCConst(C[c].rscale), v,
-                                                  makeSharpFaceProps(c, vof::SvRole::kExplicit), e_,
-                                                  G, u_.w[c], skipLo, reg);
-    } else {
-      addFullStressRhs<vof::SharpFaceProps, false>(c, C[c].b, CCConst(C[c].rscale), v,
-                                                   makeSharpFaceProps(c, vof::SvRole::kExplicit),
-                                                   e_, G, u_.w[c], skipLo);
-    }
+    const vof::SharpFaceProps sfp = makeSharpFaceProps(c, vof::SvRole::kExplicit);
+    svRows_.split(sfp, [&](const auto& fp, const auto& cells) {
+      using FaceProps = std::decay_t<decltype(fp)>;
+      if (hasSolid_) {  // regular-node masks + the near-wall excess rule
+                        // (vof_viscous_stress_solids §3.4)
+        const RegConst reg[3] = {fsReg_[0], fsReg_[1], fsReg_[2]};
+        addFullStressRhs<FaceProps, true>(c, C[c].b, CCConst(C[c].rscale), v, fp, e_, G, u_.w[c],
+                                          skipLo, reg, cells);
+      } else {
+        addFullStressRhs<FaceProps, false>(c, C[c].b, CCConst(C[c].rscale), v, fp, e_, G, u_.w[c],
+                                           skipLo, {}, cells);
+      }
+    });
     const CCConst t[3] = {CCConst(svTau_[0]), CCConst(svTau_[1]), CCConst(svTau_[2])};
     vof::addSharpViscousRhs(c, C[c].b, CCConst(C[c].rscale), v, sharpGeom_, t, CCConst(svDnn_), G,
                             u_.w[c], skipLo, svRhsList_, svRhsN_);
@@ -821,6 +823,7 @@ void Solver<Grid>::sharpViscousGeometry() {
         Kokkos::view_alloc(space, "peclet::flow::sharp_list", Kokkos::WithoutInitializing), n);
     svRhsList_ = vof::SvList(
         Kokkos::view_alloc(space, "peclet::flow::sharp_rhs_list", Kokkos::WithoutInitializing), n);
+    svRows_.allocate(n);
   }
   vof::SharpGeom& g = sharpGeom_;
   const int ee[3] = {e_.x, e_.y, e_.z};
@@ -864,6 +867,7 @@ void Solver<Grid>::sharpViscousGeometry() {
   g.hasElig = hasSolid_;
   vof::sharpClassify(g, svCls_);
   svRhsN_ = vof::sharpRhsCompact(g, G, svRhsList_);
+  svRows_.build(g, svRhsList_, svRhsN_);
 }
 
 template <class Grid>
@@ -972,6 +976,15 @@ vof::SharpFaceProps Solver<Grid>::makeSharpFaceProps(int c, vof::SvRole role) {
   fp.c = c;
   fp.role = role;
   return fp;
+}
+
+template <class Grid>
+void Solver<Grid>::buildSharpDiffusion(int c) {
+  svRows_.split(
+      makeSharpFaceProps(c, vof::SvRole::kImplicit), [&](const auto& fp, const auto& cells) {
+        ibmBuildDiffusionVar(C[c].AC, C[c].AW, C[c].AE, C[c].AS, C[c].AN, C[c].AB, C[c].AT, e_.x,
+                             e_.y, e_.z, G, fp, u_.w[0], u_.w[1], u_.w[2], cells);
+      });
 }
 
 template <class Grid>

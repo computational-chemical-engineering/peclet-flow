@@ -391,6 +391,63 @@ inline void ccForRows3(const char* name, C3 lo, C3 hi, F f) {
   ccdetail::ccRows3<false>(name, lo, hi, f);
 }
 
+// The cells of a box [lo, hi) a row kernel runs over (its `cells` argument): the kernel passes its
+// box and its cell body f(x, y, z) to `run`. All of them (`AllCells`, the default) is ccFor3
+// itself. `UnflaggedCells` and `ListedCells` split one box between two launches, for a kernel whose
+// body is cheap on most cells and expensive on a few: the cells i with (flag(i) & bit) == 0, and
+// the `n` cells (linear indices) of a list that holds exactly the others.
+struct AllCells {
+  template <class F>
+  void run(const char* name, C3 lo, C3 hi, F f) const {
+    ccFor3(name, lo, hi, f);
+  }
+};
+
+template <class F>
+struct UnflaggedBody {
+  F f;
+  Kokkos::View<const std::uint8_t*, CCMem> flag;
+  int bit;
+  long sy, sz;
+  KOKKOS_INLINE_FUNCTION void operator()(int x, int y, int z) const {
+    if (!(flag((long)x + (long)y * sy + (long)z * sz) & bit))
+      f(x, y, z);
+  }
+};
+struct UnflaggedCells {
+  Kokkos::View<const std::uint8_t*, CCMem> flag;
+  int bit;
+  long sy, sz;  // the strides of `flag`
+  template <class F>
+  void run(const char* name, C3 lo, C3 hi, F f) const {
+    ccFor3(name, lo, hi, UnflaggedBody<F>{f, flag, bit, sy, sz});
+  }
+};
+
+template <class F>
+struct ListedBody {
+  F f;
+  Kokkos::View<const long*, CCMem> list;
+  C3 lo, hi;
+  long sy, sz;
+  KOKKOS_INLINE_FUNCTION void operator()(long r) const {
+    const long i = list(r), z = i / sz, rr = i - z * sz, y = rr / sy, x = rr - y * sy;
+    if (x >= lo.x && x < hi.x && y >= lo.y && y < hi.y && z >= lo.z && z < hi.z)
+      f((int)x, (int)y, (int)z);
+  }
+};
+struct ListedCells {
+  Kokkos::View<const long*, CCMem> list;
+  long n;
+  long sy, sz;  // the strides of the listed indices
+  template <class F>
+  void run(const char* name, C3 lo, C3 hi, F f) const {
+    if (n > 0)
+      Kokkos::parallel_for(name, Kokkos::RangePolicy<CCExec>(CCExec(), 0, n),
+                           ListedBody<F>{f, list, lo, hi, sy, sz});
+  }
+};
+
 // H-7 (doc/vof_step_performance_design.md §14.3): the HOST launch of a distributed box pass, the
 // box [rlo, rhi) minus the skip box [slo, shi). `run(ly, lz, x0, x1)` processes the cells
 // x0 <= lx < x1 of row (ly, lz). The skip box is clipped to the box (the per-cell test it replaces
