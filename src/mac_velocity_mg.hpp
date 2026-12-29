@@ -713,7 +713,7 @@ class VelocityMG {
 
   // MIXED operator: an immersed solid AND domain BCs (the packed-bed-with-inlet case). Level 0 =
   // the external cut-cell stencil (setFineStencil) with the solid pin and the clean-fluid exclude,
-  // PLUS the held normal-Dirichlet boundary face excluded from coarsening (as setDomainBcOp does);
+  // PLUS the held normal boundary face excluded from coarsening (as setDomainBcOp does);
   // coarse levels = the staircase Helmholtz (classified solid pinned) PLUS the domain-face folds
   // (tangential wall/inflow +beta, outflow -beta) on the owning rank. The non-periodic correction
   // ghosts are zero (fill() / the smoother keep them so), which is the Dirichlet-0 the fold
@@ -747,12 +747,15 @@ class VelocityMG {
   void addDomainFaces(int comp, double nu_dt, int n) {
     heldComp_ = comp;
     Level& f = lv_[0];
-    const int t = bc_[2 * comp];
-    if ((t == 1 || t == 2 || t == 4) && touches(f, 2 * comp))
+    if (holdsLowFace(comp) && touches(f, 2 * comp))
       zeroPlane(f.resMask, f.ext, comp, G);
     for (int L = 1; L < n; ++L)
       foldDomainFaces(lv_[L], comp, nu_dt);
   }
+  // Is the low face of component comp's own axis a domain face? It lands at index G, inside the
+  // block, and the BC hook imposes it for every type (an outflow copies the next face): level 0
+  // does not solve its row.
+  bool holdsLowFace(int comp) const { return bc_[2 * comp] != 0; }
   void foldDomainFaces(Level& c, int comp, double nu_dt) {
     const double b[3] = {nu_dt * w_[0] / (double)(c.cfac.x * c.cfac.x),
                          nu_dt * w_[1] / (double)(c.cfac.y * c.cfac.y),
@@ -868,8 +871,8 @@ class VelocityMG {
   void setAspectThreshold(double theta) { aspectTheta_ = theta; }
   // const-coeff aniso operator + no-slip/inflow/outflow boundary fold for component comp, on EVERY
   // level. nu_dt = mu, idiag = rho/dt, h0 = 1. Rebuilt per component (the fold is
-  // component-dependent). No pin. useResMask_: exclude the HELD normal-Dirichlet boundary face
-  // (a==comp, -side, wall/inflow) from coarsening -- that cell's value is pinned by the BC
+  // component-dependent). No pin. useResMask_: exclude the HELD normal boundary face
+  // (a==comp, -side) from coarsening -- that cell's value is pinned by the BC
   // re-imposition, so its (nonzero) residual would drive a spurious coarse correction into the
   // boundary (the ~2% drift CUDA's domain-BC vmg leaves). Excluding it makes the V-cycle converge
   // to the RB-GS fixed point (analogue of the IBM clean-fluid exclude).
@@ -880,14 +883,10 @@ class VelocityMG {
     Level& f = lv_[0];
     Kokkos::deep_copy(f.resMask, 1.0);
     useResMask_ = false;
-    for (int s = 0; s < 1;
-         ++s) {  // only the -side face index G lands inside the smoother range [G, ext-G)
-      const int t = bc_[2 * comp + s];
-      if (t == 1 || t == 2 || t == 4) {
-        if (touches(f, 2 * comp + s))
-          zeroPlane(f.resMask, f.ext, comp, G);
-        useResMask_ = true;  // rank-uniform (the masked transfers must agree across ranks)
-      }
+    if (holdsLowFace(comp)) {
+      if (touches(f, 2 * comp))
+        zeroPlane(f.resMask, f.ext, comp, G);
+      useResMask_ = true;  // rank-uniform (the masked transfers must agree across ranks)
     }
     for (int L = 0; L < (int)lv_.size(); ++L) {
       Level& c = lv_[L];
@@ -958,13 +957,9 @@ class VelocityMG {
     residualVarPin(l0.res, CCConst(l0.x), CCConst(l0.rhs), FPC(l0.AC), FPC(l0.AW), FPC(l0.AE),
                    FPC(l0.AS), FPC(l0.AN), FPC(l0.AB), FPC(l0.AT),
                    usePin_ ? CCConst(l0.pin) : empty_, l0.ext, G);
-    // the held normal-Dirichlet face (wall / inflow, -side) is imposed, not solved: not part
-    // of the convergence measure
-    if (bcMode_ && heldComp_ >= 0) {
-      const int t = bc_[2 * heldComp_];
-      if ((t == 1 || t == 2 || t == 4) && touches(l0, 2 * heldComp_))
-        zeroPlane(l0.res, l0.ext, heldComp_, G);
-    }
+    // the held normal face (-side) is imposed, not solved: not part of the convergence measure
+    if (bcMode_ && heldComp_ >= 0 && holdsLowFace(heldComp_) && touches(l0, 2 * heldComp_))
+      zeroPlane(l0.res, l0.ext, heldComp_, G);
     return solveMax(maxAbsInner(CCConst(l0.res), l0.ext, G), comm);
   }
   // solve A x = b (b,x on the level-0 G=2 block): up to nvc V-cycles. Solution left in x.

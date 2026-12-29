@@ -2876,10 +2876,10 @@ class Solver {
 
 
   // residual functor + max|b| for the stencil paths of component c (see velSweepLoop)
-  // Common tail of a residual evaluation: the held normal-Dirichlet face is imposed, not solved
-  // (excluded), remember max|A u| for the convergence scale, return max|r|.
+  // Common tail of a residual evaluation: the held normal face is imposed, not solved (excluded),
+  // remember max|A u| for the convergence scale, return max|r|.
   double finishResidual(int c);
-  // the axis of component c's held normal-Dirichlet residual plane (index G), or -1
+  // the axis of component c's held residual plane (its low domain face, index G), or -1
   int heldResidualPlane(int c) const;
 
 

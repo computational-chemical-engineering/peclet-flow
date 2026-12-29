@@ -397,7 +397,9 @@ void Solver<Grid>::setupBcDiffusion() {
         if (!touchesGlobalFace(2 * a + s))
           continue;  // the implicit wall fold belongs to the rank owning that global face
         double dval, bval;
-        if (t == 3) {
+        if (t == 3 && c == a && s == 0) {
+          continue;  // held: the ghost fill copies the next face, also with the fold
+        } else if (t == 3) {
           dval = -beta;
           bval = 0.0;
         } else if (t == 4 && c != a) {  // free-slip: zero-gradient tangential (the mirror

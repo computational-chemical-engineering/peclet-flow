@@ -266,7 +266,10 @@ inline void bcNeumannGhost(BField f, B3 ext, int g, int a, int s) {
   bcNeumannGhostT(f, ext, g, a, s);
 }
 
-// Zero-gradient (Neumann) outflow velocity ghost for component comp on one face.
+// Zero-gradient (Neumann) outflow velocity ghost for component comp on one face. fold=1 (implicit
+// diffusion): 0, the fold on the diagonal of the last row is the zero gradient. Not for the normal
+// component on the low side: its face (index g) is a row of the block, the last row solved is the
+// next one, and the face is a copy of it in both forms.
 inline void bcOutflowComp(BField f, B3 ext, int g, int a, int s, int comp, int fold) {
   BExec space;
   int dims[3];
@@ -284,7 +287,7 @@ inline void bcOutflowComp(BField f, B3 ext, int g, int a, int s, int comp, int f
         if (s == 0) {
           const int src = (comp == a) ? g + 1 : g;
           const int last = (comp == a) ? g : g - 1;
-          const double v = fold ? 0.0 : at(src);
+          const double v = (fold && comp != a) ? 0.0 : at(src);
           for (int ia = 0; ia <= last; ++ia)
             at(ia) = v;
         } else {

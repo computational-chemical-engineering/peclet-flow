@@ -1781,11 +1781,11 @@ VelocityMG::Comm Solver<Grid>::vmgComm() const {
 
 template <class Grid>
 int Solver<Grid>::heldResidualPlane(int c) const {
-  if (hasBc_) {
-    const int t = bc_[2 * c];
-    if ((t == 1 || t == 2 || t == 4) && touchesGlobalFace(2 * c))
-      return c;
-  }
+  // staggered: whatever the type (an outflow face copies its neighbour); collocated: the outflow
+  // plane is a row of cells, solved as any other
+  if (hasBc_ && bc_[2 * c] != 0 && !(Grid::collocated && bc_[2 * c] == 3) &&
+      touchesGlobalFace(2 * c))
+    return c;
   return -1;
 }
 
