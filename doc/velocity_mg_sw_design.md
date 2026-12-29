@@ -104,7 +104,7 @@ cycle k = 1, 2, ...:
 |---|---|
 | components x, y, z | same formulas through `off`; model y, z in the beds: at most 11 cycles, as x |
 | moving solid | the distance is recomputed when `sdf_` changes; wall velocity enters the right-hand side only |
-| stretched cells, semi-coarsening | supported (theta is a ratio along one axis, `b_a` per axis); G13 passes with 15 or 16 cycles. Not in the model |
+| stretched cells, semi-coarsening | supported (theta is a ratio along one axis, `b_a` per axis); G13 (aspect ratio 2) passes with 15 or 16 cycles. Not in the model. **At a large aspect ratio the solve can stall**: in a scan at N 16 and 32 with beta 1e4 and 1e6 on the smallest spacing, 0 of 80 cases at aspect ratio 4 (z), 24 of 80 at 16 (z) and 10 of 80 at 8 (y and z) were given up above the tolerance, some with a residual larger than at the start. The release does not converge in these 34 cases either. `step()` warns |
 | solid with domain boundaries | supported, with the face rules of 3.4 (G10: 9 to 12 cycles). Not with advection: see the next row |
 | implicit first-order advection | **refused**: around a sphere at a cell Reynolds number of 10 the solve does not reach 1e-10 in 20 cycles (G10); lost dominance of the coarse rows is not the main cause, the cause is not known. **With a solid and domain boundaries the first-order part of the advection is always implicit, so there the option needs `set_advection(False)`** |
 | outflow on the low side of an axis | **refused**: no coarse operator reaches the tolerance there |

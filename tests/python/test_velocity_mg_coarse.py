@@ -12,7 +12,8 @@
   walls     cut-cell levels between domain faces (inflow, outflow, walls; walls on all sides): the velocity of
             Gauss-Seidel within 1e-9; at mu dt/(rho h^2) = 16 bitwise the release
   stall     no stall is reported by a solve that converges, nor by one that ends at round-off above a tolerance of
-            1e-15; a solve given up far above round-off: tests/kokkos/test_velocitymg_cutcell.cpp
+            1e-15; step() warns once, and the solves are counted, where the cut-cell solve is given up far above
+            round-off (a sphere about one cell high at aspect ratio 16; the release fails there too)
   refusals  ValueError at step(), no field changed: implicit advection, drag, the Chebyshev smoother
 
 Run: OMP_NUM_THREADS=4 PYTHONPATH=<build> python tests/python/test_velocity_mg_coarse.py
@@ -46,8 +47,8 @@ def spheres(N, radius):
     return np.asfortranarray(np.sqrt(d[:, None, None] ** 2 + d[None, :, None] ** 2 + d[None, None, :] ** 2) - radius)
 
 
-def solver(sdf, beta, option=None, project=True, faces=None):
-    s = pf.Solver(*sdf.shape)
+def solver(sdf, beta, option=None, project=True, faces=None, extent=None):
+    s = pf.Solver(cells=sdf.shape, extent=extent) if extent else pf.Solver(*sdf.shape)
     s.set_rho(1.0)
     s.set_mu(1.0)
     s.set_dt(beta)
@@ -143,19 +144,32 @@ for name, faces in {"channel": CHANNEL, "closed box": BOX}.items():
     check(f"walls solution {name}", difference <= 1e-9, f"difference {difference:.1e}, momentum cycles "
           f"{s.diagnostics.last_step_timers()['momentum_sweeps']}")
 
+
+
+def stall(s):
+    """One step: stall warnings, stalled solves counted, largest residual, cycles."""
+    with warnings.catch_warnings(record=True) as seen:
+        warnings.simplefilter("always")
+        s.step()
+    told = sum(issubclass(w.category, RuntimeWarning) and "momentum solve" in str(w.message) for w in seen)
+    d = s.diagnostics
+    return told, d.num_momentum_stalled_solves, d.last_momentum_residual(), d.last_step_timers()["momentum_sweeps"]
+
+
 for name, option in MODES.items():
     for tol in (1e-10, 1e-15):
         s = solver(A, 1e4, option, project=False)
         s.set_velocity_residual_tolerance(tol)
-        with warnings.catch_warnings(record=True) as seen:
-            warnings.simplefilter("always")
-            s.step()
-        told = sum(issubclass(w.category, RuntimeWarning) and "momentum solve" in str(w.message) for w in seen)
-        residual, count = s.diagnostics.last_momentum_residual(), s.diagnostics.num_momentum_stalled_solves
-        cycles = s.diagnostics.last_step_timers()["momentum_sweeps"]
+        told, count, residual, cycles = stall(s)
         ended = residual <= tol if tol == 1e-10 else tol < residual < 1e-11 and cycles < 180  # 60 per component
         check(f"stall tolerance {tol:g} {name}", ended and told == 0 and count == 0,
               f"{told} warning(s), {count} counted, residual {residual:.1e}, cycles {cycles}")
+
+x = np.arange(16) - 7.5
+flat = np.asfortranarray(np.sqrt(x[:, None, None] ** 2 + x[None, :, None] ** 2 + (16 * x[None, None, :]) ** 2) - 9.6)
+told, count, residual, cycles = stall(solver(flat, 1e4, MODES["cut-cell"], project=False, extent=(16.0, 16.0, 256.0)))
+check("stall given up", told == 1 and count >= 1 and residual > 1 and cycles < 180,
+      f"{told} warning(s), {count} counted, residual {residual:.1e}, cycles {cycles}")
 
 for option, faces in ((MODES["cut-cell"], {"-x": ("outflow",), "+x": ("inflow", (-1.0, 0.0, 0.0))}), (MODES["staircase, recombined"], CHANNEL)):
     s = solver(small, 1e3, option, project=False, faces=faces)
