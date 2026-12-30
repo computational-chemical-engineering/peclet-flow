@@ -1,11 +1,12 @@
 #!/usr/bin/env python
 """A momentum solve that uses up its iterations above the tolerance is counted and leaves its residual.
 
-diagnostics.num_momentum_capped_solves counts, per velocity component, the solves that ended at their cap; it is a
-read-out, no warning. diagnostics.last_momentum_residual() is set by every solver, also at the cap: the Chebyshev
+diagnostics.num_momentum_capped_solves counts, per velocity component, the solves that ended at their cap; the first
+one with max|r|/max|b| above 1e-2 warns, once per solver. diagnostics.last_momentum_residual() is set by every solver, also at the cap: the Chebyshev
 solve left it at -1 there. A sphere in a periodic box, on both grids:
 
-1. at a cap that is too small every solve counts, the residual is above the tolerance, and nothing warns;
+1. at a cap that is too small every solve counts, the residual is above the tolerance, and one warning comes if it is
+   above 1e-2 in one of the steps, none if it is not;
 2. at a cap that is large enough none counts, and the residual is below the tolerance;
 3. the Chebyshev solve, whose interval is empty in an all-solid box, runs the red-black sweeps there (it called
    itself without end), and always with implicit advection: on upwind rows it diverged, also with an interval
@@ -57,15 +58,18 @@ def sphere(cls, name, dt, cap):
 
 def capped(cls, name, dt, cap, expected):
     s = sphere(cls, name, dt, cap)
+    d, ratios = s.diagnostics, []
     with warnings.catch_warnings(record=True) as seen:
         warnings.simplefilter("always")
-        s.step()
-        s.step()
-    d = s.diagnostics
-    n, q = d.num_momentum_capped_solves, d.last_momentum_residual()
-    ok = n == expected and (q > TOL if expected else 0.0 <= q <= TOL) and not seen
+        for _ in range(2):
+            s.step()
+            ratios.append(d.last_momentum_residual())
+    n, q = d.num_momentum_capped_solves, ratios[-1]
+    texts = [str(w.message) for w in seen if "used up its iterations" in str(w.message)]
+    ok = n == expected and (q > TOL if expected else 0.0 <= q <= TOL)
+    ok = ok and len(texts) == len(seen) == int(expected > 0 and max(ratios) > 1e-2)
     check(f"{cls.__name__}, {name}, dt {dt:g}, cap {cap}", ok,
-          f"{n} of 6 solves counted, residual {q:.1e}, {len(seen)} warnings")
+          f"{n} of 6 solves counted, residuals {ratios[0]:.1e} {ratios[1]:.1e}, {len(seen)} warnings")
 
 
 def fallback(name, build):

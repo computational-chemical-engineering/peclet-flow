@@ -384,7 +384,7 @@ void Solver<Grid>::stepMomentumSolve() {
     momentumStall_ = -1.0;
     momentumCapped_ = false;
     smoothComp(c);  // per-component IBM implicit-diffusion solve
-    numMomentumCappedSolves_ += momentumCapped_;
+    checkMomentumCap(c);
     checkMomentumExit(c);
   }
   // Route (b): stash u* for the reaction-force budget. Every Picard iteration overwrites, so

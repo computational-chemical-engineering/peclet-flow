@@ -79,7 +79,8 @@ rejects the combination at configure time with that explanation, so do not re-at
   `setupBcDiffusion`), `flow_ibm_mpi.hpp` (`initMpi`, `redistribute`, `rebalanceByWeights`, the
   post-repartition field-resize passes; `#ifdef PECLET_FLOW_MPI`-guarded), `flow_ibm_diagnostics.hpp`
   (state getters, divergence probes, timers, the outflow/backflow census), `flow_ibm_steady.hpp`
-  (the residual of the steady equations), `flow_ibm_velocity_mg.hpp` (velocity multigrid: `setVelocityMgCoarse` and its
+  (the residual of the steady equations), `flow_ibm_momentum_exit.hpp` (momentum solves that end above their tolerance: counts and warnings),
+  `flow_ibm_velocity_mg.hpp` (velocity multigrid: `setVelocityMgCoarse` and its
   refusals, the table of levels, the multigrid branches of `smoothComp`). `src/flow_bindings.cpp`
   — the nanobind module. `src/flow_solver_staggered.cpp` / `src/flow_solver_colocated.cpp` — the
   two explicit instantiations of the class, the only TUs that compile it (see "Build"), and of

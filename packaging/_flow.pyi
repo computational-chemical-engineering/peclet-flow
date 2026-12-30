@@ -375,7 +375,7 @@ class SolverDiagnostics:
     @property
     def num_momentum_capped_solves(self) -> int:
         """
-        How many momentum solves (one per velocity component and Picard iteration) since construction used up their sweeps, Chebyshev iterations or V-cycles while the residual was still above the asked tolerance (set_velocity_residual_tolerance). How far above: last_momentum_residual(), for the last step. A read-out only: step() does not warn. 0 without the residual criterion. Identical on every rank.
+        
         """
 
     def set_exact_crossings_from_scene(self) -> None:
@@ -2212,7 +2212,7 @@ class SolverColocatedDiagnostics:
     @property
     def num_momentum_capped_solves(self) -> int:
         """
-        How many momentum solves (one per velocity component and Picard iteration) since construction used up their sweeps, Chebyshev iterations or V-cycles while the residual was still above the asked tolerance (set_velocity_residual_tolerance). How far above: last_momentum_residual(), for the last step. A read-out only: step() does not warn. 0 without the residual criterion. Identical on every rank.
+        
         """
 
     def set_exact_crossings_from_scene(self) -> None:

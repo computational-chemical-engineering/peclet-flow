@@ -756,8 +756,11 @@ inline void bindDiagnosticsMomentum(C& cls) {
       "How many momentum solves (one per velocity component and Picard iteration) since "
       "construction used up their sweeps, Chebyshev iterations or V-cycles while the residual was "
       "still above the asked tolerance (set_velocity_residual_tolerance). How far above: "
-      "last_momentum_residual(), for the last step. A read-out only: step() does not warn. 0 "
-      "without the residual criterion. Identical on every rank.");
+      "last_momentum_residual(), for the last step. A steady state is not spoiled by it; in a "
+      "transient the velocity of a step is off by about half of max|r|/max|b|. The first one above "
+      "max|r|/max|b| = 1e-2 raises a RuntimeWarning from step(), on every rank (Python's default "
+      "filters print it on rank 0 only). 0 without the residual criterion. Identical on every "
+      "rank.");
 }
 
 }  // namespace peclet::flow::bindings

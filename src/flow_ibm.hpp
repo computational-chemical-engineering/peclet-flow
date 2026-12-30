@@ -492,7 +492,8 @@ class Solver {
 
 
   // Momentum solves since construction that used up their sweeps, Chebyshev iterations or V-cycles
-  // with a residual above the asked tolerance. A read-out: nothing warns. Identical on every rank.
+  // with a residual above the asked tolerance. The first one above max|r|/max|b| = 1e-2 warns.
+  // Identical on every rank.
   long numMomentumCappedSolves() const;
 
 
@@ -2933,6 +2934,8 @@ class Solver {
   // The exit of the red-black momentum sweeps: keep the residual `r` (and r / its scale) for
   // checkMomentumExit if the guard ended them (`guard`) above `bound`, the asked tolerance.
   void noteMomentumExit(bool guard, double r, double bound, double ratio);
+  void checkMomentumCap(int c);  // counts a solve that ended at its cap, warns once above 1e-2
+  void addWarning(const char* msg);  // for takeWarning(); one line per message
 
 
   // One velocity-multigrid solve of component c on the operators set up before the call: the solve
@@ -5416,10 +5419,11 @@ class Solver {
   // max|r| of the present component's solve if the guard ended it above the tolerance, else -1, and
   // that solve's max|r|/max|b|; the solves counted by checkMomentumExit; its message until
   // takeWarning() hands it over.
-  double momentumStall_ = -1.0, momentumStallRatio_ = -1.0;
+  double momentumStall_ = -1.0, momentumExitRatio_ = -1.0;
   long numMomentumStalledSolves_ = 0;
   bool momentumCapped_ = false;  // the present component's solve ended at its cap, above the tolerance
   long numMomentumCappedSolves_ = 0;
+  bool momentumCapWarned_ = false;  // checkMomentumCap warned: once per solver
   std::string pendingWarning_;
   CCField velRes_;                 // scratch for the stencil-path residual
   CCField chebD_;                  // scratch: the Chebyshev search direction (see chebSolveComp)
@@ -6016,6 +6020,7 @@ using IbmSolver = Solver<Staggered>;
 // not in a domain header.
 #ifdef PECLET_FLOW_INSTANTIATING
 #include "flow_ibm_core.hpp"
+#include "flow_ibm_momentum_exit.hpp"
 #include "flow_ibm_project.hpp"
 #include "flow_ibm_scene.hpp"
 #include "flow_ibm_geometry.hpp"
