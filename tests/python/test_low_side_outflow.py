@@ -12,6 +12,10 @@ A channel (inflow, outflow, two walls) with and without a cylinder, along every 
 solvers: the field with the outflow on the low side is the mirror image of the other one, no solve stalls, and
 the momentum residual meets its tolerance.
 
+On the collocated grid the plane at a low wall or inflow is a row of cells, solved as any other. Left out of the
+residual there, it hid the inflow at the start (202 sweeps, counted as capped, where the mirror image took 70): at a
+loose tolerance both directions of the flow must take the same sweeps.
+
 Run: OMP_NUM_THREADS=2 PYTHONPATH=<build> [mpirun -np 2] python tests/python/test_low_side_outflow.py
 Exit 0 pass, 1 fail, 77 skipped (no module).
 """
@@ -134,8 +138,33 @@ def compare(name, high, low):
     return ok
 
 
+def sweeps(axis, low):
+    """(sweeps of three collocated steps from rest at a tolerance of 1e-3, solves at their cap)"""
+    c = Channel(pf.SolverColocated, axis, low)
+    s = c.solver
+    s.set_rho(1.0)
+    s.set_mu(1.0)
+    s.set_dt(20.0)
+    s.set_advection(False)
+    s.set_velocity_residual_tolerance(1e-3)
+    c.bounds(1.0)
+    s.set_pressure_geometry(c.field(np.full((1, 1, 1), 100.0)))
+    used = []
+    for _ in range(3):
+        s.step()
+        used.append(int(s.diagnostics.last_step_timers()["momentum_sweeps"]))
+    return used, s.diagnostics.num_momentum_capped_solves
+
+
 def main():
     failed = 0
+    for axis in range(3):
+        (high, high_capped), (low, low_capped) = sweeps(axis, False), sweeps(axis, True)
+        ok = high == low and high_capped == low_capped == 0
+        failed += not ok
+        if not COMM or COMM.rank == 0:
+            print(f"  {'ok  ' if ok else 'FAIL'} SolverColocated, sweeps along {'xyz'[axis]}: inflow on the low side {high}, "
+                  f"{high_capped} capped; on the high side {low}, {low_capped} capped", flush=True)
     for cls, momentum, solid, advection in CASES:
         for axis in range(3) if solid else (0,):
             pair = [flow(getattr(pf, cls), axis, low, momentum, solid, advection) for low in (False, True)]

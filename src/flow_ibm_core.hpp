@@ -1783,10 +1783,9 @@ VelocityMG::Comm Solver<Grid>::vmgComm() const {
 
 template <class Grid>
 int Solver<Grid>::heldResidualPlane(int c) const {
-  // staggered: whatever the type (an outflow face copies its neighbour); collocated: the outflow
-  // plane is a row of cells, solved as any other
-  if (hasBc_ && bc_[2 * c] != 0 && !(Grid::collocated && bc_[2 * c] == 3) &&
-      touchesGlobalFace(2 * c))
+  // staggered: whatever the type (an outflow face copies its neighbour). Collocated: the plane is a
+  // row of cells half a cell inside the domain, solved as any other.
+  if (!Grid::collocated && hasBc_ && bc_[2 * c] != 0 && touchesGlobalFace(2 * c))
     return c;
   return -1;
 }
