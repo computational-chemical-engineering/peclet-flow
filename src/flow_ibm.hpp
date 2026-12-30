@@ -2910,7 +2910,9 @@ class Solver {
 
 
 
+  double maxOverRanks(double v) const;
   void smoothComp(int c);
+  void sweepConstCoeffWalls(int c);
   // Is axis a periodic with ONE cell in the whole domain? A cell is then its own neighbor along it.
   bool oneCellPeriodic(int a) const;
   // Put the two couplings of component c to itself along such an axis on the diagonal (the same

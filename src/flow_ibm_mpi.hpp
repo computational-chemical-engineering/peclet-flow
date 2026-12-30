@@ -592,29 +592,42 @@ void Solver<Grid>::resizeBlockScratch() {
   // (step 5). A test of their size does not see a move to a block of the same size.
 }
 
+#ifdef PECLET_FLOW_MPI
+// The first rank that holds a single cell of several along the axis of domain face f, at that face;
+// -1 = none.
+inline long rankWithOneCellAt(const peclet::core::decomp::BlockDecomposer<3>& dec, int f) {
+  const int a = f / 2;
+  const long cells = (long)dec.globalSize()[a];
+  for (std::size_t r = 0; r < dec.numBlocks(); ++r) {
+    const auto b = dec.block(r);
+    const long at = f % 2 == 0 ? 0 : cells - 1;
+    if (b.size[a] == 1 && (long)b.origin[a] == at && cells > 1)
+      return (long)r;
+  }
+  return -1;
+}
+#endif
+
 template <class Grid>
 void Solver<Grid>::requireFaceBlocks() const {
 #ifdef PECLET_FLOW_MPI
   if (!distributed_ || !oneCellBlock_ || !hasBc_)
     return;
-  const bool adv = advectsMomentum();
-  const auto& gs = dec_->globalSize();
-  for (std::size_t r = 0; r < dec_->numBlocks(); ++r) {
-    const auto b = dec_->block(r);
-    for (int f = 0; f < 6; ++f) {
-      const int a = f / 2;
-      const bool atFace = (f % 2 == 0 ? b.origin[a] : gs[a] - b.origin[a] - b.size[a]) == 0;
-      const bool wrong = adv || (!Grid::collocated && f % 2 == 0);
-      if (wrong && bc_[f] != 0 && atFace && b.size[a] == 1 && gs[a] > 1)
-        throw std::runtime_error(
-            std::string("step: rank ") + std::to_string(r) + " holds a single cell along " +
-            "xyz"[a] + " (of " + std::to_string(gs[a]) + ") at the domain face " + "-+"[f % 2] +
-            "xyz"[a] + ", which is not periodic. The next rank would read a velocity " +
-            (adv ? "from behind the face (momentum advection reads two cells)"
-                 : "on the face before the face condition is set") +
-            ". Use fewer ranks or more cells along " + "xyz"[a] +
-            ", so that every rank at that face holds at least two");
-    }
+  const bool adv = advectsMomentum(), low = adv || !Grid::collocated;
+  for (int f = 0; f < 6; ++f) {
+    const bool reads = bc_[f] != 0 && (f % 2 == 0 ? low : adv);
+    const long r = reads ? rankWithOneCellAt(*dec_, f) : -1;
+    if (r < 0)
+      continue;
+    const std::string axis(1, "xyz"[f / 2]);
+    throw std::runtime_error("step: rank " + std::to_string(r) + " holds a single cell along " +
+                             axis + " (of " + std::to_string(dec_->globalSize()[f / 2]) +
+                             ") at the domain face " + "-+"[f % 2] + axis +
+                             ", which is not periodic. The next rank would read a velocity " +
+                             (adv ? "from behind the face (momentum advection reads two cells)"
+                                  : "on the face before the face condition is set") +
+                             ". Use fewer ranks or more cells along " + axis +
+                             ", so that every rank at that face holds at least two");
   }
 #endif
 }

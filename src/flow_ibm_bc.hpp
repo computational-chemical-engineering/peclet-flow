@@ -120,7 +120,8 @@ void Solver<Grid>::applyBackflowStab(int c) {
     const long sa = st[a];
     const int na = dims[a];
     // the last row solved before the outflow face: staggered, index G is the low face itself (held)
-    const int bic = (s == 0) ? (Grid::collocated ? G : G + 1) : (na - G - 1);
+    const int first = Grid::collocated ? G : G + 1;
+    const int bic = (s == 0) ? first : (na - G - 1);
     const double sgn = (s == 0) ? 1.0 : -1.0;  // reversal (u.n<0): u>0 at -a, u<0 at +a
     const int b = (a + 1) % 3, cc = (a + 2) % 3;
     const long sb = st[b], sc = st[cc];
@@ -397,20 +398,19 @@ void Solver<Grid>::setupBcDiffusion() {
         const int t = bc_[2 * a + s];
         if (!touchesGlobalFace(2 * a + s))
           continue;  // the implicit wall fold belongs to the rank owning that global face
+        // Outflow, and the tangential components at free slip: the neighbour IS the cell, and the
+        // face's beta drops out. The normal component at the low outflow face is held (the ghost
+        // fill copies the next face, also with the fold), as it is at a wall and at free slip.
+        const bool copies = c != a ? (t == 3 || t == 4) : (t == 3 && s == 1);
         double dval, bval;
-        if (t == 3 && c == a && s == 0) {
-          continue;  // held: the ghost fill copies the next face, also with the fold
-        } else if (t == 3) {
+        if (copies) {
           dval = -beta;
           bval = 0.0;
-        } else if (t == 4 && c != a) {  // free-slip: zero-gradient tangential (the mirror
-          dval = -beta;                 // neighbour IS the cell -> the face's beta drops out);
-          bval = 0.0;                   // the normal component is held at 0 like a wall
         } else if (t != 0 && c != a) {
           dval = beta;
           bval = 2.0 * beta * bcVel_[2 * a + s][c];
         } else
-          continue;  // periodic, or the normal component at a wall (held directly)
+          continue;  // periodic, or a normal component that is held
         bcDiffusionFold(bcDcorr_[c], bcBrhs_[c], e, G, a, s, dval, bval);
       }
     }

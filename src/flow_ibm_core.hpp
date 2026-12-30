@@ -1577,6 +1577,18 @@ double Solver<Grid>::maxAbsDiffInner(CCConst a, CCConst b) {
 }
 
 template <class Grid>
+double Solver<Grid>::maxOverRanks(double v) const {
+#ifdef PECLET_FLOW_MPI
+  if (distributed_) {
+    double g = 0.0;
+    MPI_Allreduce(&v, &g, 1, MPI_DOUBLE, MPI_MAX, comm_);
+    return g;
+  }
+#endif
+  return v;
+}
+
+template <class Grid>
 template <class Fill, class Color, class ColorDu>
 void Solver<Grid>::velSweepLoop(Fill&& fill, Color&& sweepColor, ColorDu&& sweepColorDu,
                                 std::function<double()> resid, double bnorm) {
@@ -1584,16 +1596,7 @@ void Solver<Grid>::velSweepLoop(Fill&& fill, Color&& sweepColor, ColorDu&& sweep
   int used = velIters_;
   const double vtol = velocityResidualTolerance();
   const bool useRes = vtol > 0.0 && resid;
-  auto gmax = [&](double v) {
-#ifdef PECLET_FLOW_MPI
-    if (distributed_) {
-      double g = 0.0;
-      MPI_Allreduce(&v, &g, 1, MPI_DOUBLE, MPI_MAX, comm_);
-      return g;
-    }
-#endif
-    return v;
-  };
+  const auto gmax = [this](double v) { return maxOverRanks(v); };
   double scale = 0.0, rPrev = -1.0;
   if (useRes) {
     // The convergence scale from the initial residual: forcing may enter through a Dirichlet
@@ -1640,14 +1643,7 @@ void Solver<Grid>::velSweepLoop(Fill&& fill, Color&& sweepColor, ColorDu&& sweep
         ghostsCurrent = true;
       }
     } else if (velTol_ > 0.0) {
-      double du = sweepColorDu(1);
-#ifdef PECLET_FLOW_MPI
-      if (distributed_) {
-        double gd = 0.0;
-        MPI_Allreduce(&du, &gd, 1, MPI_DOUBLE, MPI_MAX, comm_);
-        du = gd;
-      }
-#endif
+      const double du = gmax(sweepColorDu(1));
       if (it == 0)
         du0 = du;
       if (it + 1 >= velMinIters_ && du <= velTol_ * du0) {
@@ -1740,13 +1736,7 @@ void Solver<Grid>::checkMomentumExit(int c) {
     m = rowMagnitudeMax(c);
   }
   m += std::fabs(f_[c]) + u_.w[c] * pressureSumMax(c);
-#ifdef PECLET_FLOW_MPI
-  if (distributed_) {
-    double g = 0.0;
-    MPI_Allreduce(&m, &g, 1, MPI_DOUBLE, MPI_MAX, comm_);
-    m = g;
-  }
-#endif
+  m = maxOverRanks(m);
   if (momentumStall_ <= kRoundOff * m)
     return;
   if (++numMomentumStalledSolves_ > 1)
@@ -1865,16 +1855,7 @@ bool Solver<Grid>::chebSolveComp(int c) {
     velRes_ = CCField("velRes", n_);
   Kokkos::deep_copy(chebD_, 0.0);
 
-  auto gmax = [&](double v) {
-#ifdef PECLET_FLOW_MPI
-    if (distributed_) {
-      double g = 0.0;
-      MPI_Allreduce(&v, &g, 1, MPI_DOUBLE, MPI_MAX, comm_);
-      return g;
-    }
-#endif
-    return v;
-  };
+  const auto gmax = [this](double v) { return maxOverRanks(v); };
   auto fill = [&] {
 #ifdef PECLET_FLOW_MPI
     if (distributed_) {
@@ -1975,6 +1956,34 @@ void Solver<Grid>::foldOneCellAxes(int c) {
   }
 }
 
+// Red-black sweeps of a domain-BC box without an immersed solid: the double const-coeff diff_k +
+// dcorr fold.
+template <class Grid>
+void Solver<Grid>::sweepConstCoeffWalls(int c) {
+  // og_ is the GLOBAL block origin (red-black parity); {0,0,0} single-rank, so byte-identical
+  // there. It was hard-coded {0,0,0} here, which swaps the colours on any rank whose block
+  // origin has odd parity — the only smoother in the file that did not carry og_.
+  const I3 e{e_.x, e_.y, e_.z}, og{og_.x, og_.y, og_.z};
+  // b_a = mu' * w_a; Ac = rho/dt + 2*((bx+by)+bz) in EXACTLY that association order, which is
+  // fl(6*mu_) at bx==by==bz (doc/anisotropic_metric.md §2, trap 3).
+  // An axis with one periodic cell: its couplings cancel against the diagonal (foldOneCellAxes).
+  const bool one[3] = {oneCellPeriodic(0), oneCellPeriodic(1), oneCellPeriodic(2)};
+  const double bx = one[0] ? 0.0 : mu_ * u_.w[0], by = one[1] ? 0.0 : mu_ * u_.w[1],
+               bz = one[2] ? 0.0 : mu_ * u_.w[2];
+  const double Ac = rho_ / dt_ + 2.0 * ((bx + by) + bz);
+  const bool an = u_.aniso || one[0] || one[1] || one[2];
+  velSweepLoop([&] { fillVelGhosts(c, 1); },  // re-impose wall faces (fold) before each color
+               [&](int col) {
+                 diffSmoothColor(C[c].u, CCConst(C[c].b), e, og, G, bx, by, bz, Ac, col,
+                                 CCConst(bcDcorr_[c]), an);
+               },
+               [&](int col) {
+                 return diffSmoothColorDu(C[c].u, CCConst(C[c].b), e, og, G, bx, by, bz, Ac, col,
+                                          CCConst(bcDcorr_[c]), an);
+               },
+               constCoeffResidual(c, bx, by, bz, Ac), stencilBnorm(c));
+}
+
 template <class Grid>
 void Solver<Grid>::smoothComp(int c) {
   vmgLevelsUsed_[c] = 0;
@@ -2037,29 +2046,8 @@ void Solver<Grid>::smoothComp(int c) {
     smoothWallsVelocityMg(c);
     return;
   }
-  if (hasBc_) {  // domain-BC (no immersed solid): CUDA's double const-coeff diff_k + dcorr fold
-    // og_ is the GLOBAL block origin (red-black parity); {0,0,0} single-rank, so byte-identical
-    // there. It was hard-coded {0,0,0} here, which swaps the colours on any rank whose block
-    // origin has odd parity — the only smoother in the file that did not carry og_.
-    const I3 e{e_.x, e_.y, e_.z}, og{og_.x, og_.y, og_.z};
-    // b_a = mu' * w_a; Ac = rho/dt + 2*((bx+by)+bz) in EXACTLY that association order, which is
-    // fl(6*mu_) at bx==by==bz (doc/anisotropic_metric.md §2, trap 3).
-    // An axis with one periodic cell: its couplings cancel against the diagonal (foldOneCellAxes).
-    const bool one[3] = {oneCellPeriodic(0), oneCellPeriodic(1), oneCellPeriodic(2)};
-    const double bx = one[0] ? 0.0 : mu_ * u_.w[0], by = one[1] ? 0.0 : mu_ * u_.w[1],
-                 bz = one[2] ? 0.0 : mu_ * u_.w[2];
-    const double Ac = rho_ / dt_ + 2.0 * ((bx + by) + bz);
-    const bool an = u_.aniso || one[0] || one[1] || one[2];
-    velSweepLoop([&] { fillVelGhosts(c, 1); },  // re-impose wall faces (fold) before each color
-                 [&](int col) {
-                   diffSmoothColor(C[c].u, CCConst(C[c].b), e, og, G, bx, by, bz, Ac, col,
-                                   CCConst(bcDcorr_[c]), an);
-                 },
-                 [&](int col) {
-                   return diffSmoothColorDu(C[c].u, CCConst(C[c].b), e, og, G, bx, by, bz, Ac, col,
-                                            CCConst(bcDcorr_[c]), an);
-                 },
-                 constCoeffResidual(c, bx, by, bz, Ac), stencilBnorm(c));
+  if (hasBc_) {
+    sweepConstCoeffWalls(c);
     return;
   }
   if (useVelocityMg_) {  // IBM velocity multigrid
