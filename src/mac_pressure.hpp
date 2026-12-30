@@ -605,8 +605,8 @@ inline void applyCutcellOpExactBox(CCField y, CCConst x, CCConst ox, CCConst oy,
 // the defaulted arguments keep the kernel-level tests calling the historical signature.
 //
 // Projection correction u -= grad(phi) on the staggered faces (correct_k port). No openness here —
-// the openness lives in the operator + divergence; closed faces carry phi~0 on both sides so stay
-// unchanged.
+// the openness lives in the operator + divergence. A closed face takes a meaningless correction
+// (phi is arbitrary in a cell with closed faces only); the caller masks it.
 inline void projectCorrect(CCField u, CCField v, CCField w, CCConst phi, C3 e, int g,
                            double wx = 1.0, double wy = 1.0, double wz = 1.0) {
   ccFor3(
@@ -617,6 +617,17 @@ inline void projectCorrect(CCField u, CCField v, CCField w, CCConst phi, C3 e, i
         u(i) -= wx * (phi(i) - phi(i - sx));
         v(i) -= wy * (phi(i) - phi(i - sy));
         w(i) -= wz * (phi(i) - phi(i - sz));
+      });
+}
+
+// The same for one component uf of the collocated face field (stride s), on its open faces only
+// (openness o > 0): no mask resets the closed ones.
+inline void projectCorrectOpen(CCField uf, CCConst phi, CCConst o, long s, double w, C3 e, int g) {
+  ccFor3(
+      "peclet::flow::correct_open", C3{g, g, g}, C3{e.x - g, e.y - g, e.z - g},
+      KOKKOS_LAMBDA(int x, int y, int z) {
+        const long i = (long)x + (long)y * e.x + (long)z * (long)e.x * e.y;
+        uf(i) -= o(i) > 0.0 ? w * (phi(i) - phi(i - s)) : 0.0;
       });
 }
 

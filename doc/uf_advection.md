@@ -111,6 +111,18 @@ view (it already wanted exactly this transformation, and used to perform it dest
 `amr` never met this: its parity cases are periodic or walled, so it has no open-boundary
 configuration and the ABC prescription's one exception never came up there.
 
+### A closed face keeps the average (2026-12-30)
+
+Next to a solid, advection also reads faces of openness 0 (unweighted flux form). Such a face is not in the pressure
+operator: its value is the cell→face average of `u*`, one half of the fluid velocity. The projection used to subtract
+the pressure increment across it as on any other face, but the increment of a cell with closed faces only is whatever
+the solve left there (gauge-exact scheme), or 0 (ghost scheme), not a pressure. Flow past a cylinder with inflow and
+outflow then varied along the cylinder by 0.3 of the largest velocity in the first steps and 0.01 later. The
+correction now skips the faces the operator does not hold (`projectCorrectOpen`). Under the ghost scheme the
+explicit sliver faces then also keep the flux the solve assumed: in a random bed the divergence after the first step
+falls from 3.5e-3 to 2.1e-7. Zero velocity on closed faces was not taken: it is another scheme, and changes steady flows.
+Test: `colocated_advection_symmetry`.
+
 ### Where it falls back, and why that is not a silent scheme switch
 
 `faceFieldValid_` is false only before any face field exists at all. `set_state` / `set_velocity`

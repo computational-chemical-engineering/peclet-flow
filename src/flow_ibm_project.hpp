@@ -1986,8 +1986,15 @@ void Solver<Grid>::projectCorrectFaceField() {
   if (varRho_)
     projectCorrectVar(uf_, vf_, wf_, CCConst(phi_), CCConst(rhoField_), rho_, e_, G, u_.w[0],
                       u_.w[1], u_.w[2]);
-  else
-    projectCorrect(uf_, vf_, wf_, CCConst(phi_), e_, G, u_.w[0], u_.w[1], u_.w[2]);
+  else {
+    // A closed face is not in the pressure operator, and the phi of a cell with closed faces only
+    // is whatever the solve left there: no correction, or momentum advection (which reads these
+    // faces unweighted) takes that value for a velocity.
+    const bool gp = ghostProjection_;
+    projectCorrectOpen(uf_, CCConst(phi_), CCConst(gp ? oxb_ : ox_), 1, u_.w[0], e_, G);
+    projectCorrectOpen(vf_, CCConst(phi_), CCConst(gp ? oyb_ : oy_), strideOf(1), u_.w[1], e_, G);
+    projectCorrectOpen(wf_, CCConst(phi_), CCConst(gp ? ozb_ : oz_), strideOf(2), u_.w[2], e_, G);
+  }
   if (fluidOnlyMode_ == 2)  // Design B: replace the solid side's phi=0 by phibar_s at
     starCorrectFaces(uf_, vf_, wf_, CCConst(phi_), starOv_, nStar_,  // fluid|solid faces
                      C3{nx_, ny_, nz_}, e_, G, e_, G, exactResidual_, u_.w[0], u_.w[1], u_.w[2]);
