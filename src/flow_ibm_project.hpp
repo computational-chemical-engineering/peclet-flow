@@ -86,7 +86,7 @@ void Solver<Grid>::step() {
 
 template <class Grid>
 void Solver<Grid>::stepPrechecks() {
-  requireFaceBlocks();
+  requireFaceBlocks("step", advectsMomentum());
   // ISSUES sweep item 1 (VOF_PLAN section 13 item 9): make `step()` ATOMIC across the two
   // explicit two-phase stability throws. Both used to fire AFTER the momentum half had already
   // advanced by the rejected dt -- the Weymouth-Yue boundedness cap from inside `advectVof`

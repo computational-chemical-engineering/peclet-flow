@@ -560,11 +560,13 @@ class Solver {
   void stepVelocityMgNotice();
 
 
-  // Momentum advection reads two ghosts. A rank next to a block of ONE cell at a domain face that
-  // is not periodic would take the second one from behind that face: refused, on every rank. So is, on
-  // the staggered grid, such a block at a LOW face without advection: its one normal velocity lies on
-  // the face, the sweeps change it, and the exchange sends it before the face condition is set again.
-  void requireFaceBlocks() const;
+  // Refuse, on every rank, a partition whose blocks at a domain face that is not periodic are too thin.
+  // ONE cell at either end: the next rank reads two cells deep (momentum, scalar and VoF advection,
+  // the collocated face velocity) and would take the second one from behind the face, where no rank
+  // fills it. TWO cells at the low end, staggered, with momentum advection, at an outflow: the normal
+  // velocity ON the face is a row of that block. A copy of the next one, set after the exchange, it
+  // reaches the neighbour as the projection left it. On the high side both cells are solved rows.
+  void requireFaceBlocks(const char* caller, bool momentum) const;
 
 
   // Enable the agglomerated GraphAMG bottom solve in the pressure MG: the coarsest level is solved
@@ -5542,7 +5544,7 @@ class Solver {
   // The reads reach one ghost cell, edge ghosts included (edgeTau, cellExtra at q - s_c; review
   // F1): proved by the bitwise gates, not assumed (sharp_viscous_mpi_np*, the np-4 trajectory).
   static constexpr int kSvHaloDepth = 1;
-  bool oneCellBlock_ = false;  // some rank holds one cell along an axis (requireFaceBlocks)
+  long minBlockExtent_ = 0;  // cells of the thinnest block of all ranks (requireFaceBlocks)
   bool caMomentum_ = false;  // communication-avoiding momentum sweeps (setCommAvoiding, extent>=4)
   bool momStencilDirty_[3] = {true, true, true};  // per-component: stencil ring needs an exchange
   std::shared_ptr<peclet::core::decomp::BlockDecomposer<3>>

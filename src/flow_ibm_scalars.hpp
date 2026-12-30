@@ -66,6 +66,7 @@ void Solver<Grid>::advanceScalars() {
   if (scalars_.empty())
     return;
   requireTimeStep("advance_scalars");
+  requireFaceBlocks("advance_scalars", false);
   const double idt = 1.0 / dt_;
   CCField Uf, Vf, Wf;
   if constexpr (Grid::collocated) {

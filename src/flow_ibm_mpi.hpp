@@ -187,7 +187,7 @@ void Solver<Grid>::initMpi(const peclet::core::decomp::BlockDecomposer<3>& dec, 
   for (const auto& s : dec.sizes())
     for (int k = 0; k < 3; ++k)
       minExt = std::min(minExt, (long)s[k]);
-  oneCellBlock_ = minExt == 1;
+  minBlockExtent_ = minExt;
   // Also off on an ODD periodic global extent: the wrap ring slot then has the opposite parity of
   // its image, so the colour-0 ring sweep would update it in the wrong colour (per-colour path).
   bool oddPeriodic = false;
@@ -593,42 +593,53 @@ void Solver<Grid>::resizeBlockScratch() {
 }
 
 #ifdef PECLET_FLOW_MPI
-// The first rank that holds a single cell of several along the axis of domain face f, at that face;
-// -1 = none.
-inline long rankWithOneCellAt(const peclet::core::decomp::BlockDecomposer<3>& dec, int f) {
+// The first rank that holds fewer than `least` cells, but not all, along the axis of domain face f,
+// at that face; -1 = none.
+inline long rankWithThinBlockAt(const peclet::core::decomp::BlockDecomposer<3>& dec, int f,
+                                long least) {
   const int a = f / 2;
   const long cells = (long)dec.globalSize()[a];
   for (std::size_t r = 0; r < dec.numBlocks(); ++r) {
     const auto b = dec.block(r);
-    const long at = f % 2 == 0 ? 0 : cells - 1;
-    if (b.size[a] == 1 && (long)b.origin[a] == at && cells > 1)
+    const long size = (long)b.size[a], at = f % 2 == 0 ? 0 : cells - size;
+    if (size < std::min(least, cells) && (long)b.origin[a] == at)
       return (long)r;
   }
   return -1;
 }
+
+// The refusal of requireFaceBlocks: rank r at domain face f.
+inline std::string thinBlockMessage(const peclet::core::decomp::BlockDecomposer<3>& dec, int f,
+                                    long r) {
+  const std::string axis(1, "xyz"[f / 2]);
+  const bool one = dec.block((std::size_t)r).size[f / 2] == 1;
+  return ": rank " + std::to_string(r) + " holds " + (one ? "a single cell" : "only 2 cells") +
+         " along " + axis + " (of " + std::to_string(dec.globalSize()[f / 2]) +
+         ") at the domain face " + "-+"[f % 2] + axis + ", which is not periodic. " +
+         (one ? "The next rank reads two cells deep and would take the second one from behind the "
+                "face"
+              : "Momentum advection on the next rank would read the velocity on this outflow face "
+                "before it is set") +
+         ". Use fewer ranks or more cells along " + axis;
+}
 #endif
 
 template <class Grid>
-void Solver<Grid>::requireFaceBlocks() const {
+void Solver<Grid>::requireFaceBlocks(const char* caller, bool momentum) const {
 #ifdef PECLET_FLOW_MPI
-  if (!distributed_ || !oneCellBlock_ || !hasBc_)
+  if (!distributed_ || minBlockExtent_ > 2 || !hasBc_)
     return;
-  const bool adv = advectsMomentum(), low = adv || !Grid::collocated;
   for (int f = 0; f < 6; ++f) {
-    const bool reads = bc_[f] != 0 && (f % 2 == 0 ? low : adv);
-    const long r = reads ? rankWithOneCellAt(*dec_, f) : -1;
-    if (r < 0)
+    if (bc_[f] == 0)
       continue;
-    const std::string axis(1, "xyz"[f / 2]);
-    throw std::runtime_error("step: rank " + std::to_string(r) + " holds a single cell along " +
-                             axis + " (of " + std::to_string(dec_->globalSize()[f / 2]) +
-                             ") at the domain face " + "-+"[f % 2] + axis +
-                             ", which is not periodic. The next rank would read a velocity " +
-                             (adv ? "from behind the face (momentum advection reads two cells)"
-                                  : "on the face before the face condition is set") +
-                             ". Use fewer ranks or more cells along " + axis +
-                             ", so that every rank at that face holds at least two");
+    const bool faceRow = momentum && !Grid::collocated && f % 2 == 0 && bc_[f] == 3;
+    const long r = rankWithThinBlockAt(*dec_, f, faceRow ? 3 : 2);
+    if (r >= 0)
+      throw std::runtime_error(caller + thinBlockMessage(*dec_, f, r));
   }
+#else
+  (void)caller;
+  (void)momentum;
 #endif
 }
 
