@@ -195,6 +195,7 @@ void Solver<Grid>::solveVelocityMg(int c) {
   vmg_.lendIdleArrays({});
   lastMomentumResid_ = std::max(lastMomentumResid_, vmg_.lastResidualRatio());
   momentumStall_ = vmg_.lastStallResidual();
+  momentumCapped_ = vmg_.lastSolveCapped();
   momentumStallRatio_ = vmg_.lastResidualRatio();
   vmgLevelsUsed_[c] = vmg_.activeLevels();
 }

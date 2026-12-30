@@ -491,6 +491,11 @@ class Solver {
   long numMomentumStalledSolves() const;
 
 
+  // Momentum solves since construction that used up their sweeps, Chebyshev iterations or V-cycles
+  // with a residual above the asked tolerance. A read-out: nothing warns. Identical on every rank.
+  long numMomentumCappedSolves() const;
+
+
   // The warning the last call left for the caller's language, once ("" = none); the same on every
   // rank. The Python bindings raise it as a RuntimeWarning after step().
   std::string takeWarning();
@@ -5408,6 +5413,8 @@ class Solver {
   // takeWarning() hands it over.
   double momentumStall_ = -1.0, momentumStallRatio_ = -1.0;
   long numMomentumStalledSolves_ = 0;
+  bool momentumCapped_ = false;  // the present component's solve ended at its cap, above the tolerance
+  long numMomentumCappedSolves_ = 0;
   std::string pendingWarning_;
   CCField velRes_;                 // scratch for the stencil-path residual
   CCField chebD_;                  // scratch: the Chebyshev search direction (see chebSolveComp)

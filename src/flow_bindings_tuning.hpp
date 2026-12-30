@@ -387,7 +387,8 @@ inline void bindDiagnosticsPressure(C& cls) {
   cls.def(
       "last_momentum_residual", [](D& diag) { return diag.s->lastMomentumResidual(); },
       "max over components of max|r|/max|b| at exit of the last step's momentum solves "
-      "(residual mode only; -1 otherwise).");
+      "(residual mode only; -1 otherwise). At the cap of the 'chebyshev' solve: before its last "
+      "update.");
   cls.def(
       "set_deferred_correction", [](D& diag, bool on) { return diag.s->setDeferredCorrection(on); },
       nb::arg("on"),
@@ -746,9 +747,16 @@ inline void bindDiagnosticsMomentum(C& cls) {
       "(set_velocity_residual_tolerance) and above the round-off of its own terms. Such a velocity "
       "does not solve the momentum equation. The first one raises a RuntimeWarning from step(), "
       "on every rank (Python's default filters print it on rank 0 only). A "
-      "solve that used up its sweeps or V-cycles is not counted: last_momentum_residual() shows "
-      "it. Reads only: the results are the same with and without the count. Identical on every "
-      "rank.");
+      "solve that used up its sweeps or V-cycles is not counted here but in "
+      "num_momentum_capped_solves. Reads only: the results are the same with and without the "
+      "count. Identical on every rank.");
+  cls.def_prop_ro(
+      "num_momentum_capped_solves", [](D& diag) { return diag.s->numMomentumCappedSolves(); },
+      "How many momentum solves (one per velocity component and Picard iteration) since "
+      "construction used up their sweeps, Chebyshev iterations or V-cycles while the residual was "
+      "still above the asked tolerance (set_velocity_residual_tolerance). How far above: "
+      "last_momentum_residual(), for the last step. A read-out only: step() does not warn. 0 "
+      "without the residual criterion. Identical on every rank.");
 }
 
 }  // namespace peclet::flow::bindings

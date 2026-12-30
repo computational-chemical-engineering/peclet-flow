@@ -1708,8 +1708,12 @@ double Solver<Grid>::rowMagnitudeMax(int c) const {
 
 template <class Grid>
 void Solver<Grid>::noteMomentumExit(bool guard, double r, double bound, double ratio) {
-  if (!guard || r <= bound)
+  if (r <= bound)
     return;
+  if (!guard) {  // the solve used up its sweeps
+    momentumCapped_ = true;
+    return;
+  }
   momentumStall_ = r;
   momentumStallRatio_ = ratio;
 }
@@ -1764,6 +1768,11 @@ void Solver<Grid>::checkMomentumExit(int c) {
 template <class Grid>
 long Solver<Grid>::numMomentumStalledSolves() const {
   return numMomentumStalledSolves_;
+}
+
+template <class Grid>
+long Solver<Grid>::numMomentumCappedSolves() const {
+  return numMomentumCappedSolves_;
 }
 
 template <class Grid>
@@ -1921,8 +1930,13 @@ bool Solver<Grid>::chebSolveComp(int c) {
       // left <u> 3.9 % off the red-black answer. Stagnation is instead caught by the cap.
       const bool floor = r <= 1e-14 * scale;
       rPrev = r;
-      if (r <= vtol * scale || floor) {
-        lastMomentumResid_ = std::max(lastMomentumResid_, scale > 0 ? r / scale : 0.0);
+      const bool ends = r <= vtol * scale || floor;
+      if (ends || it + 1 == velChebMaxit_) {  // at the cap: the residual before the last update
+        const double ratio = scale > 0 ? r / scale : 0.0;
+        noteMomentumExit(floor, r, vtol * scale, ratio);
+        lastMomentumResid_ = std::max(lastMomentumResid_, ratio);
+      }
+      if (ends) {
         used = it;  // this iteration's update is not applied: the iterate already passes
         break;
       }

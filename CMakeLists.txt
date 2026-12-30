@@ -565,6 +565,12 @@ if(PECLET_FLOW_BUILD_TESTS)
     set_tests_properties(momentum_stall_warning_np2 PROPERTIES ENVIRONMENT "${_flow_py_env}"
                          LABELS verify PROCESSORS 2 TIMEOUT 300 SKIP_RETURN_CODE 77)
   endif()
+  # A momentum solve that ends at its cap is counted and leaves its residual; the Chebyshev fallback.
+  add_test(NAME momentum_capped_solves
+           COMMAND ${Python_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/python/test_momentum_capped_solves.py
+           WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
+  set_tests_properties(momentum_capped_solves PROPERTIES ENVIRONMENT "${_flow_py_env}"
+                       LABELS verify SKIP_RETURN_CODE 77)
   # 1, 2 or 3 cells along a periodic axis give the velocity of 4 (every ghost layer filled).
   add_test(NAME thin_periodic_box
            COMMAND ${Python_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/python/test_thin_periodic_box.py

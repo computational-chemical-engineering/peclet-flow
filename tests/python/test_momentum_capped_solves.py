@@ -1,0 +1,118 @@
+#!/usr/bin/env python
+"""A momentum solve that uses up its iterations above the tolerance is counted and leaves its residual.
+
+diagnostics.num_momentum_capped_solves counts, per velocity component, the solves that ended at their cap; it is a
+read-out, no warning. diagnostics.last_momentum_residual() is set by every solver, also at the cap: the Chebyshev
+solve left it at -1 there. A sphere in a periodic box, on both grids:
+
+1. at a cap that is too small every solve counts, the residual is above the tolerance, and nothing warns;
+2. at a cap that is large enough none counts, and the residual is below the tolerance;
+3. the Chebyshev solve, whose interval is empty in an all-solid box and for strong upwind rows, runs the red-black
+   sweeps there (it called itself without end).
+
+Run: OMP_NUM_THREADS=4 PYTHONPATH=<build> python tests/python/test_momentum_capped_solves.py
+Exit 0 pass, 1 fail, 77 skipped (no module).
+"""
+import sys
+import warnings
+
+import numpy as np
+
+try:
+    import peclet.flow as pf
+except ImportError:
+    print("SKIP: peclet.flow not importable")
+    sys.exit(77)
+
+N = 16
+TOL = 1e-10
+FAIL = []
+
+
+def check(name, ok, text):
+    print(f"  {'ok  ' if ok else 'FAIL'} {name}: {text}", flush=True)
+    if not ok:
+        FAIL.append(name)
+
+
+def sphere(cls, name, dt, cap):
+    """The solver `name` with at most `cap` sweeps or V-cycles (the Chebyshev solve has a cap of 400)."""
+    s = cls(N, N, N)
+    s.set_rho(1.0)
+    s.set_mu(1.0)
+    s.set_dt(dt)
+    s.set_advection(False)
+    s.set_body_force((1.0, 0.7, 0.3))
+    if name == "multigrid":
+        s.set_velocity_multigrid(True, levels=2, vcycles=cap)
+    else:
+        s.diagnostics.set_velocity_solver(name)
+        s.diagnostics.set_velocity_solver_params(cap)
+    s.set_velocity_residual_tolerance(TOL)
+    x = np.meshgrid(*[np.arange(N) + 0.5] * 3, indexing="ij")
+    s.set_solid(np.asfortranarray(np.sqrt(sum((a - 8.1) ** 2 for a in x)) - 4.3), cutcell_pressure=True)
+    return s
+
+
+def capped(cls, name, dt, cap, expected):
+    s = sphere(cls, name, dt, cap)
+    with warnings.catch_warnings(record=True) as seen:
+        warnings.simplefilter("always")
+        s.step()
+        s.step()
+    d = s.diagnostics
+    n, q = d.num_momentum_capped_solves, d.last_momentum_residual()
+    ok = n == expected and (q > TOL if expected else 0.0 <= q <= TOL) and not seen
+    check(f"{cls.__name__}, {name}, dt {dt:g}, cap {cap}", ok,
+          f"{n} of 6 solves counted, residual {q:.1e}, {len(seen)} warnings")
+
+
+def fallback(name, build):
+    """The velocity of a step with 'chebyshev' where it cannot run is that of 'gauss_seidel', bit for bit."""
+    u = []
+    for solver in ("chebyshev", "gauss_seidel"):
+        s = build()
+        s.diagnostics.set_velocity_solver(solver)
+        s.step()
+        u.append(np.stack([s.get_u(), s.get_v(), s.get_w()]))
+    check(name, np.array_equal(*u) and np.isfinite(u[0]).all(), f"largest velocity {np.abs(u[0]).max():.3g}")
+
+
+def all_solid():
+    s = pf.Solver(8, 8, 8)
+    s.set_rho(1.0)
+    s.set_mu(1.0)
+    s.set_dt(1.0)
+    s.set_body_force((1.0, 0.0, 0.0))
+    s.set_advection(False)
+    s.set_solid(np.full((8, 8, 8), -3.0, order="F"))
+    return s
+
+
+def strong_upwind():
+    s = pf.Solver(8, 8, 8)
+    s.set_rho(1.0)
+    s.set_mu(1.0)
+    s.set_dt(1.0)
+    s.set_implicit_advection(True)
+    s.set_pressure_geometry(np.full((8, 8, 8), 100.0, order="F"))
+    x, y, _ = np.meshgrid(*[np.arange(8) + 0.5] * 3, indexing="ij")
+    u = 60.0 * np.sin(np.pi * (x - 0.5) / 4) * np.cos(np.pi * y / 4)
+    s.set_state(np.asfortranarray(u), np.zeros((8, 8, 8), order="F"), np.zeros((8, 8, 8), order="F"))
+    return s
+
+
+def main():
+    for cls in (pf.Solver, pf.SolverColocated):
+        for name, dt, cap in (("gauss_seidel", 100.0, 20), ("chebyshev", 2000.0, 1), ("multigrid", 100.0, 2)):
+            capped(cls, name, dt, cap, 6)
+        for name, cap in (("gauss_seidel", 2000), ("chebyshev", 1), ("multigrid", 100)):
+            capped(cls, name, 5.0, cap, 0)
+    fallback("chebyshev in an all-solid box", all_solid)
+    fallback("chebyshev with strong upwind rows", strong_upwind)
+    print("PASS" if not FAIL else f"FAIL: {len(FAIL)} of the checks")
+    return 1 if FAIL else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

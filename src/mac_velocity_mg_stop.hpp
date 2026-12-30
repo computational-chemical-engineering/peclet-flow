@@ -71,6 +71,8 @@ class VelocityMgStop {
   double ratio() const { return ratio_; }  // last max|r| / scale; -1 without the criterion
   // max|r| if a guard ended the solve above the tolerance, else -1.
   double stall() const { return stall_; }
+  // After the last cycle: neither the tolerance nor a guard ended the solve.
+  bool capped() const { return useResidual && stall_ < 0.0 && !(r_ <= bound_); }
 
  private:
   static constexpr int kCyclesWithoutMinimum = 4;  // longest run in a converging model solve: 2

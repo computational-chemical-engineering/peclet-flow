@@ -1007,6 +1007,8 @@ class VelocityMG {
   // max|r| of the last solve if the round-off / stagnation guard, or that of the recombined cycles,
   // ended it above resTol, else -1.
   double lastStallResidual() const { return stop_.stall(); }
+  // The last solve used up its cycles above resTol.
+  bool lastSolveCapped() const { return stop_.capped(); }
 
   // Arrays of the caller that nobody reads or writes during the next solves, for the recombination
   // to work in; their contents are lost. An empty list ends the loan and lets go of them.
