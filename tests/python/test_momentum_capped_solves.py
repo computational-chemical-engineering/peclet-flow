@@ -7,8 +7,9 @@ solve left it at -1 there. A sphere in a periodic box, on both grids:
 
 1. at a cap that is too small every solve counts, the residual is above the tolerance, and nothing warns;
 2. at a cap that is large enough none counts, and the residual is below the tolerance;
-3. the Chebyshev solve, whose interval is empty in an all-solid box and for strong upwind rows, runs the red-black
-   sweeps there (it called itself without end).
+3. the Chebyshev solve, whose interval is empty in an all-solid box, runs the red-black sweeps there (it called
+   itself without end), and always with implicit advection: on upwind rows it diverged, also with an interval
+   (a velocity of 4090 instead of 4.67 in the second step past the cylinder below).
 
 Run: OMP_NUM_THREADS=4 PYTHONPATH=<build> python tests/python/test_momentum_capped_solves.py
 Exit 0 pass, 1 fail, 77 skipped (no module).
@@ -68,12 +69,13 @@ def capped(cls, name, dt, cap, expected):
 
 
 def fallback(name, build):
-    """The velocity of a step with 'chebyshev' where it cannot run is that of 'gauss_seidel', bit for bit."""
+    """The velocity of 4 steps with 'chebyshev' where it cannot run is that of 'gauss_seidel', bit for bit."""
     u = []
     for solver in ("chebyshev", "gauss_seidel"):
         s = build()
         s.diagnostics.set_velocity_solver(solver)
-        s.step()
+        for _ in range(4):
+            s.step()
         u.append(np.stack([s.get_u(), s.get_v(), s.get_w()]))
     check(name, np.array_equal(*u) and np.isfinite(u[0]).all(), f"largest velocity {np.abs(u[0]).max():.3g}")
 
@@ -89,8 +91,20 @@ def all_solid():
     return s
 
 
-def strong_upwind():
-    s = pf.Solver(8, 8, 8)
+def cylinder(cls, dt):
+    s = cls(N, N, 4)
+    s.set_rho(1.0)
+    s.set_mu(0.3)
+    s.set_dt(dt)
+    s.set_implicit_advection(True)
+    s.set_body_force((0.3, 1.0, 0.2))
+    x, y, _ = np.meshgrid(np.arange(N) + 0.5, np.arange(N) + 0.5, np.arange(4), indexing="ij")
+    s.set_solid(np.asfortranarray(np.hypot(x - 8.1, y - 8.0) - 4.2), cutcell_pressure=True)
+    return s
+
+
+def strong_upwind(cls):
+    s = cls(8, 8, 8)
     s.set_rho(1.0)
     s.set_mu(1.0)
     s.set_dt(1.0)
@@ -109,7 +123,11 @@ def main():
         for name, cap in (("gauss_seidel", 2000), ("chebyshev", 1), ("multigrid", 100)):
             capped(cls, name, 5.0, cap, 0)
     fallback("chebyshev in an all-solid box", all_solid)
-    fallback("chebyshev with strong upwind rows", strong_upwind)
+    for cls in (pf.Solver, pf.SolverColocated):
+        fallback(f"{cls.__name__}, chebyshev with strong upwind rows", lambda cls=cls: strong_upwind(cls))
+        for dt in (0.5, 2.0):
+            fallback(f"{cls.__name__}, chebyshev, implicit advection past a cylinder, dt {dt:g}",
+                     lambda cls=cls, dt=dt: cylinder(cls, dt))
     print("PASS" if not FAIL else f"FAIL: {len(FAIL)} of the checks")
     return 1 if FAIL else 0
 

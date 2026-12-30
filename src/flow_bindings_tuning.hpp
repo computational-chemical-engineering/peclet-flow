@@ -272,10 +272,11 @@ inline void bindDiagnosticsSolverOptions(C& cls) {
       "With domain BCs, implicit drag (enable_drag) or variable density runs 'gauss_seidel' also "
       "when 'multigrid' is selected; without a solid so do set_implicit_advection(True) and "
       "set_porous_continuity(True). SolverColocated always runs 'gauss_seidel' there. "
+      "'chebyshev' always gives way to it with domain BCs and with set_implicit_advection(True). "
       "MEASURED (384^3 cut-cell bed, Snellius): multigrid beats gauss_seidel 1.66x-2.23x "
       "across the CPU ladder and 2.19x on one H100; chebyshev beats gauss_seidel by the "
-      "sqrt(kappa) factor theory predicts but loses to multigrid except at the smallest "
-      "per-rank blocks, where the evidence is suggestive and not conclusive.");
+      "sqrt(kappa) factor theory predicts but loses to multigrid except, perhaps, at the "
+      "smallest per-rank blocks.");
   cls.def(
       "set_velocity_mg_smoother",
       [](D& diag, const std::string& name, int degree, double eig_ratio) {

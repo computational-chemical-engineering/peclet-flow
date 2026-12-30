@@ -432,7 +432,9 @@ void Solver<Grid>::setVelocitySolverAuto() {
 
 template <class Grid>
 bool Solver<Grid>::velocityChebyshevActive() const {
-  return useVelocityCheb_ && !hasBc_;
+  // Its interval is that of a row-scaled symmetric operator. The upwind rows of implicit advection
+  // are not: their eigenvalues are complex, and the iteration diverged with a valid interval.
+  return useVelocityCheb_ && !hasBc_ && !implicitAdv();
 }
 
 template <class Grid>
@@ -1880,8 +1882,8 @@ bool Solver<Grid>::chebSolveComp(int c) {
   lo = -gmax(-lo);
   hi = gmax(hi);
   // A degenerate interval means the operator is not the positive-definite Helmholtz this solver
-  // assumes (an all-pinned box, or an upwind row whose sum is not positive). The caller then runs
-  // the red-black sweeps rather than let the iteration diverge.
+  // assumes (an all-pinned box). The caller then runs the red-black sweeps rather than let the
+  // iteration diverge.
   if (!(hi > lo) || !(lo > 0.0))
     return false;
 
@@ -1987,8 +1989,8 @@ void Solver<Grid>::sweepConstCoeffWalls(int c) {
 template <class Grid>
 void Solver<Grid>::smoothComp(int c) {
   vmgLevelsUsed_[c] = 0;
-  // Chebyshev on the sharp cut-cell stencil: the periodic paths only. With domain BCs the red-black
-  // smoother, which owns the ghost fold, stays.
+  // Chebyshev on the sharp cut-cell stencil: the periodic paths without implicit advection only.
+  // With domain BCs the red-black smoother, which owns the ghost fold, stays.
   if (velocityChebyshevActive() && chebSolveComp(c)) {
     maskVelocity(c);
     return;
