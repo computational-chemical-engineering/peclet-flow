@@ -48,6 +48,8 @@ void Solver<Grid>::step() {
     if (outerTol_ > 0)
       for (int c = 0; c < 3; ++c)
         Kokkos::deep_copy(prev_[c], C[c].u);
+    if (outer > 0)
+      fillPressureGhosts();  // the projection of the iteration before moved P
     stepPredictorInputs();
     // The operator BEFORE its right-hand side: the moving-wall term of that side (inhom) is built
     // with the stencil and, with implicit advection, contains the upwind part of its cut links.
@@ -63,15 +65,11 @@ void Solver<Grid>::step() {
     stepProjection();
     tProjection_ += phaseTick() - tp2;
     stepPostProjection();
-    if (outerTol_ > 0) {  // outer convergence: max velocity change over this Picard iteration
-      double corr = 0.0;
-      for (int c = 0; c < 3; ++c)
-        corr = Kokkos::fmax(corr, maxAbsDiffInner(CCConst(C[c].u), CCConst(prev_[c])));
-      lastOuterCorr_ = corr;
-      if (corr < outerTol_)
-        break;
-    }
+    if (outerTol_ > 0 && outerConverged())
+      break;
   }
+  // eps^{n+1} -> eps^n for the next step's d(eps)/dt, after the last projection of this one.
+  syncPorousPrev();
   stepTransport();
   stepBackflowWarning();
   tStep_ = phaseTick() - ts0;
@@ -92,6 +90,15 @@ void Solver<Grid>::embedStokesPrecheck() const {
         "step: the collocated 'embed' scheme (and set_face_interp 5 | 6) solves Stokes flow only: "
         "its momentum balance has no advection term. Call set_advection(False) for Stokes flow, or "
         "set_collocated_scheme('ghost' | 'gauge-exact') to solve with advection");
+}
+
+template <class Grid>
+bool Solver<Grid>::outerConverged() {
+  double corr = 0.0;
+  for (int c = 0; c < 3; ++c)
+    corr = Kokkos::fmax(corr, maxAbsDiffInner(CCConst(C[c].u), CCConst(prev_[c])));
+  lastOuterCorr_ = maxOverRanks(corr);
+  return lastOuterCorr_ < outerTol_;
 }
 
 template <class Grid>
@@ -236,12 +243,17 @@ bool Solver<Grid>::stepTimeBase() {
 }
 
 template <class Grid>
+void Solver<Grid>::fillPressureGhosts() {
+  if (!cutcellPressure_ || !incremental_)
+    return;
+  fillGhosts(P_);
+  if (hasBc_)
+    pressureBcGhost();
+}
+
+template <class Grid>
 void Solver<Grid>::stepPressureGhosts() {
-  if (cutcellPressure_ && incremental_) {
-    fillGhosts(P_);
-    if (hasBc_)
-      pressureBcGhost();
-  }  // grad(P^n) for the incremental predictor (once)
+  fillPressureGhosts();  // grad(P^n) for the incremental predictor
   // Rung V8 (doc/collocated_varrho_forces.md §4.2; its scope was checked at the step head).
   if (colocatedFaceForce()) {
     // The density ghosts under the PROPERTY ghost policy (Neumann copy at walls) — the same values
@@ -2160,9 +2172,6 @@ void Solver<Grid>::projectPressureUpdate() {
           KOKKOS_LAMBDA(std::size_t i) { P(i) += ct * ph(i) - mu * d(i); });
     }
   }
-  // Snapshot eps^{n+1} -> epsPrev_ for the next step's d(eps)/dt (this projection consumed it).
-  if (porous_)
-    Kokkos::deep_copy(epsPrev_, epsField_);
 }
 
 }  // namespace peclet::flow

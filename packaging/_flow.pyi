@@ -135,10 +135,14 @@ class SolverDiagnostics:
         """
 
     def set_outer_iterations(self, n: int) -> None:
-        """Set the number of Picard/outer iterations per step."""
+        """
+        Set the number of outer (Picard) iterations per step (default 1). Converged, the step is the fully implicit one, with the material properties, VoF field and surface tension of its start.
+        """
 
     def set_outer_tolerance(self, tol: float) -> None:
-        """Set the outer (Picard) convergence tolerance."""
+        """
+        End the outer iterations once no velocity component changes by more than tol on any rank (in cells per internal time unit; 0, the default, always runs all of them).
+        """
 
     def last_outer_iterations(self) -> int:
         """Return the outer-iteration count from the last step()."""
@@ -1972,10 +1976,14 @@ class SolverColocatedDiagnostics:
         """
 
     def set_outer_iterations(self, n: int) -> None:
-        """Set the number of Picard/outer iterations per step."""
+        """
+        Set the number of outer (Picard) iterations per step (default 1). Converged, the step is the fully implicit one, with the material properties, VoF field and surface tension of its start.
+        """
 
     def set_outer_tolerance(self, tol: float) -> None:
-        """Set the outer (Picard) convergence tolerance."""
+        """
+        End the outer iterations once no velocity component changes by more than tol on any rank (in cells per internal time unit; 0, the default, always runs all of them).
+        """
 
     def last_outer_iterations(self) -> int:
         """Return the outer-iteration count from the last step()."""

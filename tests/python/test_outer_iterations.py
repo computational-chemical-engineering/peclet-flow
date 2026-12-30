@@ -1,0 +1,225 @@
+#!/usr/bin/env python
+"""`diagnostics.set_outer_iterations(n)`: every iteration reads fields that the one before it left current.
+
+The projection updates the inner cells of the pressure only. Its ghost cells were filled once, at the head of the
+step, so from the second iteration on the pressure gradient next to every block edge (a periodic edge, a wall, the
+next rank) mixed two iterations. The porosity of the time level before was replaced after the first projection, and
+the second one lost d(eps)/dt. With a tolerance, each rank decided alone when to stop.
+
+- a flow that does not depend on z stays independent of z;
+- the converged iteration is the fully implicit step: a decaying vortex between walls shrinks by 1/(1 + lambda dt),
+  with one lambda for every time step;
+- porous continuity holds in a box with a moving porosity;
+- several ranks give the result of one, and stop at the same iteration.
+
+Run: OMP_NUM_THREADS=2 PYTHONPATH=<build> [mpirun -np 2] python tests/python/test_outer_iterations.py
+Exit 0 pass, 1 fail, 77 skipped (no module).
+"""
+import sys
+import warnings
+
+import numpy as np
+
+try:
+    import peclet.flow as pf
+except ImportError:
+    print("SKIP: peclet.flow not importable")
+    sys.exit(77)
+try:
+    from mpi4py import MPI
+
+    COMM = MPI.COMM_WORLD
+except ImportError:
+    COMM = None
+
+RANKS = COMM.size if COMM and hasattr(pf, "mpi_block") else 1
+SHAPE = (16, 12, 6)
+FAILED = []
+
+
+def report(ok, text):
+    FAILED.extend([] if ok else [text])
+    if not COMM or COMM.rank == 0:
+        print(f"  {'ok  ' if ok else 'FAIL'} {text}", flush=True)
+
+
+class Case:
+    """A solver on the whole box, or on this rank's block of it."""
+
+    def __init__(self, cls, shape, dt, mu, split=False):
+        self.shape = shape
+        self.split = split
+        origin, size = pf.mpi_block(*shape) if split else ((0, 0, 0), shape)
+        self.block = tuple(slice(o, o + n) for o, n in zip(origin, size, strict=True))
+        self.solver = s = cls(*size)
+        if split:
+            s.init_mpi(*shape)
+        s.set_rho(1.0)
+        s.set_mu(mu)
+        s.set_dt(dt)
+        s.set_pressure_pcg(True, 800, 1e-13)
+        s.set_velocity_multigrid(False)
+        s.diagnostics.set_velocity_solver("gauss_seidel")
+        s.diagnostics.set_velocity_solver_params(8000)
+        s.set_velocity_residual_tolerance(1e-13)
+
+    def local(self, a):
+        return np.asfortranarray(a[self.block])
+
+    def velocity(self):
+        """The whole box, on every rank."""
+        s = self.solver
+        parts = [(self.block, np.stack([np.asarray(a()) for a in (s.get_u, s.get_v, s.get_w)]))]
+        if self.split:
+            parts = COMM.allgather(parts[0])
+        out = np.zeros((3, *self.shape))
+        for block, a in parts:
+            out[(slice(None), *block)] = a
+        return out
+
+
+def cylinder(cls, outer, walls=False, open_ends=False, advection=False, split=False, steps=5):
+    c = Case(cls, SHAPE, 0.5 if open_ends else 2.0, 0.3, split)
+    s = c.solver
+    s.set_advection(advection)
+    s.set_implicit_advection(advection)
+    s.diagnostics.set_outer_iterations(outer)
+    if walls:
+        s.set_domain_bc("-y", "wall")
+        s.set_domain_bc("+y", "wall")
+    if open_ends:
+        s.set_domain_bc("-x", "inflow", (1.0, 0.0, 0.0))
+        s.set_domain_bc("+x", "outflow")
+    else:
+        s.set_body_force((0.3, 0.2, 0.0))
+    x, y, _ = np.meshgrid(*(np.arange(n) + 0.5 for n in SHAPE), indexing="ij")
+    s.set_solid(c.local(np.hypot(x - 7.7, y - 5.6) - 2.6), cutcell_pressure=True)
+    for _ in range(steps):
+        s.step()
+    return c.velocity()
+
+
+FLOWS = {
+    "periodic": {},
+    "periodic, advection": {"advection": True},
+    "walls": {"walls": True},
+    "walls, inflow, outflow": {"walls": True, "open_ends": True},
+}
+
+
+def uniform_along_z():
+    for cls in (pf.Solver, pf.SolverColocated):
+        for name, options in FLOWS.items():
+            for outer in (1, 3):
+                u = cylinder(cls, outer, **options)
+                size = np.abs(u).max()
+                varies = np.ptp(u, axis=3).max() / size
+                text = f"{cls.__name__}, {name}, {outer} iterations: varies along z by {varies:.1e}"
+                ok = varies < 1e-10
+                if RANKS > 1:
+                    differs = np.abs(cylinder(cls, outer, split=True, **options) - u).max() / size
+                    text += f", {RANKS} ranks differ from one by {differs:.1e}"
+                    ok = ok and differs < 1e-10
+                report(ok, text)
+
+
+def vortex(cls, dt, split=False):
+    """Velocity of one Fourier mode along x between walls at rest, no pressure at the start."""
+    shape = (12, 12, 4)
+    c = Case(cls, shape, dt, 0.1, split)
+    s = c.solver
+    s.set_advection(False)
+    s.set_domain_bc("-y", "wall")
+    s.set_domain_bc("+y", "wall")
+    s.set_pressure_geometry(c.local(np.full(shape, 100.0)))
+
+    def stream(x, y):
+        return np.sin(np.pi * y / shape[1]) ** 2 * np.cos(2 * np.pi * x / shape[0])
+
+    x, y, _ = np.meshgrid(*(np.arange(n, dtype=float) for n in shape), indexing="ij")
+    h = 0.0 if cls is pf.Solver else 0.5
+    s.set_field("u", c.local(stream(x + h, y + 1) - stream(x + h, y)))
+    s.set_field("v", c.local(stream(x, y + h) - stream(x + 1, y + h)))
+    s.diagnostics.set_outer_iterations(100)
+    s.diagnostics.set_outer_tolerance(1e-15)
+    return c
+
+
+def decay_rate(dt, split):
+    c = vortex(pf.Solver, dt, split)
+    last = u = None
+    for _ in range(int(400 / dt) + 3):
+        last = u
+        c.solver.step()
+        u = c.velocity()
+    ratio = (last * u).sum() / (last * last).sum()
+    return (1 / ratio - 1) / dt
+
+
+def fully_implicit():
+    rates = [decay_rate(dt, RANKS > 1) for dt in (5.0, 20.0, 80.0)]
+    spread = np.ptp(rates) / rates[0]
+    report(rates[0] > 0 and abs(spread) < 1e-7, "Solver, decay rate at dt 5, 20 and 80: "
+           + ", ".join(f"{r:.10f}" for r in rates))
+
+
+def moving_porosity(outer):
+    shape = (16, 6, 6)
+    c = Case(pf.Solver, shape, 1.0, 0.1, RANKS > 1)
+    s = c.solver
+    x = np.meshgrid(*(np.arange(n) + 0.5 for n in shape), indexing="ij")[0]
+
+    def porosity(t):
+        return 0.7 + 0.1 * np.sin(2 * np.pi * (x - 0.2 * t) / shape[0])
+
+    s.set_advection(False)
+    s.set_porous_continuity(True)
+    s.set_pressure_geometry(c.local(np.full(shape, 100.0)))
+    s.set_pressure_pcg(True, 500, 1e-12)
+    s.diagnostics.set_outer_iterations(outer)
+    s.set_field("eps", c.local(porosity(0.0)))
+    s.sync_porous_prev()
+    for t in (1.0, 2.0, 3.0):
+        s.set_field("eps", c.local(porosity(t)))
+        s.step()
+    eps = porosity(3.0)
+    flux = 0.5 * (eps + np.roll(eps, 1, axis=0)) * c.velocity()[0]
+    source = eps - porosity(2.0)
+    residual = np.abs(np.roll(flux, -1, axis=0) - flux + source).max() / np.abs(source).max()
+    report(residual < 1e-9, f"Solver, moving porosity, {outer} iterations: continuity holds to {residual:.1e}")
+
+
+def same_iteration_on_every_rank():
+    """The cylinder lies in one block; the flow of the other one settles in fewer iterations."""
+    c = Case(pf.Solver, (24, 8, 6), 1.0, 0.3, True)
+    s = c.solver
+    s.set_advection(False)
+    s.set_body_force((0.1, 0.0, 0.0))
+    s.set_domain_bc("-y", "wall")
+    s.set_domain_bc("+y", "wall")
+    x, y, _ = np.meshgrid(*(np.arange(n) + 0.5 for n in c.shape), indexing="ij")
+    s.set_solid(c.local(np.hypot(x - 5.7, y - 3.6) - 2.6), cutcell_pressure=True)
+    s.diagnostics.set_outer_iterations(50)
+    s.diagnostics.set_outer_tolerance(1e-6)
+    counts = []
+    for _ in range(4):
+        s.step()
+        counts.append(COMM.allgather(s.diagnostics.last_outer_iterations()))
+    report(all(len(set(n)) == 1 and 1 < n[0] < 50 for n in counts), f"iterations of the ranks per step: {counts}")
+
+
+def main():
+    warnings.simplefilter("ignore")
+    uniform_along_z()
+    fully_implicit()
+    for outer in (1, 2):
+        moving_porosity(outer)
+    if RANKS > 1:
+        same_iteration_on_every_rank()  # last: ranks that stop at different iterations wait for each other forever
+    if not COMM or COMM.rank == 0:
+        print("PASS" if not FAILED else f"FAIL: {len(FAILED)}")
+    return 1 if FAILED else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -1732,6 +1732,9 @@ class Solver {
   void stepStencils();
   // The u^n time base and the full-stress prelude. Returns fullStressActive().
   bool stepTimeBase();
+  // P's ghosts for the predictor's -grad P: at the head of the step, and before each further Picard
+  // iteration (the projection updates the inner cells of P only). No-op without incremental pressure.
+  void fillPressureGhosts();
   // The incremental grad(P^n) ghosts and the V8 density ghosts.
   void stepPressureGhosts();
   // The coefficient-build flag, the restart split of P and the balanced-force projection.
@@ -1753,6 +1756,9 @@ class Solver {
   void stepProjection();
   // Per Picard iteration: domain BCs re-imposed and the scalar open-face flux captured.
   void stepPostProjection();
+  // The largest velocity change of this Picard iteration, over all ranks (so that they leave the loop
+  // together), is below the outer tolerance.
+  bool outerConverged();
   // After the Picard loop: colour advection, energy properties, scalars, superficial velocity.
   void stepTransport();
   // The one-time warning for reversed flow on an outflow face without backflow stabilization.

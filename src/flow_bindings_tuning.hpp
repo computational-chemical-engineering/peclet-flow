@@ -233,10 +233,17 @@ inline void bindDiagnosticsSolverOptions(C& cls) {
       "elimination), 'off'. Any setting other than 'off' disables the AUTO scheme.");
   cls.def(
       "set_outer_iterations", [](D& diag, int iters) { return diag.s->setOuterIterations(iters); },
-      nb::arg("n"), "Set the number of Picard/outer iterations per step.");
+      nb::arg("n"),
+      "Set the number of outer (Picard) iterations per step (default 1). Converged, the step is "
+      "the "
+      "fully implicit one, with the material properties, VoF field and surface tension of its "
+      "start.");
   cls.def(
       "set_outer_tolerance", [](D& diag, double tol) { return diag.s->setOuterTolerance(tol); },
-      nb::arg("tol"), "Set the outer (Picard) convergence tolerance.");
+      nb::arg("tol"),
+      "End the outer iterations once no velocity component changes by more than tol on any rank "
+      "(in "
+      "cells per internal time unit; 0, the default, always runs all of them).");
   cls.def(
       "last_outer_iterations", [](D& diag) { return diag.s->lastOuterIterations(); },
       "Return the outer-iteration count from the last step().");
