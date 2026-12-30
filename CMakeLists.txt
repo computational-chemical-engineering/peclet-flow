@@ -367,6 +367,13 @@ if(PECLET_FLOW_BUILD_TESTS)
            WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
   set_tests_properties(embed_stokes_only PROPERTIES ENVIRONMENT "${_flow_py_env}"
                        LABELS verify SKIP_RETURN_CODE 77)
+  # Variable density with implicit advection: the x-mirrored drop gives the mirrored flow, on both grids.
+  add_test(NAME density_mirror
+           COMMAND ${Python_EXECUTABLE} -m pytest -q -p no:cacheprovider
+                   ${CMAKE_CURRENT_SOURCE_DIR}/tests/python/test_density_mirror.py
+           WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
+  set_tests_properties(density_mirror PROPERTIES ENVIRONMENT "${_flow_py_env}"
+                       LABELS verify SKIP_RETURN_CODE 77)
   # The shipped type stub packaging/_flow.pyi lists every public name of the extension.
   add_test(NAME stub_sync
            COMMAND ${Python_EXECUTABLE} -m pytest -q -p no:cacheprovider

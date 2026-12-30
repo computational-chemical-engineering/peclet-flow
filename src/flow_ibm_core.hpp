@@ -1534,7 +1534,9 @@ void Solver<Grid>::buildAdvStencilVar(int c) {
   const bool vr = effVarRho();
   const double rhoC = rho_;
   CCConst rf = vr ? CCConst(effRhoField()) : CCConst();
-  const long sc = strideOf(c);
+  // The density at the velocity unknown, as in makeFaceProps and the right-hand side: the mean of
+  // the two cells on the staggered face, the cell's own value (stride 0) on the collocated grid.
+  const long sc = Grid::collocated ? 0 : strideOf(c);
   using MD = MDRange3<CCExec>;
   Kokkos::parallel_for(
       "advstencil_var", MD(space, {G, G, G}, {e.x - G, e.y - G, e.z - G}),
