@@ -65,9 +65,8 @@ std::string Solver<Grid>::velocityMgCoarseRefusalBc() const {
     return "domain boundary conditions (set_domain_bc) without a solid";
   for (int a = 0; a < 3; ++a)
     if (bc_[2 * a] == 3)
-      return "an outflow on the low side of an axis: the momentum solve of this release does not "
-             "reach its tolerance there, with any coarse operator. Put the outflow on the high "
-             "side";
+      return "an outflow on the low side of an axis: not yet tested with this option. Put the "
+             "outflow on the high side";
   return "";
 }
 

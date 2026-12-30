@@ -110,7 +110,7 @@ cycle k = 1, 2, ...:
 | periodic box in which `set_solid` was never called | runs, but does not converge (32^3, beta 1e4, random start: given up at residual 4e-2; the release 7e-2 after 600 cycles). With an all-fluid `set_solid` it converges in 27 cycles |
 | solid with domain boundaries | supported, with the face rules of 3.4 (G10: 9 to 12 cycles). Not with advection: see the next row |
 | implicit first-order advection | **refused**: around a sphere at a cell Reynolds number of 10 the solve does not reach 1e-10 in 20 cycles (G10); lost dominance of the coarse rows is not the main cause, the cause is not known. **With a solid and domain boundaries the first-order part of the advection is always implicit, so there the option needs `set_advection(False)`** |
-| outflow on the low side of an axis | **refused**: no coarse operator reaches the tolerance there |
+| outflow on the low side of an axis | **refused**: not tested enough. The momentum solve reached no tolerance there with any coarse operator until the held low face was left out of its residual (ctest `low_side_outflow`) |
 | domain boundaries without a solid | refused: that solve has its own constant-coefficient operator |
 | drag, porous continuity, variable mu or rho, wall slip length > 0, Chebyshev smoother, collocated grid | refused. Drag: the release adds it to its staircase rows (`addCoarseDrag`), the cut-cell rows have no such term |
 | recombined staircase (`mode="staircase", recombine=True`, for tests) | as above; in addition domain boundaries and stretched cells are refused |
