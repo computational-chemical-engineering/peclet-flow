@@ -190,6 +190,22 @@ void Solver<Grid>::requireFullStressScope(const char* who) const {
         "them)");
 }
 
+// The fill of fullStressPrelude leaves the ghosts beyond an outflow face as they were. The sharp
+// interface's fit reads the tangential components there (its edges ON the face): they get the
+// outflow condition, zero gradient. The normal component keeps the plane the projection wrote.
+template <class Grid>
+void Solver<Grid>::fillOutflowTangentialGhosts() {
+  const B3 e{e_.x, e_.y, e_.z};
+  for (int face = 0; face < 6; ++face) {
+    if (bc_[face] != 3 || !touchesGlobalFace(face))
+      continue;
+    const int a = face / 2;
+    for (int c = 0; c < 3; ++c)
+      if (c != a)
+        bcOutflowComp(old_[c], e, G, a, face % 2, c, 0);
+  }
+}
+
 template <class Grid>
 void Solver<Grid>::fullStressPrelude() {
   // 1. mu ghosts: rebuildStencils() filled them unless this is the implicit-FOU path (which fills
@@ -216,6 +232,8 @@ void Solver<Grid>::fullStressPrelude() {
   //    (the edge T reads at the last inner row; distributed only, review S1).
   for (int c = 0; c < 3; ++c)
     fillVelGhostsTo(old_[c], c, 0, /*doOutflow=*/false, /*faceEdges=*/true);
+  if (sharpActive_)
+    fillOutflowTangentialGhosts();
   // 4. The regular-node masks of a static solid geometry, rebuilt after every geometry build.
   if (hasSolid_ && regDirty_)
     buildFullStressRegMasks();

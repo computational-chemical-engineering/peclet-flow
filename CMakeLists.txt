@@ -748,6 +748,17 @@ if(PECLET_FLOW_BUILD_TESTS)
     set_tests_properties(moving_body_domain_walls_np2 PROPERTIES ENVIRONMENT "${_flow_py_env}"
                          LABELS verify PROCESSORS 2 SKIP_RETURN_CODE 77)
   endif()
+  # The sharp viscous stress next to an outflow face: undivided and through init_mpi, the same flow.
+  if(PECLET_FLOW_MPI)
+    foreach(_np 1 2)
+      add_test(NAME sharp_stress_outflow_np${_np}
+               COMMAND ${MPIEXEC_EXECUTABLE} -np ${_np} ${MPIEXEC_PREFLAGS} ${Python_EXECUTABLE}
+                       ${CMAKE_CURRENT_SOURCE_DIR}/tests/python/test_sharp_stress_outflow.py
+               WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
+      set_tests_properties(sharp_stress_outflow_np${_np} PROPERTIES ENVIRONMENT "${_flow_py_env}"
+                           LABELS verify PROCESSORS ${_np} SKIP_RETURN_CODE 77)
+    endforeach()
+  endif()
   # The AUTO scheme's fallback to gauge-exact is kept at the next geometry build and after a rebalance (np 2),
   # and VoF counts also when it is enabled before the geometry: bitwise an explicit 'gauge-exact'.
   add_test(NAME collocated_auto_kept

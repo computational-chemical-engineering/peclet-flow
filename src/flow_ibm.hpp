@@ -2207,6 +2207,7 @@ class Solver {
   // §4.3 prelude, once per step right after old_ = u^n: mu ghosts on the implicit-FOU path, the
   // exact global uniformity test (muUniform_), the u^n ghosts incl. edges, the regular-node masks.
   void fullStressPrelude();
+  void fillOutflowTangentialGhosts();  // on old_, for the sharp interface's fit
   // §4.3: rs_c * T_c(u^n) added to C[c].b, after the CSF, in every Picard iteration.
   void addFullStressRhsComp(int c);
   // §5.4: reg_c = not solid and not a cut row, ghosts by the property-ghost fill incl. edges.
