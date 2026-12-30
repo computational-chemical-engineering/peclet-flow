@@ -563,9 +563,10 @@ class Solver {
   // Refuse, on every rank, a partition whose blocks at a domain face that is not periodic are too thin.
   // ONE cell at either end: the next rank reads two cells deep (momentum, scalar and VoF advection,
   // the collocated face velocity) and would take the second one from behind the face, where no rank
-  // fills it. TWO cells at the low end, staggered, with momentum advection, at an outflow: the normal
-  // velocity ON the face is a row of that block. A copy of the next one, set after the exchange, it
-  // reaches the neighbour as the projection left it. On the high side both cells are solved rows.
+  // fills it. TWO cells at the low end, staggered, with momentum advection: the normal velocity ON the
+  // face is a row of that block. The face condition is set after the exchange, so it reaches the
+  // neighbour as the projection left it at an outflow, and a step late where the value of an inflow or
+  // the state given by the user changed. On the high side both cells are solved rows.
   void requireFaceBlocks(const char* caller, bool momentum) const;
 
 

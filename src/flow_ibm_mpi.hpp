@@ -618,8 +618,8 @@ inline std::string thinBlockMessage(const peclet::core::decomp::BlockDecomposer<
          ") at the domain face " + "-+"[f % 2] + axis + ", which is not periodic. " +
          (one ? "The next rank reads two cells deep and would take the second one from behind the "
                 "face"
-              : "Momentum advection on the next rank would read the velocity on this outflow face "
-                "before it is set") +
+              : "Momentum advection on the next rank would read the velocity on the face before it "
+                "is set") +
          ". Use fewer ranks or more cells along " + axis;
 }
 #endif
@@ -632,7 +632,7 @@ void Solver<Grid>::requireFaceBlocks(const char* caller, bool momentum) const {
   for (int f = 0; f < 6; ++f) {
     if (bc_[f] == 0)
       continue;
-    const bool faceRow = momentum && !Grid::collocated && f % 2 == 0 && bc_[f] == 3;
+    const bool faceRow = momentum && !Grid::collocated && f % 2 == 0;
     const long r = rankWithThinBlockAt(*dec_, f, faceRow ? 3 : 2);
     if (r >= 0)
       throw std::runtime_error(caller + thinBlockMessage(*dec_, f, r));

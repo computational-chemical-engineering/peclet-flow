@@ -7,9 +7,10 @@ second one; it lies behind the face, where no rank fills it (off by 2e-6 to 0.5)
 advect_vof() refuse that partition on every rank, before they change a field, whatever the options.
 
 TWO cells are enough, but for one case: on the staggered grid the normal velocity ON a low face is a row of the
-block. At an outflow it is a copy of the next one, set after the exchange, and momentum advection on the next rank
-read it as the projection left it (off by 1e-4 to 2e-3 where the flow enters there). That is refused too; on the
-high side both cells are solved rows. Across a periodic face the second cell is that of the next rank.
+block, and momentum advection on the next rank read it before the face condition was set: at an outflow as the
+projection left it (off by 1e-4 to 1e-2 where the flow enters there), at an inflow whose value changes a step late
+(3e-3), at a wall after a state that does not vanish there (1e-3 to 2e-3). That is refused too; on the high side
+both cells are solved rows. Across a periodic face the second cell is that of the next rank.
 
 The partitioner makes such blocks by itself on small grids (6 x 6 x 3 cells on 8 ranks); here two ranks get
 theirs from the weights of a rebalance: k and 8 - k cells along the axis. What is accepted must give the fields of
@@ -152,8 +153,8 @@ def check(cls, axis, bc, advection, extra, radius, thin, side):
     face = side + "xyz"[axis]
     s = solver(*case, distributed=True)
     thinnest = COMM.allreduce(s.cells[axis], MPI.MIN)
-    low_outflow = cls is pf.Solver and advection and side == "-" and FACES[bc][0] == "outflow"
-    if bc != "periodic" and (thin == 1 or (thin == 2 and low_outflow)):
+    face_row = cls is pf.Solver and advection and side == "-"
+    if bc != "periodic" and (thin == 1 or (thin == 2 and face_row)):
         holds = "a single cell" if thin == 1 else "only 2 cells"
         messages = refusals(s, extra, thin)
         ok = all(f"holds {holds} along {face[1]}" in m and f"face {face}" in m for m in messages)
