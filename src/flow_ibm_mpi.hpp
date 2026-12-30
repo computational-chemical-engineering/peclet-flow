@@ -593,24 +593,27 @@ void Solver<Grid>::resizeBlockScratch() {
 }
 
 template <class Grid>
-void Solver<Grid>::requireAdvectionBlocks() const {
+void Solver<Grid>::requireFaceBlocks() const {
 #ifdef PECLET_FLOW_MPI
-  if (!distributed_ || !oneCellBlock_ || !hasBc_ || !advectsMomentum())
+  if (!distributed_ || !oneCellBlock_ || !hasBc_)
     return;
+  const bool adv = advectsMomentum();
   const auto& gs = dec_->globalSize();
   for (std::size_t r = 0; r < dec_->numBlocks(); ++r) {
     const auto b = dec_->block(r);
     for (int f = 0; f < 6; ++f) {
       const int a = f / 2;
       const bool atFace = (f % 2 == 0 ? b.origin[a] : gs[a] - b.origin[a] - b.size[a]) == 0;
-      if (bc_[f] != 0 && atFace && b.size[a] == 1 && gs[a] > 1)
+      const bool wrong = adv || (!Grid::collocated && f % 2 == 0);
+      if (wrong && bc_[f] != 0 && atFace && b.size[a] == 1 && gs[a] > 1)
         throw std::runtime_error(
             std::string("step: rank ") + std::to_string(r) + " holds a single cell along " +
             "xyz"[a] + " (of " + std::to_string(gs[a]) + ") at the domain face " + "-+"[f % 2] +
-            "xyz"[a] +
-            ", which is not periodic. The momentum advection of the next rank reads two cells and "
-            "would take the second one from behind the face. Use fewer ranks or more cells along " +
-            "xyz"[a] + ", so that every rank at that face holds at least two");
+            "xyz"[a] + ", which is not periodic. The next rank would read a velocity " +
+            (adv ? "from behind the face (momentum advection reads two cells)"
+                 : "on the face before the face condition is set") +
+            ". Use fewer ranks or more cells along " + "xyz"[a] +
+            ", so that every rank at that face holds at least two");
     }
   }
 #endif

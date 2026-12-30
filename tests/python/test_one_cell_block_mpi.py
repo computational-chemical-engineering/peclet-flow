@@ -1,10 +1,13 @@
 #!/usr/bin/env python
-"""A rank with a single cell next to a wall: refused with momentum advection, right without it.
+"""A rank with a single cell next to a wall: refused where the next rank would read a wrong velocity, else right.
 
 Momentum advection reads two cells to each side. The rank next to a block of one cell at a domain face that is
 not periodic would take the second one from behind the face, where no rank fills it. The step refuses that
-partition on every rank, before it changes a field. Stokes flow reads one cell, and across a periodic face the
-second cell is that of the next rank, so both are accepted: they must give the velocity of one rank.
+partition on every rank, before it changes a field. On the staggered grid it also refuses one cell at a LOW wall
+without advection: the only normal velocity of that rank lies on the wall, the sweeps change it, and the next rank
+got it before the wall condition was set again (off by 3e-6 to 2e-2, every solve ended by the stagnation guard).
+Else Stokes flow reads one solved cell, and across a periodic face the second cell is that of the next rank: these
+are accepted and must give the velocity of one rank.
 
 The partitioner makes such blocks by itself on small grids (6 x 6 x 3 cells on 8 ranks); here two ranks get
 theirs from the weights of a rebalance: 1 and 7 cells along the axis.
@@ -86,7 +89,7 @@ def deviation(cls, axis, bc, advection, side):
 
 def check(cls, axis, bc, advection, side):
     dev, thinnest, message = deviation(cls, axis, bc, advection, side)
-    if bc == "wall" and advection:
+    if bc == "wall" and (advection or (cls is pf.Solver and side == "-")):
         ok = f"a single cell along {'xyz'[axis]}" in message and f"face {side}{'xyz'[axis]}" in message
     else:
         ok = dev < 1e-9
@@ -100,8 +103,7 @@ def check(cls, axis, bc, advection, side):
 
 def main():
     cases = [(cls, axis, bc, advection, side) for cls in (pf.Solver, pf.SolverColocated) for axis in range(3)
-             for bc in ("wall", "periodic") for advection in (True, False) for side in "-+"
-             if not (cls is pf.Solver and bc == "wall" and not advection and side == "-")]
+             for bc in ("wall", "periodic") for advection in (True, False) for side in "-+"]
     failed = sum(not check(*case) for case in cases)
     if COMM.rank == 0:
         print("PASS" if not failed else f"FAIL: {failed} of {len(cases)} cases")
