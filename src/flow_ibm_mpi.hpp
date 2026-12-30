@@ -187,6 +187,7 @@ void Solver<Grid>::initMpi(const peclet::core::decomp::BlockDecomposer<3>& dec, 
   for (const auto& s : dec.sizes())
     for (int k = 0; k < 3; ++k)
       minExt = std::min(minExt, (long)s[k]);
+  oneCellBlock_ = minExt == 1;
   // Also off on an ODD periodic global extent: the wrap ring slot then has the opposite parity of
   // its image, so the colour-0 ring sweep would update it in the wrong colour (per-colour path).
   bool oddPeriodic = false;
@@ -589,6 +590,30 @@ void Solver<Grid>::resizeBlockScratch() {
   resizeIfAllocated(epsPrev_, "epsPrev", n);  // eps^n is STATE: `redistribute` re-seeds it (6b)
   // `cutOwner_` and `tEx_` are not resized here: `redistribute` evaluates them again from the scene
   // (step 5). A test of their size does not see a move to a block of the same size.
+}
+
+template <class Grid>
+void Solver<Grid>::requireAdvectionBlocks() const {
+#ifdef PECLET_FLOW_MPI
+  if (!distributed_ || !oneCellBlock_ || !hasBc_ || !advectsMomentum())
+    return;
+  const auto& gs = dec_->globalSize();
+  for (std::size_t r = 0; r < dec_->numBlocks(); ++r) {
+    const auto b = dec_->block(r);
+    for (int f = 0; f < 6; ++f) {
+      const int a = f / 2;
+      const bool atFace = (f % 2 == 0 ? b.origin[a] : gs[a] - b.origin[a] - b.size[a]) == 0;
+      if (bc_[f] != 0 && atFace && b.size[a] == 1 && gs[a] > 1)
+        throw std::runtime_error(
+            std::string("step: rank ") + std::to_string(r) + " holds a single cell along " +
+            "xyz"[a] + " (of " + std::to_string(gs[a]) + ") at the domain face " + "-+"[f % 2] +
+            "xyz"[a] +
+            ", which is not periodic. The momentum advection of the next rank reads two cells and "
+            "would take the second one from behind the face. Use fewer ranks or more cells along " +
+            "xyz"[a] + ", so that every rank at that face holds at least two");
+    }
+  }
+#endif
 }
 
 }  // namespace peclet::flow

@@ -579,6 +579,15 @@ if(PECLET_FLOW_BUILD_TESTS)
     set_tests_properties(thin_periodic_box_np2 PROPERTIES ENVIRONMENT "${_flow_py_env}"
                          LABELS verify PROCESSORS 2 SKIP_RETURN_CODE 77)
   endif()
+  if(PECLET_FLOW_MPI)
+    # One cell on a rank at a wall: refused where the next rank would read behind the wall, else right.
+    add_test(NAME one_cell_block_np2
+             COMMAND ${MPIEXEC_EXECUTABLE} -np 2 ${MPIEXEC_PREFLAGS} ${Python_EXECUTABLE}
+                     ${CMAKE_CURRENT_SOURCE_DIR}/tests/python/test_one_cell_block_mpi.py
+             WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
+    set_tests_properties(one_cell_block_np2 PROPERTIES ENVIRONMENT "${_flow_py_env}"
+                         LABELS verify PROCESSORS 2 SKIP_RETURN_CODE 77)
+  endif()
   # An outflow on the low side of an axis gives the mirror image of one on the high side.
   add_test(NAME low_side_outflow
            COMMAND ${Python_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/python/test_low_side_outflow.py

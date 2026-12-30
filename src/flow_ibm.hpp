@@ -555,6 +555,11 @@ class Solver {
   void stepVelocityMgNotice();
 
 
+  // Momentum advection reads two ghosts. A rank next to a block of ONE cell at a domain face that
+  // is not periodic would take the second one from behind that face: refused, on every rank.
+  void requireAdvectionBlocks() const;
+
+
   // Enable the agglomerated GraphAMG bottom solve in the pressure MG: the coarsest level is solved
   // by a mesh-agnostic algebraic multigrid on the operator gathered to rank 0 --
   // decomposition-agnostic, so multilevel convergence works under a WEIGHTED ORB (where the
@@ -5525,6 +5530,7 @@ class Solver {
   // The reads reach one ghost cell, edge ghosts included (edgeTau, cellExtra at q - s_c; review
   // F1): proved by the bitwise gates, not assumed (sharp_viscous_mpi_np*, the np-4 trajectory).
   static constexpr int kSvHaloDepth = 1;
+  bool oneCellBlock_ = false;  // some rank holds one cell along an axis (requireAdvectionBlocks)
   bool caMomentum_ = false;  // communication-avoiding momentum sweeps (setCommAvoiding, extent>=4)
   bool momStencilDirty_[3] = {true, true, true};  // per-component: stencil ring needs an exchange
   std::shared_ptr<peclet::core::decomp::BlockDecomposer<3>>
