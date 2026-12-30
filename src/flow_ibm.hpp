@@ -2938,8 +2938,9 @@ class Solver {
   // stencil: the size of the terms its residual is formed from.
   double rowMagnitudeMax(int c) const;
   // Chebyshev momentum solve for one component (IBM/periodic path). Same stop criterion,
-  // scale and counters as velSweepLoop, so the two solvers are interchangeable.
-  void chebSolveComp(int c);
+  // scale and counters as velSweepLoop, so the two solvers are interchangeable. False: the operator
+  // is not one this iteration converges on, and nothing was solved.
+  bool chebSolveComp(int c);
 
 
   // pressure ghost at domain faces for the incremental predictor's grad(P): zero-gradient (Neumann)

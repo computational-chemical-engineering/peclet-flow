@@ -1849,7 +1849,7 @@ double Solver<Grid>::stencilBnorm(int c) {
 }
 
 template <class Grid>
-void Solver<Grid>::chebSolveComp(int c) {
+bool Solver<Grid>::chebSolveComp(int c) {
   if (chebD_.extent(0) != n_)
     chebD_ = CCField("chebD", n_);
   if (velRes_.extent(0) != n_)
@@ -1890,11 +1890,10 @@ void Solver<Grid>::chebSolveComp(int c) {
   lo = -gmax(-lo);
   hi = gmax(hi);
   // A degenerate interval means the operator is not the positive-definite Helmholtz this solver
-  // assumes (an all-pinned block, or a stencil not yet built). Fall back rather than diverge.
-  if (!(hi > lo) || !(lo > 0.0)) {
-    smoothComp(c);
-    return;
-  }
+  // assumes (an all-pinned box, or an upwind row whose sum is not positive). The caller then runs
+  // the red-black sweeps rather than let the iteration diverge.
+  if (!(hi > lo) || !(lo > 0.0))
+    return false;
 
   const double vtol = velocityResidualTolerance();
   const bool useRes = vtol > 0.0;
@@ -1934,6 +1933,7 @@ void Solver<Grid>::chebSolveComp(int c) {
                   beta);
   }
   lastMomentumSweeps_ += used;
+  return true;
 }
 
 template <class Grid>
@@ -1964,7 +1964,13 @@ void Solver<Grid>::foldOneCellAxes(int c) {
 template <class Grid>
 void Solver<Grid>::smoothComp(int c) {
   vmgLevelsUsed_[c] = 0;
-  if (!velocityMultigridActive() && !velocityChebyshevActive())
+  // Chebyshev on the sharp cut-cell stencil: the periodic paths only. With domain BCs the red-black
+  // smoother, which owns the ghost fold, stays.
+  if (velocityChebyshevActive() && chebSolveComp(c)) {
+    maskVelocity(c);
+    return;
+  }
+  if (!velocityMultigridActive())
     foldOneCellAxes(c);
   if constexpr (Grid::collocated) {
     if (hasBc_) {  // collocated domain BC: the (all-fluid) IBM diffusion stencil + cell-centered
@@ -2040,14 +2046,6 @@ void Solver<Grid>::smoothComp(int c) {
                                             CCConst(bcDcorr_[c]), an);
                  },
                  constCoeffResidual(c, bx, by, bz, Ac), stencilBnorm(c));
-    return;
-  }
-  if (useVelocityCheb_) {
-    // Chebyshev momentum solver on the sharp cut-cell stencil. Reached only on the IBM/periodic
-    // path: the collocated, mixed, bcStencilPath and domain-BC branches above have all returned,
-    // so a configuration with domain BCs keeps the red-black smoother that owns its ghost fold.
-    chebSolveComp(c);
-    maskVelocity(c);
     return;
   }
   if (useVelocityMg_) {  // IBM velocity multigrid
