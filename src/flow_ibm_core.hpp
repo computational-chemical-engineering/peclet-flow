@@ -1830,7 +1830,7 @@ std::function<double()> Solver<Grid>::constCoeffResidual(int c, double bx, doubl
     return nullptr;
   if (velRes_.extent(0) != n_)
     velRes_ = CCField("velRes", n_);
-  const bool an = u_.aniso;
+  const bool an = u_.aniso || bx != by || by != bz;  // one-cell axes: see smoothComp
   return [this, c, bx, by, bz, Ac, an]() {
     const I3 e{e_.x, e_.y, e_.z};
     double rmax = 0.0, bdmax = 0.0, bmax = 0.0;  // F-1: one max reduction, no write of velRes_
@@ -1937,8 +1937,35 @@ void Solver<Grid>::chebSolveComp(int c) {
 }
 
 template <class Grid>
+bool Solver<Grid>::oneCellPeriodic(int a) const {
+  return globalResolution()[a] == 1 && bc_[2 * a] == 0 && bc_[2 * a + 1] == 0;
+}
+
+template <class Grid>
+void Solver<Grid>::foldOneCellAxes(int c) {
+  const FV low[3] = {C[c].AW, C[c].AS, C[c].AB}, high[3] = {C[c].AE, C[c].AN, C[c].AT};
+  const C3 e = e_;
+  for (int a = 0; a < 3; ++a) {
+    if (!oneCellPeriodic(a))
+      continue;
+    // the row scale of a cut cell multiplies all seven coefficients, so their sum needs none
+    FV AC = C[c].AC, lo = low[a], hi = high[a];
+    ccFor3(
+        "peclet::flow::fold_one_cell_axis", C3{G, G, G}, C3{e.x - G, e.y - G, e.z - G},
+        KOKKOS_LAMBDA(int x, int y, int z) {
+          const long i = (long)x + (long)y * e.x + (long)z * (long)e.x * e.y;
+          AC(i) += lo(i) + hi(i);
+          lo(i) = hi(i) = (MReal)0.0;
+        });
+    momStencilNonConst_ = true;  // the next step rebuilds it: another solver may read it then
+  }
+}
+
+template <class Grid>
 void Solver<Grid>::smoothComp(int c) {
   vmgLevelsUsed_[c] = 0;
+  if (!velocityMultigridActive() && !velocityChebyshevActive())
+    foldOneCellAxes(c);
   if constexpr (Grid::collocated) {
     if (hasBc_) {  // collocated domain BC: the (all-fluid) IBM diffusion stencil + cell-centered
                    // wall
@@ -1997,9 +2024,12 @@ void Solver<Grid>::smoothComp(int c) {
     const I3 e{e_.x, e_.y, e_.z}, og{og_.x, og_.y, og_.z};
     // b_a = mu' * w_a; Ac = rho/dt + 2*((bx+by)+bz) in EXACTLY that association order, which is
     // fl(6*mu_) at bx==by==bz (doc/anisotropic_metric.md §2, trap 3).
-    const double bx = mu_ * u_.w[0], by = mu_ * u_.w[1], bz = mu_ * u_.w[2];
+    // An axis with one periodic cell: its couplings cancel against the diagonal (foldOneCellAxes).
+    const bool one[3] = {oneCellPeriodic(0), oneCellPeriodic(1), oneCellPeriodic(2)};
+    const double bx = one[0] ? 0.0 : mu_ * u_.w[0], by = one[1] ? 0.0 : mu_ * u_.w[1],
+                 bz = one[2] ? 0.0 : mu_ * u_.w[2];
     const double Ac = rho_ / dt_ + 2.0 * ((bx + by) + bz);
-    const bool an = u_.aniso;
+    const bool an = u_.aniso || one[0] || one[1] || one[2];
     velSweepLoop([&] { fillVelGhosts(c, 1); },  // re-impose wall faces (fold) before each color
                  [&](int col) {
                    diffSmoothColor(C[c].u, CCConst(C[c].b), e, og, G, bx, by, bz, Ac, col,

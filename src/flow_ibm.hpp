@@ -2899,6 +2899,12 @@ class Solver {
 
 
   void smoothComp(int c);
+  // Is axis a periodic with ONE cell in the whole domain? A cell is then its own neighbor along it.
+  bool oneCellPeriodic(int a) const;
+  // Put the two couplings of component c to itself along such an axis on the diagonal (the same
+  // equation), for the red-black sweeps: lagged in the ghosts they make the first residuals rise,
+  // and the stagnation guard ended the solve there. The other solvers take the stencil as built.
+  void foldOneCellAxes(int c);
 
 
   // After smoothComp(c): count and report (once per solver) a solve that the round-off / stagnation

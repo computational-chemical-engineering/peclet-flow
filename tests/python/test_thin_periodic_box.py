@@ -10,8 +10,11 @@ Every case runs with 1, 2 and 3 cells along the axis against 4: a cylinder in a 
 momentum solver and with advection (which reads two ghosts), and a two-phase disc (three ghosts), on both grids
 and on every axis. Under MPI the box is split across the plane of the flow.
 
-Not covered: 1 cell with the red-black sweeps from rest at mu dt / (rho h^2) >= 20. The cell is its own neighbor
-there, the residual rises over the first sweeps, and the stagnation guard ends the first solve, with a warning.
+With 1 cell a cell is its own neighbor. With that coupling lagged in the ghosts, the residual of the first
+sweeps from rest rose at mu dt / (rho h^2) >= 20, and the stagnation guard ended the solve: the first step was off
+by 0.2 to 1 of the final velocity. The transient cases compare 1 cell with 4 after every step there. The
+Chebyshev solve ends at its cap of 400 in the cases at dt 100 and 500, but on data that is constant along the axis
+its iterates do not depend on the number of cells: 1 and 4 agree there, also unconverged.
 
 Run: OMP_NUM_THREADS=2 PYTHONPATH=<build> [mpirun -np 2] python tests/python/test_thin_periodic_box.py
 Exit 0 pass, 1 fail, 77 skipped (no module).
@@ -81,7 +84,7 @@ def tighten(s, momentum):
     s.set_velocity_residual_tolerance(1e-13)
 
 
-def cylinder(box, momentum, advection=False):
+def cylinder(box, momentum, advection=False, solid=True):
     s = box.solver
     s.set_rho(1.0)
     s.set_mu(0.3 if advection else 1.0)
@@ -90,7 +93,10 @@ def cylinder(box, momentum, advection=False):
     s.set_implicit_advection(advection)
     s.set_body_force(box.vector(0.3, 1.0, 0.2))
     tighten(s, momentum)
-    s.set_solid(box.field(lambda P, Q: np.hypot(P - 8.1, Q - 8.0) - 4.2), cutcell_pressure=True)
+    if solid:
+        s.set_solid(box.field(lambda P, Q: np.hypot(P - 8.1, Q - 8.0) - 4.2), cutcell_pressure=True)
+    else:
+        s.set_pressure_geometry(box.field(lambda P, Q: 0 * P + 100.0))
 
 
 def disc(P, Q):
@@ -137,8 +143,43 @@ def deviations(cls, axis, setup, args):
     return [np.abs(velocity(cls, axis, n, setup, args) - layer).max() / scale for n in (1, 2, 3)]
 
 
+def transient(cls, momentum, dt, along, walls):
+    """Largest deviation of 1 cell from 4 along z over the first six steps from rest, and the stalled solves."""
+    solvers = []
+    for cells in (1, 4):
+        box = ThinBox(cls, 2, cells)
+        if walls:
+            for face in ("-y", "+y"):
+                box.solver.set_domain_bc(face, "wall")
+        cylinder(box, momentum, solid=walls != "empty")
+        box.solver.set_dt(dt)
+        box.solver.set_body_force((0.3, 1.0 - bool(walls), along))
+        solvers.append(box)
+    steps = []
+    for _ in range(6):
+        for box in solvers:
+            box.solver.step()
+        one, four = (box.velocity()[..., :1] for box in solvers)
+        steps.append((np.abs(one - four).max(), np.abs(four).max()))
+    return max(d for d, _ in steps) / max(steps[-1][1], 1e-300), solvers[0].solver.diagnostics.num_momentum_stalled_solves
+
+
+TRANSIENTS = [(cls, momentum, dt, along, "") for cls in (pf.Solver, pf.SolverColocated)
+              for momentum in ("gauss_seidel", "chebyshev") for dt in (20.0, 100.0, 500.0) for along in (0.0, 0.2)]
+TRANSIENTS += [(cls, "gauss_seidel", 100.0, 0.2, walls) for cls in (pf.Solver, pf.SolverColocated)
+               for walls in ("cylinder", "empty")]
+
+
 def main():
     failed = 0
+    for case in TRANSIENTS:
+        dev, stalled = transient(*case)
+        ok = dev < 1e-9 and stalled == 0
+        failed += not ok
+        if not COMM or COMM.rank == 0:
+            cls, momentum, dt, along, walls = case
+            print(f"  {'ok  ' if ok else 'FAIL'} from rest, {cls.__name__}, {momentum}, dt {dt:g}, force along z "
+                  f"{along}{', walls, ' + walls if walls else ''}: 1 cell {dev:.1e}, {stalled} stalled", flush=True)
     for cls in (pf.Solver, pf.SolverColocated):
         for name, setup, args in CASES:
             for axis in range(3):
