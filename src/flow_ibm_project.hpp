@@ -85,6 +85,16 @@ void Solver<Grid>::step() {
 }
 
 template <class Grid>
+void Solver<Grid>::embedStokesPrecheck() const {
+  const bool embed = Grid::collocated && faceInterp_ >= 5 && faceInterp_ <= 7;
+  if (embed && advectsMomentum())
+    throw std::invalid_argument(
+        "step: the collocated 'embed' scheme (and set_face_interp 5 | 6) solves Stokes flow only: "
+        "its momentum balance has no advection term. Call set_advection(False) for Stokes flow, or "
+        "set_collocated_scheme('ghost' | 'gauge-exact') to solve with advection");
+}
+
+template <class Grid>
 void Solver<Grid>::stepPrechecks() {
   requireFaceBlocks("step", advectsMomentum());
   // ISSUES sweep item 1 (VOF_PLAN section 13 item 9): make `step()` ATOMIC across the two
@@ -98,6 +108,7 @@ void Solver<Grid>::stepPrechecks() {
   // mutator, so a throw leaves every field bitwise as it was on entry. No-op unless VoF is on.
   vofStepPrecheck();
   superficialVelocityPrecheck();  // its scope, before the first mutator (same reason)
+  embedStokesPrecheck();
   // The configuration refusals of rung V8 (S0: all-fluid, no ghost projection, no harmonic rho_f,
   // incremental pressure) and of the balanced-force projection (§4.6.4), HERE beside the VoF
   // pre-check -- before advectVofMomentum, phaseChangeStep and updateProperties -- so a refused

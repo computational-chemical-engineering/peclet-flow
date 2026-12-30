@@ -1724,6 +1724,7 @@ class Solver {
   // ---- step() phases (WO-HO): contiguous blocks of step(), called once each in its order. ----
   // The two-phase stability checks and the configuration refusals, before the first mutator.
   void stepPrechecks();
+  void embedStokesPrecheck() const;  // refuses 'embed' with momentum advection: it has no such term
   // VoF momentum + colour, phase change, properties, the hoisted operator build, the body-force /
   // drag ghosts, curvature and the porous rho_eff. Returns whether the operator build was hoisted.
   bool stepHeadFields();

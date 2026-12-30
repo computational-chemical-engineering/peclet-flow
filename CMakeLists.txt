@@ -360,6 +360,13 @@ if(PECLET_FLOW_BUILD_TESTS)
            WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
   set_tests_properties(input_validation PROPERTIES ENVIRONMENT "${_flow_py_env}"
                        LABELS verify SKIP_RETURN_CODE 77)
+  # The collocated 'embed' scheme has no advection term: step() refuses momentum advection.
+  add_test(NAME embed_stokes_only
+           COMMAND ${Python_EXECUTABLE} -m pytest -q -p no:cacheprovider
+                   ${CMAKE_CURRENT_SOURCE_DIR}/tests/python/test_embed_stokes_only.py
+           WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
+  set_tests_properties(embed_stokes_only PROPERTIES ENVIRONMENT "${_flow_py_env}"
+                       LABELS verify SKIP_RETURN_CODE 77)
   # The shipped type stub packaging/_flow.pyi lists every public name of the extension.
   add_test(NAME stub_sync
            COMMAND ${Python_EXECUTABLE} -m pytest -q -p no:cacheprovider
