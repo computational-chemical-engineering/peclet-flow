@@ -2305,9 +2305,23 @@ class CutcellMG {
   }
   bool distributed() const { return distributed_; }
 
+  // The weight of axis a in the operator: 0 on every level for a periodic axis with ONE cell in the
+  // whole domain. That cell is its own neighbor, so c (p_i - p_i) is zero whatever the coefficient;
+  // with the coupling lagged in the ghosts of the smoother the V-cycle was no preconditioner
+  // (Chebyshev diverged, PCG took 192 iterations for 10). Nothing else changes: the two faces of
+  // the cell are one face, so their fluxes cancel in the divergence, and the pressure difference
+  // that corrects its velocity is zero.
+  double axisWeight(int a, double w) const {
+    const int cells[3] = {lv_[0].gdim.x, lv_[0].gdim.y, lv_[0].gdim.z};
+    return cells[a] == 1 && bc_[2 * a] == 0 && bc_[2 * a + 1] == 0 ? 0.0 : w;
+  }
+
   // rediscretized cut-cell operator on every level from the fine face openness (idx2 = 1/dx^2
   // fine).
   void setOpenness(CCConst ox, CCConst oy, CCConst oz, double idx2, double idy2, double idz2) {
+    idx2 = axisWeight(0, idx2);
+    idy2 = axisWeight(1, idy2);
+    idz2 = axisWeight(2, idz2);
     joinPrefactor();  // X: nothing writes the bottom operator while the side factor reads it
     Level& f = lv_[0];
     // Retained for the exact (matrix-free) level-0 apply, which re-derives the face coefficient

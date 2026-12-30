@@ -16,6 +16,10 @@ by 0.2 to 1 of the final velocity. The transient cases compare 1 cell with 4 aft
 Chebyshev solve ends at its cap of 400 in the cases at dt 100 and 500, but on data that is constant along the axis
 its iterates do not depend on the number of cells: 1 and 4 agree there, also unconverged.
 
+The pressure operator has the same coupling of a cell to itself, c (p - p) = 0. Lagged in the ghosts of the
+smoother it spoiled the preconditioner: with variable density, two phases or porous gas, whose default pressure
+solver is the Chebyshev iteration, 1 cell gave NaN without a message. Those modes run with that solver, untouched.
+
 Run: OMP_NUM_THREADS=2 PYTHONPATH=<build> [mpirun -np 2] python tests/python/test_thin_periodic_box.py
 Exit 0 pass, 1 fail, 77 skipped (no module).
 """
@@ -74,8 +78,9 @@ class ThinBox:
         return whole
 
 
-def tighten(s, momentum):
-    s.set_pressure_pcg(True, 800, 1e-13)
+def tighten(s, momentum, default_pressure=False):
+    if not default_pressure:
+        s.set_pressure_pcg(True, 800, 1e-13)
     if momentum == "multigrid":
         s.set_velocity_multigrid(True, levels=3, vcycles=200)
     else:
@@ -104,7 +109,7 @@ def disc(P, Q):
     return sum(np.hypot(P + a - 8.13, Q + b - 8.27) < 4.5 for a in at for b in at) / 256.0
 
 
-def two_phase(box, momentum):
+def two_phase(box, momentum, default_pressure=False):
     s = box.solver
     s.set_rho(1.0)
     s.set_mu(0.05)
@@ -116,15 +121,44 @@ def two_phase(box, momentum):
     s.set_property_model("rho", "linear", "C", [0.1, 0.9])
     s.set_property_model("mu", "linear", "C", [0.005, 0.045])
     s.set_surface_tension(0.5)
-    tighten(s, momentum)
+    tighten(s, momentum, default_pressure)
     wave = 2 * np.pi / N
     start = box.vector(lambda P, Q: 0.5 * np.sin(wave * Q), lambda P, Q: 0.5 * np.sin(wave * P),
                        lambda P, Q: 0 * P + 0.1)
     s.set_state(*(box.field(f) for f in start))
 
 
+def variable_density(box, porous=False, walls=False):
+    """A cylinder in a gas of variable density, or in a porous one; the default pressure solver."""
+    s = box.solver
+    s.set_rho(1.0)
+    s.set_mu(1.0)
+    s.set_dt(2.0)
+    s.set_advection(False)
+    s.set_body_force(box.vector(0.3, 1.0, 0.2))
+    tighten(s, "gauss_seidel", default_pressure=True)
+    if walls:
+        for side in "-+":
+            s.set_domain_bc(side + "xyz"[box.plane[1]], "wall")
+    s.set_solid(box.field(lambda P, Q: np.hypot(P - 8.1, Q - 8.0) - 4.2), cutcell_pressure=True)
+    wave = 2 * np.pi / N
+    ramp = box.field(lambda P, Q: 0.5 + 0.4 * np.sin(wave * P) * np.cos(wave * Q))
+    if porous:
+        s.set_porous_continuity(True)
+        s.set_field("eps", np.asfortranarray(1.0 - 0.5 * ramp))
+        s.diagnostics.exchange_field("eps")
+        s.sync_porous_prev()
+    else:
+        s.diagnostics.set_density_mode("variable")
+        s.set_field("rho", np.asfortranarray(0.5 + ramp))
+
+
 CASES = [(f"{momentum}, Stokes", cylinder, (momentum,)) for momentum in ("gauss_seidel", "chebyshev", "multigrid")]
 CASES += [("gauss_seidel, advection", cylinder, ("gauss_seidel", True)), ("two phases", two_phase, ("gauss_seidel",))]
+# with the pressure solver these modes select, at its own tolerance; a solid on the staggered grid only
+DEFAULT_PRESSURE = [(cls, "two phases", two_phase, ("gauss_seidel", True)) for cls in (pf.Solver, pf.SolverColocated)]
+DEFAULT_PRESSURE += [(pf.Solver, name + (", walls" if walls else ""), variable_density, (porous, walls))
+                     for name, porous in (("variable density", False), ("porous gas", True)) for walls in (False, True)]
 
 
 def velocity(cls, axis, cells, setup, args):
@@ -136,11 +170,18 @@ def velocity(cls, axis, cells, setup, args):
 
 
 def deviations(cls, axis, setup, args):
-    """max|u - u4| / max|u4| of 1, 2 and 3 cells along `axis`, u4 the solution with 4."""
+    """max|u - u4| / max|u4| of 1, 2 and 3 cells along `axis`, u4 the solution with 4; inf for a NaN or a raise."""
     ref = velocity(cls, axis, 4, setup, args)
     layer = ref.take([0], axis=axis + 1)
     scale = max(np.abs(ref).max(), 1e-300)
-    return [np.abs(velocity(cls, axis, n, setup, args) - layer).max() / scale for n in (1, 2, 3)]
+    dev = []
+    for n in (1, 2, 3):
+        try:
+            d = np.abs(velocity(cls, axis, n, setup, args) - layer).max() / scale
+        except RuntimeError:  # the CFL cap of VoF, once the velocity is wrong
+            d = np.inf
+        dev.append(d if np.isfinite(d) else np.inf)
+    return dev
 
 
 def transient(cls, momentum, dt, along, walls):
@@ -172,6 +213,14 @@ TRANSIENTS += [(cls, "gauss_seidel", 100.0, 0.2, walls) for cls in (pf.Solver, p
 
 def main():
     failed = 0
+    for cls, name, setup, args in DEFAULT_PRESSURE:
+        for axis in range(3):
+            dev = deviations(cls, axis, setup, args)
+            ok = max(dev) < 1e-8
+            failed += not ok
+            if not COMM or COMM.rank == 0:
+                print(f"  {'ok  ' if ok else 'FAIL'} {cls.__name__}, {name}, default pressure solver, along "
+                      f"{'xyz'[axis]}: 1, 2, 3 cells " + ", ".join(f"{d:.1e}" for d in dev), flush=True)
     for case in TRANSIENTS:
         dev, stalled = transient(*case)
         ok = dev < 1e-9 and stalled == 0
