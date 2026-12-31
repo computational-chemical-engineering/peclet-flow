@@ -678,6 +678,20 @@ if(PECLET_FLOW_BUILD_TESTS)
     set_tests_properties(ghost_vof_refused_np2 PROPERTIES ENVIRONMENT "${_flow_py_env}"
                          LABELS verify PROCESSORS 2 SKIP_RETURN_CODE 77)
   endif()
+  # A scalar without cutcell=True that nothing would transport (no openness, no face velocities yet): refused.
+  add_test(NAME scalar_not_transported
+           COMMAND ${Python_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/python/test_scalar_not_transported.py
+           WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
+  set_tests_properties(scalar_not_transported PROPERTIES ENVIRONMENT "${_flow_py_env}"
+                       LABELS verify SKIP_RETURN_CODE 77)
+  if(PECLET_FLOW_MPI)
+    add_test(NAME scalar_not_transported_np2
+             COMMAND ${MPIEXEC_EXECUTABLE} -np 2 ${MPIEXEC_PREFLAGS} ${Python_EXECUTABLE}
+                     ${CMAKE_CURRENT_SOURCE_DIR}/tests/python/test_scalar_not_transported.py
+             WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
+    set_tests_properties(scalar_not_transported_np2 PROPERTIES ENVIRONMENT "${_flow_py_env}"
+                         LABELS verify PROCESSORS 2 SKIP_RETURN_CODE 77)
+  endif()
   # Collocated momentum advection: mirrored flows give mirrored results, past a solid and with variable density.
   add_test(NAME colocated_advection_symmetry
            COMMAND ${Python_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/python/test_colocated_advection_symmetry.py

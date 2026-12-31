@@ -3239,6 +3239,11 @@ class Solver {
   void refuseGhostVof(const char* who, double motion);
   // `motion`: 0 on every rank if and only if nothing moves or drives the fluid.
   void refuseGhostScalar(const char* who, double motion) const;
+  // Throw std::runtime_error where a scalar without `cutcell` would silently stay where it is: no
+  // openness (every face counts as closed); collocated, a moving fluid whose face velocities no
+  // projection has built.
+  void requireScalarOpenness(const char* who) const;
+  void requireScalarFaceField(const char* who) const;
 
 
   // Throws std::invalid_argument, on every rank, if the face velocities are still those of the ghost

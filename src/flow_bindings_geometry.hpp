@@ -236,11 +236,11 @@ inline void bindSolverLoads(C& cls) {
       nb::arg("sdf"), nb::arg("cutcell_pressure") = false,
       "Set the solid SDF as a Fortran-order (nx,ny,nz) float64 array sampled at cell_centers() "
       "(negative inside the solid, positive in fluid, in the solver's length unit). "
-      "cutcell_pressure=True enables the open-face-weighted cut-cell pressure operator "
-      "(proper no-slip); it composes with domain BCs, so this is the single call for a "
-      "no-slip immersed body in an inflow/outflow domain. The multigrid coarse operators are "
-      "always the rediscretized per-level cut-cell operators (the former `pressure_coarse=` "
-      "mode selector is gone).");
+      "cutcell_pressure=True enables the open-face-weighted cut-cell pressure operator (proper "
+      "no-slip); it composes with domain BCs, so this is the single call for a no-slip immersed "
+      "body in an inflow/outflow domain. With False no projection runs, and VoF and a scalar "
+      "without cutcell=True raise in step(). The multigrid coarse operators are always the "
+      "rediscretized per-level cut-cell operators.");
 }
 
 /// `SolverDiagnostics` (and its collocated twin): cut-cell and moving-instance instruments,

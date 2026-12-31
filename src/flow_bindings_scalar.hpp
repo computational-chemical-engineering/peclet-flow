@@ -32,19 +32,19 @@ inline void bindSolverScalar(C& cls) {
       nb::arg("iters") = nb::none(), nb::arg("cutcell") = false,
       "Register a transported scalar (temperature/concentration/...): constant diffusivity "
       "(length^2/time, in the solver's physical units -- cells^2 per time unit without an "
-      "extent), advection scheme 'fou' (first-order upwind), 'koren' (Koren TVD, the "
-      "default) or 'sou' (second-order upwind), and RB-GS diffusion sweeps (iters, default "
-      "50). The scalar is a registered field (get_field/set_field/diagnostics.field_view). "
-      "Requires geometry (set_solid/set_pressure_geometry) for the openness-weighted "
-      "operators. Without cutcell=True, beside a solid in a moving fluid, the ghost projection "
-      "(the default scheme of SolverColocated in a periodic box) is refused: step() raises "
-      "ValueError. Use set_collocated_scheme('gauge-exact') or Solver.\n\n"
-      "cutcell=True selects the cut-cell discretization (doc/scalar_ibm_design.md): kappa "
-      "(fluid fraction) storage, the scalar's own apertures, wall conditions per body "
-      "(set_scalar_wall, default insulating), sources (set_scalar_source), BiCGStab to a "
-      "residual tolerance (set_scalar_residual_tolerance; iters must then be None), a steady solve "
+      "extent), advection scheme 'fou' (first-order upwind), 'koren' (Koren TVD, the default) or "
+      "'sou' (second-order upwind), and RB-GS diffusion sweeps (iters, default 50). The scalar is "
+      "a registered field (get_field/set_field/diagnostics.field_view). Without cutcell=True it "
+      "needs set_solid(..., cutcell_pressure=True) or set_pressure_geometry (else step() raises "
+      "RuntimeError), and beside a solid in a moving fluid the ghost projection (the default "
+      "scheme of SolverColocated in a periodic box) is refused with a ValueError: use "
+      "set_collocated_scheme('gauge-exact') or Solver.\n\n"
+      "cutcell=True selects the cut-cell discretization (doc/scalar_ibm_design.md): kappa (fluid "
+      "fraction) storage, the scalar's own apertures, wall conditions per body (set_scalar_wall, "
+      "default insulating), sources (set_scalar_source), BiCGStab to a residual tolerance "
+      "(set_scalar_residual_tolerance; iters must then be None), a steady solve "
       "(solve_scalar_steady) and per-body wall fluxes (scalar_wall_flux). Cells that are not "
-      "fluid unknowns hold 0. Advection is not yet part of the cut-cell operator.");
+      "fluid unknowns hold 0.");
   cls.def(
       "set_scalar_bc",
       [](S& s, const std::string& name, const std::string& face, const std::string& type,
@@ -191,7 +191,8 @@ inline void bindSolverScalar(C& cls) {
       "advance_scalars", [](S& s) { s.advanceScalars(); },
       "Advance all registered scalars one dt with the current velocity (also done by step()). "
       "Raises until a time step was given (set_dt), and, beside a solid, after a change from the "
-      "scheme 'ghost' to another one until the next step().");
+      "scheme 'ghost' to another one until the next step(). SolverColocated raises in a moving "
+      "fluid from a new geometry (rebuild_geometry too) until the next step().");
 }
 
 /// `SolverDiagnostics` (and its collocated twin): scalar geometry, census, budget and facets.

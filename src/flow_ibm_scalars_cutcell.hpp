@@ -889,8 +889,9 @@ inline void refuseUnadvectable(const std::string& name, const double mx[4], bool
         "': SolverColocated advects with the projected MAC FACE field uf_/vf_/wf_ (the only "
         "discretely divergence-free field on this grid), and it has never been built since the "
         "geometry was set -- it is all zeros, so the moving fluid would be silently ignored. "
-        "Call set_state()/set_velocity() (which seed the face field through the same "
-        "centerToFace map project() uses) or step() first (doc/scalar_ibm_design.md §6.1)");
+        "Call step() first (doc/scalar_ibm_design.md §6.1); set_state and set_velocity give face "
+        "velocities too, but averages of the cells, which are not divergence-free: a uniform "
+        "scalar would not stay uniform");
   // WO-5 (open, reported): without the cut-cell pressure operator no projection runs and no
   // openness exists (set_solid(..., cutcell_pressure=False)), so there is no discretely
   // divergence-free face flux to advect with (§6.1); a moving fluid is refused rather than left

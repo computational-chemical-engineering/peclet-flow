@@ -118,6 +118,32 @@ void Solver<Grid>::refuseGhostVof(const char* who, double motion) {
 }
 
 template <class Grid>
+void Solver<Grid>::requireScalarOpenness(const char* who) const {
+  if (cutcellPressure_ || !hasPlainScalar())
+    return;
+  throw std::runtime_error(
+      std::string(who) +
+      ": a scalar is registered, but the open fraction of the cell faces is not known, and without "
+      "it nothing is transported, not even by diffusion. Call set_solid(..., "
+      "cutcell_pressure=True), or set_pressure_geometry in a box without a solid");
+}
+
+template <class Grid>
+void Solver<Grid>::requireScalarFaceField(const char* who) const {
+  if constexpr (Grid::collocated) {
+    if (faceFieldValid_ || !hasPlainScalar())
+      return;
+    if (maxOverRanks(faceMotion()) == 0.0)
+      return;
+    throw std::runtime_error(
+        std::string(who) +
+        ": SolverColocated advects a scalar with the face velocities of its last projection, and "
+        "there has been none since the geometry was set: the moving fluid would not carry the "
+        "scalar. Call step() first");
+  }
+}
+
+template <class Grid>
 void Solver<Grid>::refuseGhostScalar(const char* who, double motion) const {
   if (maxOverRanks(motion) == 0.0)
     return;
@@ -160,6 +186,7 @@ void Solver<Grid>::refuseGhostFaceField(const char* who, const char* project) co
 template <class Grid>
 std::array<CCField, 3> Solver<Grid>::scalarFaceVelocities() {
   refuseGhostFaceField("advance_scalars");
+  requireScalarFaceField("advance_scalars");
   std::array<CCField, 3> f;
   if constexpr (Grid::collocated)
     f = {uf_, vf_, wf_};
@@ -197,6 +224,7 @@ void Solver<Grid>::advanceScalars() {
     return;
   requireTimeStep("advance_scalars");
   requireFaceBlocks("advance_scalars", false);
+  requireScalarOpenness("advance_scalars");
   const double idt = 1.0 / dt_;
   const std::array<CCField, 3> uFace = scalarFaceVelocities();
   // Phase 3 (V5.4): the cell metric the scalar/energy GFM rows pull back through. The per-axis

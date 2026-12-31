@@ -152,6 +152,7 @@ void Solver<Grid>::stepPrechecks() {
   superficialVelocityPrecheck();  // its scope, before the first mutator (same reason)
   embedStokesPrecheck();
   requireGhostOperator("step");
+  requireScalarOpenness("step");
   ghostTransportPrecheck();
   if (vofMomEnabled_)  // it advects with the face velocities of the step before
     refuseGhostFaceField("step",

@@ -400,6 +400,8 @@ Any explicit `set_collocated_scheme` / `diagnostics.set_face_interp` / `set_ghos
 - **A scalar without `cutcell=True`, and VoF, beside a solid are refused with the ghost projection** (`ghostTransportPrecheck`,
   ValueError in `step()`, `advance_scalars()`, `advect_vof()`, `advect_vof_blocks()` unless the fluid is at rest): their flux lacks
   the closure terms. A uniform 1 became 0.70 to 1.24, the smallest liquid fraction 0.48 instead of 0.86. A new transport must refuse it too.
+- **A scalar without `cutcell=True` needs the openness and a projected face field** (`requireScalarOpenness`,
+  `requireScalarFaceField`, RuntimeError): both used to leave it where it was, silently.
 - **The face velocities of the ghost projection carry nothing after a change of scheme** (`refuseGhostFaceField`, `ghostFaceField_`):
   every transport that starts from the stored face velocities refuses until the next projection. A new one must call it too.
 - MPI validated np = 1, 2, 4 (**np ≥ 16 unresolved**). The mixed `(matrix_order=1, rhs_order=2)` ghost
