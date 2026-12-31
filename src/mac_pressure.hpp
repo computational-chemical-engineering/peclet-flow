@@ -180,7 +180,7 @@ inline void buildCutcellOpFace(OpV AC, OpV AFX, OpV AFY, OpV AFZ, CCConst ox, CC
         cutcellBuildFaceOpCell(AC, AFX, AFY, AFZ, ox, oy, oz, i, sx, sy, sz, gfx, gfy, gfz, diag);
       });
 }
-// Face-form siblings of cutcellSmoothColor / cutcellSmoothColorBox (same launch forms).
+// Face-form sibling of cutcellSmoothColor (same launch form).
 template <class OpV>
 inline void cutcellSmoothColorFace(CCField phi, CCConst b, OpV AC, OpV AFX, OpV AFY, OpV AFZ, C3 e,
                                    C3 og, int g, int color) {
@@ -221,6 +221,12 @@ inline void cutcellSmoothColorFace(CCField phi, CCConst b, OpV AC, OpV AFX, OpV 
                               i - sy, i + sz, i - sz);
       });
 }
+// Box-restricted red/black sweep for the distributed overlap smoother: sweeps [rlo,rhi) only,
+// skipping the box [slo,shi) (pass slo==shi to skip nothing). Used to split one color's sweep into
+// an INTERIOR pass (cells whose 7-point stencil reads no ghost cell — runs while the halo exchange
+// is in flight) and a boundary-SHELL pass (after the exchange lands). A color's cells never read
+// same-color cells, so interior-then-shell ordering is bit-identical to the full blocking sweep
+// (and a cell swept twice recomputes the identical value — overlapping shell slabs are safe).
 // K3 (doc/vof_distributed_host_comm_design.md §5.2): `wrapMask` != 0 reads the field operand
 // across the level's rank-local periodic axes in-kernel (ccMaskNbrs; g = the level's ghost width);
 // the coefficients are read as today. wrapMask = 0 (the default) is today's code.
@@ -293,7 +299,7 @@ inline void cutcellSmoothColorBoxFace(CCField phi, CCConst b, OpV AC, OpV AFX, O
                               i - sy, i + sz, i - sz);
       });
 }
-// Face-form siblings of applyCutcellOp / applyCutcellOpBox.
+// Face-form sibling of applyCutcellOp.
 template <class OpV>
 inline void applyCutcellOpFace(CCField y, CCConst x, OpV AC, OpV AFX, OpV AFY, OpV AFZ, C3 e,
                                int g) {
@@ -306,6 +312,9 @@ inline void applyCutcellOpFace(CCField y, CCConst x, OpV AC, OpV AFX, OpV AFY, O
                                     i - sy, i + sz, i - sz);
       });
 }
+// Box-restricted matvec for the distributed overlap: rows in [rlo,rhi) skipping [slo,shi). Reads
+// x, writes y (no aliasing), so the interior rows can apply while x's ghost exchange is in flight
+// and the shell rows apply after it lands — trivially bit-identical to the blocking order.
 template <class OpV>
 inline void applyCutcellOpBoxFace(CCField y, CCConst x, OpV AC, OpV AFX, OpV AFY, OpV AFZ, C3 e,
                                   C3 rlo, C3 rhi, C3 slo, C3 shi, int wrapMask = 0, int g = 1) {
@@ -424,62 +433,6 @@ inline void cutcellSmoothColor(CCField phi, CCConst b, OpV AC, OpV AW, OpV AE, O
       });
 }
 
-// Box-restricted red/black sweep for the distributed overlap smoother: sweeps [rlo,rhi) only,
-// skipping the box [slo,shi) (pass slo==shi to skip nothing). Used to split one color's sweep into
-// an INTERIOR pass (cells whose 7-point stencil reads no ghost cell — runs while the halo exchange
-// is in flight) and a boundary-SHELL pass (after the exchange lands). A color's cells never read
-// same-color cells, so interior-then-shell ordering is bit-identical to the full blocking sweep
-// (and a cell swept twice recomputes the identical value — overlapping shell slabs are safe).
-template <class OpV>
-inline void cutcellSmoothColorBox(CCField phi, CCConst b, OpV AC, OpV AW, OpV AE, OpV AS, OpV AN,
-                                  OpV AB, OpV AT, C3 e, C3 og, int color, C3 rlo, C3 rhi, C3 slo,
-                                  C3 shi) {
-  if (rhi.x <= rlo.x || rhi.y <= rlo.y || rhi.z <= rlo.z)
-    return;
-  CCExec space;
-  if constexpr (std::is_same_v<typename CCExec::memory_space, Kokkos::HostSpace>) {
-    // Host line-sweep form of the box sweep (see cutcellSmoothColor); the (ly,lz)-level skip test
-    // hoists out of the x-loop, the x-range skip stays per cell.
-    const int nyi = rhi.y - rlo.y, nzi = rhi.z - rlo.z;
-    const long cells = (long)nyi * nzi * (rhi.x - rlo.x);
-    auto pencil = KOKKOS_LAMBDA(long t) {
-      const int ly = rlo.y + (int)(t % nyi), lz = rlo.z + (int)(t / nyi);
-      const bool yzSkip = ly >= slo.y && ly < shi.y && lz >= slo.z && lz < shi.z;
-      const long sx = 1, sy = e.x, sz = (long)e.x * e.y;
-      const int P = (color + og.x + og.y + ly + og.z + lz) & 1;
-      for (int lx = rlo.x + ((P ^ (rlo.x & 1)) & 1); lx < rhi.x; lx += 2) {
-        if (yzSkip && lx >= slo.x && lx < shi.x)
-          continue;  // inside the skip box (already swept by the interior pass)
-        const long i = (long)lx + (long)ly * sy + (long)lz * sz;
-        cutcellSmoothCell(phi, b, AC, AW, AE, AS, AN, AB, AT, i, i + sx, i - sx, i + sy, i - sy,
-                          i + sz, i - sz);
-      }
-    };
-    if (hostRunSerial(cells)) {  // coarse MG level: the fork/join costs more than the sweep
-      const HostSerialRegion serialRegion("peclet::flow::cc_smooth_box@serial");  // WO-T
-      for (long t = 0; t < (long)nyi * nzi; ++t)
-        pencil(t);
-      return;
-    }
-    Kokkos::parallel_for("peclet::flow::cc_smooth_box",
-                         Kokkos::RangePolicy<CCExec>(space, 0, (long)nyi * nzi), pencil);
-    return;
-  }
-  using MD = MDRange3<CCExec>;
-  Kokkos::parallel_for(
-      "peclet::flow::cc_smooth_box", MD(space, {rlo.x, rlo.y, rlo.z}, {rhi.x, rhi.y, rhi.z}),
-      KOKKOS_LAMBDA(int lx, int ly, int lz) {
-        if (lx >= slo.x && lx < shi.x && ly >= slo.y && ly < shi.y && lz >= slo.z && lz < shi.z)
-          return;  // inside the skip box (already swept by the interior pass)
-        if (((og.x + lx + og.y + ly + og.z + lz) & 1) != color)
-          return;
-        const long sx = 1, sy = e.x, sz = (long)e.x * e.y;
-        const long i = (long)lx + (long)ly * sy + (long)lz * sz;
-        cutcellSmoothCell(phi, b, AC, AW, AE, AS, AN, AB, AT, i, i + sx, i - sx, i + sy, i - sy,
-                          i + sz, i - sz);
-      });
-}
-
 // y = A x for the cut-cell operator over inner cells (matvec for PCG; mg_apply_var_k port).
 template <class OpV>
 inline void applyCutcellOp(CCField y, CCConst x, OpV AC, OpV AW, OpV AE, OpV AS, OpV AN, OpV AB,
@@ -487,26 +440,6 @@ inline void applyCutcellOp(CCField y, CCConst x, OpV AC, OpV AW, OpV AE, OpV AS,
   ccFor3(
       "peclet::flow::cc_apply", C3{g, g, g}, C3{e.x - g, e.y - g, e.z - g},
       KOKKOS_LAMBDA(int lx, int ly, int lz) {
-        const long sx = 1, sy = e.x, sz = (long)e.x * e.y;
-        const long i = (long)lx + (long)ly * sy + (long)lz * sz;
-        y(i) = cutcellApplyCell(x, AC, AW, AE, AS, AN, AB, AT, i, i + sx, i - sx, i + sy, i - sy,
-                                i + sz, i - sz);
-      });
-}
-
-// Box-restricted matvec for the distributed overlap: rows in [rlo,rhi) skipping [slo,shi). Reads
-// x, writes y (no aliasing), so the interior rows can apply while x's ghost exchange is in flight
-// and the shell rows apply after it lands — trivially bit-identical to the blocking order.
-template <class OpV>
-inline void applyCutcellOpBox(CCField y, CCConst x, OpV AC, OpV AW, OpV AE, OpV AS, OpV AN, OpV AB,
-                              OpV AT, C3 e, C3 rlo, C3 rhi, C3 slo, C3 shi) {
-  if (rhi.x <= rlo.x || rhi.y <= rlo.y || rhi.z <= rlo.z)
-    return;
-  ccFor3(
-      "peclet::flow::cc_apply_box", C3{rlo.x, rlo.y, rlo.z}, C3{rhi.x, rhi.y, rhi.z},
-      KOKKOS_LAMBDA(int lx, int ly, int lz) {
-        if (lx >= slo.x && lx < shi.x && ly >= slo.y && ly < shi.y && lz >= slo.z && lz < shi.z)
-          return;
         const long sx = 1, sy = e.x, sz = (long)e.x * e.y;
         const long i = (long)lx + (long)ly * sy + (long)lz * sz;
         y(i) = cutcellApplyCell(x, AC, AW, AE, AS, AN, AB, AT, i, i + sx, i - sx, i + sy, i - sy,
@@ -550,7 +483,7 @@ inline void applyCutcellOpExact(CCField y, CCConst x, CCConst ox, CCConst oy, CC
 }
 
 // Box-restricted sibling of applyCutcellOpExact, for the distributed overlap matvec: rows in
-// [rlo,rhi) skipping [slo,shi). Same skip-box signature as applyCutcellOpBox, and the same
+// [rlo,rhi) skipping [slo,shi). Same skip-box signature as applyCutcellOpBoxFace, and the same
 // argument for bit-identity with the blocking form — it reads x and the openness, writes y, no
 // aliasing — so interior-then-shell ordering reproduces the blocking apply exactly.
 inline void applyCutcellOpExactBox(CCField y, CCConst x, CCConst ox, CCConst oy, CCConst oz, C3 e,
