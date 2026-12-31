@@ -3212,6 +3212,16 @@ class Solver {
   void advanceScalars();
 
 
+  // The ghost projection's face field is divergence-free only together with its closure terms, which
+  // the flux of a scalar without `cutcell` does not hold: beside a solid a uniform scalar would not
+  // stay uniform. step() and advanceScalars() throw std::invalid_argument then, unless the fluid
+  // is at rest; step() does so before it changes a field.
+  bool ghostScalarUnsupported() const;
+  void ghostScalarPrecheck() const;
+  // `motion`: 0 on every rank if and only if nothing moves or drives the fluid.
+  void refuseGhostScalar(const char* who, double motion) const;
+
+
   // --- Cut-cell scalar transport: the geometry record (doc/scalar_ibm_design.md §2, §3; WO-2) ---
   // One record per geometry, shared by every cut-cell scalar: kappa, the snapped UNGATED scalar
   // apertures, the fluid-unknown flags, the facet overlay with its fluid probes, and the census.

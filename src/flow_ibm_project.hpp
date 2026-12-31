@@ -150,6 +150,7 @@ void Solver<Grid>::stepPrechecks() {
   vofStepPrecheck();
   superficialVelocityPrecheck();  // its scope, before the first mutator (same reason)
   embedStokesPrecheck();
+  ghostScalarPrecheck();
   // The configuration refusals of rung V8 (S0: all-fluid, no ghost projection, no harmonic rho_f,
   // incremental pressure) and of the balanced-force projection (§4.6.4), HERE beside the VoF
   // pre-check -- before advectVofMomentum, phaseChangeStep and updateProperties -- so a refused

@@ -53,6 +53,8 @@ def make(cls, extent, dt=None, scalar=False, advection=True):
     if dt is not None:
         s.set_dt(dt)
     s.set_advection(advection)
+    if scalar and cls is pf.SolverColocated:
+        s.set_collocated_scheme("gauge-exact")  # the default, 'ghost', refuses this scalar beside a solid
     x, y, z = np.meshgrid(*(np.arange(N) + 0.5 - N / 2,) * 3, indexing="ij")
     s.set_solid(F((np.sqrt(x**2 + y**2 + z**2) - 3.3) * h), True)
     s.set_body_force((1e-2, 0.0, 0.0))

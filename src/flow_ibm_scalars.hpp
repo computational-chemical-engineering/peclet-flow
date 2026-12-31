@@ -62,12 +62,54 @@ void Solver<Grid>::setScalarBc(const std::string& name, int face, int type, doub
 }
 
 template <class Grid>
+bool Solver<Grid>::ghostScalarUnsupported() const {
+  if (!ghostProjection_ || !cutcellPressure_ || !hasSolid_)
+    return false;
+  for (const auto& sc : scalars_)
+    if (!sc.cutcell)
+      return true;
+  return false;
+}
+
+template <class Grid>
+void Solver<Grid>::ghostScalarPrecheck() const {
+  if (!ghostScalarUnsupported())
+    return;
+  // What the step starts from (velocity, pressure) and what drives it.
+  const bool driven =
+      hasCellForce_ || superficialAxis_ >= 0 || f_[0] != 0.0 || f_[1] != 0.0 || f_[2] != 0.0;
+  double motion = std::max(driven ? 1.0 : 0.0, maxAbsInner(CCConst(P_), e_, G));
+  for (int c = 0; c < 3; ++c)
+    motion = std::max(motion, maxAbsInner(CCConst(C[c].u), e_, G));
+  refuseGhostScalar("step", motion);
+}
+
+template <class Grid>
+void Solver<Grid>::refuseGhostScalar(const char* who, double motion) const {
+  if (maxOverRanks(motion) == 0.0)
+    return;
+  throw std::invalid_argument(
+      std::string(who) +
+      ": the ghost projection (the default scheme of SolverColocated in a periodic box, or "
+      "diagnostics.set_ghost_projection) does not support a scalar without cutcell=True beside a "
+      "solid in a moving fluid: a uniform scalar would not stay uniform. Call "
+      "set_collocated_scheme('gauge-exact'), or use Solver, the staggered grid, without "
+      "set_ghost_projection");
+}
+
+template <class Grid>
 std::array<CCField, 3> Solver<Grid>::scalarFaceVelocities() {
   std::array<CCField, 3> f;
   if constexpr (Grid::collocated)
     f = {uf_, vf_, wf_};
   else
     f = {C[0].u, C[1].u, C[2].u};
+  if (ghostScalarUnsupported()) {  // step() has checked this already, before it changed a field
+    double motion = 0.0;
+    for (const CCField& u : f)
+      motion = std::max(motion, maxAbsInner(CCConst(u), e_, G));
+    refuseGhostScalar("advance_scalars", motion);
+  }
   // Face velocities need the ±2 advection reach -- and the high-side boundary face must survive
   // the fill: a plain fillGhosts hands the outlet the INLET plane on both grids, and on the
   // staggered one it overwrote the projection-corrected C[0].u in place (doc/uf_outlet_fix.md).
