@@ -31,7 +31,7 @@
 
 #include "ghost_projection.hpp"  // GpOverlay + gpApplyDelta (ghost-projection BiCGStab matvec)
 #include "mac_bc.hpp"
-#include "mac_pressure.hpp"
+#include "mac_pressure_operator.hpp"
 #include "max_norm.hpp"
 #include "mg_bottom_direct.hpp"              // §13: the direct preconditioner of the device bottom
 #include "peclet/core/solver/graph_amg.hpp"  // decomposition-agnostic algebraic bottom solve
