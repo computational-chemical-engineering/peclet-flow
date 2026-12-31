@@ -110,7 +110,9 @@ inline void bindSolverGeometry(C& cls) {
       "1/time either way). Any nonzero component switches the solver onto the moving-geometry "
       "path: the momentum operator's no-slip datum becomes the local wall velocity and the "
       "cut-cell projection gains the wall's own volume flux. All-zero keeps the static path, "
-      "bit for bit. Use Solver (the staggered grid) for moving bodies, without ghost projection, "
+      "bit for bit. It does not move the body: that is set_instance_transform and "
+      "rebuild_geometry, which in turn give the wall no velocity. "
+      "Use Solver (the staggered grid) for moving bodies, without ghost projection, "
       "porous continuity or variable rho: SolverColocated, and Solver after "
       "diagnostics.set_ghost_projection(True), accept zero velocities only and raise ValueError "
       "otherwise, here and in set_scene.");
@@ -131,7 +133,9 @@ inline void bindSolverGeometry(C& cls) {
       "Move one scene instance (quat as (x,y,z,w)). Takes effect at the next "
       "rebuild_geometry(): the SDF, the cut-cell overlay, the apertures and the pressure "
       "operator are all derived from the transforms, so moving one without rebuilding would "
-      "run the solver on stale geometry.");
+      "run the solver on stale geometry. It gives the body no velocity: the fluid sees a wall at "
+      "rest in the new place. The wall velocity comes from set_instance_motion only; a body that "
+      "moves needs both.");
   cls.def("refresh_wall_velocity", &S::refreshWallVelocity,
           "Re-derive ONLY the wall-velocity fields and the momentum operator that folds them in, "
           "for a driver that changes an instance's VELOCITY every step while its transform stays "
@@ -142,11 +146,14 @@ inline void bindSolverGeometry(C& cls) {
           "geometry build, because it does NOT re-sample the SDF, the apertures, the ownership "
           "field or the pressure operator. Velocity and pressure are untouched. "
           "Velocities stay in the caller's units (set_instance_motion).");
-  cls.def("rebuild_geometry", &S::rebuildGeometry,
-          "Re-derive all geometry from the current instance transforms. Velocity and pressure are "
-          "PRESERVED across the rebuild (set_solid zeroes them by design). Full rebuild: the "
-          "measured cost is ~65% momentum/IBM stencils, ~35% pressure/MG, scene sampling in the "
-          "noise. Cells uncovered by the motion inherit zero, not an extrapolated fluid value.");
+  cls.def(
+      "rebuild_geometry", &S::rebuildGeometry,
+      "Re-derive all geometry from the current instance transforms. Velocity and pressure are "
+      "PRESERVED across the rebuild (set_solid zeroes them by design). Full rebuild: the "
+      "measured cost is ~65% momentum/IBM stencils, ~35% pressure/MG, scene sampling in the "
+      "noise. Cells uncovered by the motion inherit zero, not an extrapolated fluid value. The "
+      "wall velocities are those of set_instance_motion; none is derived from the change of the "
+      "transforms, so without that call the walls are at rest.");
   cls.def(
       "hydro_force_torque_reaction",
       [](S& s) {

@@ -1217,7 +1217,7 @@ class Solver:
 
     def set_instance_motion(self, instance: int, lin_vel: Sequence[float] = [0.0, 0.0, 0.0], ang_vel: Sequence[float] = [0.0, 0.0, 0.0], center: Sequence[float] | None = None) -> None:
         """
-        Rigid-body motion of one scene instance, in the scene's own coordinates per time (the caller's physical length with an extent, CELLS without one; the angular velocity is 1/time either way). Any nonzero component switches the solver onto the moving-geometry path: the momentum operator's no-slip datum becomes the local wall velocity and the cut-cell projection gains the wall's own volume flux. All-zero keeps the static path, bit for bit. Use Solver (the staggered grid) for moving bodies, without ghost projection, porous continuity or variable rho: SolverColocated, and Solver after diagnostics.set_ghost_projection(True), accept zero velocities only and raise ValueError otherwise, here and in set_scene.
+        Rigid-body motion of one scene instance, in the scene's own coordinates per time (the caller's physical length with an extent, CELLS without one; the angular velocity is 1/time either way). Any nonzero component switches the solver onto the moving-geometry path: the momentum operator's no-slip datum becomes the local wall velocity and the cut-cell projection gains the wall's own volume flux. All-zero keeps the static path, bit for bit. It does not move the body: that is set_instance_transform and rebuild_geometry, which in turn give the wall no velocity. Use Solver (the staggered grid) for moving bodies, without ghost projection, porous continuity or variable rho: SolverColocated, and Solver after diagnostics.set_ghost_projection(True), accept zero velocities only and raise ValueError otherwise, here and in set_scene.
         """
 
     def has_moving_instance(self) -> bool:
@@ -1230,7 +1230,7 @@ class Solver:
 
     def set_instance_transform(self, instance: int, translation: Sequence[float], quat: Sequence[float] = [0.0, 0.0, 0.0, 1.0]) -> None:
         """
-        Move one scene instance (quat as (x,y,z,w)). Takes effect at the next rebuild_geometry(): the SDF, the cut-cell overlay, the apertures and the pressure operator are all derived from the transforms, so moving one without rebuilding would run the solver on stale geometry.
+        Move one scene instance (quat as (x,y,z,w)). Takes effect at the next rebuild_geometry(): the SDF, the cut-cell overlay, the apertures and the pressure operator are all derived from the transforms, so moving one without rebuilding would run the solver on stale geometry. It gives the body no velocity: the fluid sees a wall at rest in the new place. The wall velocity comes from set_instance_motion only; a body that moves needs both.
         """
 
     def refresh_wall_velocity(self) -> None:
@@ -1240,7 +1240,7 @@ class Solver:
 
     def rebuild_geometry(self) -> None:
         """
-        Re-derive all geometry from the current instance transforms. Velocity and pressure are PRESERVED across the rebuild (set_solid zeroes them by design). Full rebuild: the measured cost is ~65% momentum/IBM stencils, ~35% pressure/MG, scene sampling in the noise. Cells uncovered by the motion inherit zero, not an extrapolated fluid value.
+        Re-derive all geometry from the current instance transforms. Velocity and pressure are PRESERVED across the rebuild (set_solid zeroes them by design). Full rebuild: the measured cost is ~65% momentum/IBM stencils, ~35% pressure/MG, scene sampling in the noise. Cells uncovered by the motion inherit zero, not an extrapolated fluid value. The wall velocities are those of set_instance_motion; none is derived from the change of the transforms, so without that call the walls are at rest.
         """
 
     def hydro_force_torque_reaction(self) -> NDArray[numpy.float64]:
@@ -3060,7 +3060,7 @@ class SolverColocated:
 
     def set_instance_motion(self, instance: int, lin_vel: Sequence[float] = [0.0, 0.0, 0.0], ang_vel: Sequence[float] = [0.0, 0.0, 0.0], center: Sequence[float] | None = None) -> None:
         """
-        Rigid-body motion of one scene instance, in the scene's own coordinates per time (the caller's physical length with an extent, CELLS without one; the angular velocity is 1/time either way). Any nonzero component switches the solver onto the moving-geometry path: the momentum operator's no-slip datum becomes the local wall velocity and the cut-cell projection gains the wall's own volume flux. All-zero keeps the static path, bit for bit. Use Solver (the staggered grid) for moving bodies, without ghost projection, porous continuity or variable rho: SolverColocated, and Solver after diagnostics.set_ghost_projection(True), accept zero velocities only and raise ValueError otherwise, here and in set_scene.
+        Rigid-body motion of one scene instance, in the scene's own coordinates per time (the caller's physical length with an extent, CELLS without one; the angular velocity is 1/time either way). Any nonzero component switches the solver onto the moving-geometry path: the momentum operator's no-slip datum becomes the local wall velocity and the cut-cell projection gains the wall's own volume flux. All-zero keeps the static path, bit for bit. It does not move the body: that is set_instance_transform and rebuild_geometry, which in turn give the wall no velocity. Use Solver (the staggered grid) for moving bodies, without ghost projection, porous continuity or variable rho: SolverColocated, and Solver after diagnostics.set_ghost_projection(True), accept zero velocities only and raise ValueError otherwise, here and in set_scene.
         """
 
     def has_moving_instance(self) -> bool:
@@ -3073,7 +3073,7 @@ class SolverColocated:
 
     def set_instance_transform(self, instance: int, translation: Sequence[float], quat: Sequence[float] = [0.0, 0.0, 0.0, 1.0]) -> None:
         """
-        Move one scene instance (quat as (x,y,z,w)). Takes effect at the next rebuild_geometry(): the SDF, the cut-cell overlay, the apertures and the pressure operator are all derived from the transforms, so moving one without rebuilding would run the solver on stale geometry.
+        Move one scene instance (quat as (x,y,z,w)). Takes effect at the next rebuild_geometry(): the SDF, the cut-cell overlay, the apertures and the pressure operator are all derived from the transforms, so moving one without rebuilding would run the solver on stale geometry. It gives the body no velocity: the fluid sees a wall at rest in the new place. The wall velocity comes from set_instance_motion only; a body that moves needs both.
         """
 
     def refresh_wall_velocity(self) -> None:
@@ -3083,7 +3083,7 @@ class SolverColocated:
 
     def rebuild_geometry(self) -> None:
         """
-        Re-derive all geometry from the current instance transforms. Velocity and pressure are PRESERVED across the rebuild (set_solid zeroes them by design). Full rebuild: the measured cost is ~65% momentum/IBM stencils, ~35% pressure/MG, scene sampling in the noise. Cells uncovered by the motion inherit zero, not an extrapolated fluid value.
+        Re-derive all geometry from the current instance transforms. Velocity and pressure are PRESERVED across the rebuild (set_solid zeroes them by design). Full rebuild: the measured cost is ~65% momentum/IBM stencils, ~35% pressure/MG, scene sampling in the noise. Cells uncovered by the motion inherit zero, not an extrapolated fluid value. The wall velocities are those of set_instance_motion; none is derived from the change of the transforms, so without that call the walls are at rest.
         """
 
     def hydro_force_torque_reaction(self) -> NDArray[numpy.float64]:
