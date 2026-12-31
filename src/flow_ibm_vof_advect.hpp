@@ -34,6 +34,7 @@ void Solver<Grid>::advectVofKinematic(double dtPhysArg) {
     throw std::runtime_error("advect_vof: VoF is not enabled (call enable_vof / set_vof first)");
   requireVofGeometry("advect_vof");
   requireFaceBlocks("advect_vof", false);
+  refuseGhostFaceField("advect_vof");
   // ISSUES sweep item 5: on the collocated grid the advecting field is the MAC FACE field, and
   // a face field that was never built is all zeros — which the divergence guard below happily
   // certifies as solenoidal, so the whole advection became a silent no-op. `set_state` /

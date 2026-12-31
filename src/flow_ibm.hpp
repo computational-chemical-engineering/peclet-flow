@@ -3222,6 +3222,14 @@ class Solver {
   void refuseGhostScalar(const char* who, double motion) const;
 
 
+  // Throws std::invalid_argument, on every rank, if the face velocities are still those of the ghost
+  // projection, that projection has been switched off since, and the fluid moves. set_velocity and
+  // set_state do not make them right: averaged from the cells they are not free of divergence either.
+  // For every transport that starts from the stored face velocities, before it changes a field.
+  // `project`: how the caller gets a projection first.
+  void refuseGhostFaceField(const char* who, const char* project = "Call step() first") const;
+
+
   // --- Cut-cell scalar transport: the geometry record (doc/scalar_ibm_design.md §2, §3; WO-2) ---
   // One record per geometry, shared by every cut-cell scalar: kappa, the snapped UNGATED scalar
   // apertures, the fluid-unknown flags, the facet overlay with its fluid probes, and the census.
@@ -5744,6 +5752,9 @@ class Solver {
 
 
   CCField sdf_, ox_, oy_, oz_, phi_, div_, P_, ox1_, oy1_, oz1_, rhs1_, phi1_, r_, z_, pp_, Ap_;
+  // The face velocities are those of the last ghost projection beside a solid: free of divergence only
+  // with its closure terms. Set by project(), cleared where set_solid sets the velocity to zero.
+  bool ghostFaceField_ = false;
   bool ghostProjection_ = false;  // directional ghost-cell projection (the collocated AUTO default)
   bool colSchemeAuto_ = Grid::collocated;  // AUTO scheme resolution at setSolid (cleared by any
                                            // explicit scheme selection)

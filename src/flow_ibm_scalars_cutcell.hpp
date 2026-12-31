@@ -1840,7 +1840,9 @@ void Solver<Grid>::advanceScalarCutCell(ScalarField& sc) {
 
 template <class Grid>
 void Solver<Grid>::solveScalarSteady(const std::string& name) {
-  scalarCutAssembleSolve(cutcellScalar(name, "solve_scalar_steady"), true);
+  ScalarField& sc = cutcellScalar(name, "solve_scalar_steady");
+  refuseGhostFaceField("solve_scalar_steady");
+  scalarCutAssembleSolve(sc, true);
 }
 
 template <class Grid>

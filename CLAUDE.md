@@ -398,6 +398,8 @@ Any explicit `set_collocated_scheme` / `diagnostics.set_face_interp` / `set_ghos
   collocated operators have no wall velocity, and the flow near a moving body was wrong with every scheme.
 - **A scalar without `cutcell=True` beside a solid is refused with the ghost projection** (`ghostScalarPrecheck`, ValueError in
   `step()` and `advance_scalars()` unless the fluid is at rest): its flux lacks the closure terms, and a uniform 1 became 0.70 to 1.24.
+- **The face velocities of the ghost projection carry nothing after a change of scheme** (`refuseGhostFaceField`, `ghostFaceField_`):
+  every transport that starts from the stored face velocities refuses until the next projection. A new one must call it too.
 - MPI validated np = 1, 2, 4 (**np ≥ 16 unresolved**). The mixed `(matrix_order=1, rhs_order=2)` ghost
   mode is **do-not-use**.
 - Variable density + surface tension (V8) run **all-fluid** through the mass-adjoint ABC pair

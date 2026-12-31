@@ -93,12 +93,35 @@ void Solver<Grid>::refuseGhostScalar(const char* who, double motion) const {
       ": the ghost projection (the default scheme of SolverColocated in a periodic box, or "
       "diagnostics.set_ghost_projection) does not support a scalar without cutcell=True beside a "
       "solid in a moving fluid: a uniform scalar would not stay uniform. Call "
-      "set_collocated_scheme('gauge-exact'), or use Solver, the staggered grid, without "
+      "set_collocated_scheme('gauge-exact'), then step(), or use Solver, the staggered grid, "
+      "without "
       "set_ghost_projection");
 }
 
 template <class Grid>
+void Solver<Grid>::refuseGhostFaceField(const char* who, const char* project) const {
+  if (!ghostFaceField_ || ghostProjection_)
+    return;
+  double motion = 0.0;  // the cells too: rebuild_geometry keeps those and drops the faces
+  for (int c = 0; c < 3; ++c) {
+    motion = std::max(motion, maxAbsInner(CCConst(C[c].u), e_, G));
+    if constexpr (Grid::collocated)
+      motion = std::max(motion, maxAbsInner(advFaceView(c), e_, G));
+  }
+  if (maxOverRanks(motion) == 0.0)
+    return;
+  throw std::invalid_argument(
+      std::string(who) +
+      ": the face velocities are still those of the ghost projection, which was switched off after "
+      "the last step(). They are not free of divergence under the scheme selected now: a uniform "
+      "scalar or volume fraction would not stay uniform. " +
+      project +
+      ", which projects the velocity with that scheme; set_velocity and set_state do not");
+}
+
+template <class Grid>
 std::array<CCField, 3> Solver<Grid>::scalarFaceVelocities() {
+  refuseGhostFaceField("advance_scalars");
   std::array<CCField, 3> f;
   if constexpr (Grid::collocated)
     f = {uf_, vf_, wf_};

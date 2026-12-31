@@ -197,7 +197,9 @@ void Solver<Grid>::rebuildGeometry() {
   // ONE geometry rebuild per step rather than two.
   if (sceneCrossings_)
     setExactCrossingsFromScene();
+  const bool ghostFaceField = ghostFaceField_;  // kept with the velocity
   setSolidFromScene(cutcellPressure_);
+  ghostFaceField_ = ghostFaceField;
   for (int c = 0; c < 3; ++c)
     Kokkos::deep_copy(C[c].u, uSave[c]);
   Kokkos::deep_copy(P_, pSave);

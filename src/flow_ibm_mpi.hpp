@@ -295,7 +295,9 @@ void Solver<Grid>::redistribute(const peclet::core::decomp::BlockDecomposer<3>& 
     const bool keepBfpBounds = bfpChebSet_ && !pressureOperatorStale();
     resampleOwners();
     renewExactCrossings(ob, nb);
+    const bool ghostFaceField = ghostFaceField_;  // kept with the velocity
     setSolid(gatherInner(sdf_), cutcellPressure_);
+    ghostFaceField_ = ghostFaceField;
     bfpChebSet_ = keepBfpBounds;
   }
   for (std::size_t k = 0; k < names.size(); ++k)

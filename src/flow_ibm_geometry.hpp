@@ -97,6 +97,8 @@ void Solver<Grid>::buildVelocityOverlays(bool resetU) {
     if (resetU)
       Kokkos::deep_copy(C[c].u, 0.0);
   }
+  if (resetU)
+    ghostFaceField_ = false;
   if constexpr (Grid::collocated)
     if (resetU) {
       // The collocated MAC face field is NOT a registry field and nothing above rebuilds it, so

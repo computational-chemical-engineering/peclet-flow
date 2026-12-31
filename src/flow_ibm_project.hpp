@@ -151,6 +151,10 @@ void Solver<Grid>::stepPrechecks() {
   superficialVelocityPrecheck();  // its scope, before the first mutator (same reason)
   embedStokesPrecheck();
   ghostScalarPrecheck();
+  if (vofMomEnabled_)  // it advects with the face velocities of the step before
+    refuseGhostFaceField("step",
+                         "Call step() before enable_vof_momentum (or set_solid again, which sets "
+                         "the velocity to zero)");
   // The configuration refusals of rung V8 (S0: all-fluid, no ghost projection, no harmonic rho_f,
   // incremental pressure) and of the balanced-force projection (§4.6.4), HERE beside the VoF
   // pre-check -- before advectVofMomentum, phaseChangeStep and updateProperties -- so a refused
@@ -1396,6 +1400,7 @@ void Solver<Grid>::project() {
   projectSolve();
   projectCorrectVelocities();
   projectPressureUpdate();
+  ghostFaceField_ = ghostProjection_ && hasSolid_;
 }
 
 template <class Grid>

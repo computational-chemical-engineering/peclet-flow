@@ -190,7 +190,8 @@ inline void bindSolverScalar(C& cls) {
   cls.def(
       "advance_scalars", [](S& s) { s.advanceScalars(); },
       "Advance all registered scalars one dt with the current velocity (also done by step()). "
-      "Raises until a time step was given (set_dt).");
+      "Raises until a time step was given (set_dt), and, beside a solid, after a change from the "
+      "scheme 'ghost' to another one until the next step().");
 }
 
 /// `SolverDiagnostics` (and its collocated twin): scalar geometry, census, budget and facets.
