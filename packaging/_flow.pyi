@@ -141,7 +141,7 @@ class SolverDiagnostics:
 
     def set_outer_tolerance(self, tol: float) -> None:
         """
-        End the outer iterations once no velocity component changes by more than tol on any rank (in cells per internal time unit; 0, the default, always runs all of them). It bounds the last change, not the error: slowly converging iterations stop further from the implicit step than tol. If the velocity becomes NaN or infinite the iterations end and step() warns, once per solver.
+        End the outer iterations once no velocity component changes by more than tol on any rank (in cells per internal time unit; 0, the default, always runs all of them). If the last of the set_outer_iterations(n) still changes the velocity by more, or if the velocity becomes NaN or infinite (the iterations then end), step() warns, once per solver for each. The tolerance bounds the last change, not the error: beside a solid, and on the collocated grid also between walls, the iterations converge slowly, often in hundreds, and the step was up to 150 times further from the implicit one than the last change.
         """
 
     def last_outer_iterations(self) -> int:
@@ -1984,7 +1984,7 @@ class SolverColocatedDiagnostics:
 
     def set_outer_tolerance(self, tol: float) -> None:
         """
-        End the outer iterations once no velocity component changes by more than tol on any rank (in cells per internal time unit; 0, the default, always runs all of them). It bounds the last change, not the error: slowly converging iterations stop further from the implicit step than tol. If the velocity becomes NaN or infinite the iterations end and step() warns, once per solver.
+        End the outer iterations once no velocity component changes by more than tol on any rank (in cells per internal time unit; 0, the default, always runs all of them). If the last of the set_outer_iterations(n) still changes the velocity by more, or if the velocity becomes NaN or infinite (the iterations then end), step() warns, once per solver for each. The tolerance bounds the last change, not the error: beside a solid, and on the collocated grid also between walls, the iterations converge slowly, often in hundreds, and the step was up to 150 times further from the implicit one than the last change.
         """
 
     def last_outer_iterations(self) -> int:

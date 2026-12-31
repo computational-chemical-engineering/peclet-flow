@@ -98,18 +98,41 @@ bool Solver<Grid>::outerLoopDone() {
   for (int c = 0; c < 3; ++c)
     corr = Kokkos::fmax(corr, maxAbsDiffInner(CCConst(C[c].u), CCConst(prev_[c])));
   corr = maxOverRanks(corr);
-  if (std::isfinite(corr))
-    return corr < outerTol_;
-  if (!outerNonFiniteWarned_)
-    addWarning(
-        ("the velocity became NaN or infinite in outer iteration " +
-         std::to_string(lastOuterIters_) +
-         " of a step (diagnostics.set_outer_tolerance): the step ended there and did not "
-         "converge. A smaller time step or implicit advection (set_implicit_advection(True)) "
-         "may keep it finite. This message appears once per solver.")
-            .c_str());
-  outerNonFiniteWarned_ = true;
-  return true;
+  if (!std::isfinite(corr)) {
+    if (!std::exchange(outerNonFiniteWarned_, true))
+      warnOuterNonFinite();
+    return true;
+  }
+  const bool converged = corr < outerTol_;
+  if (!converged && lastOuterIters_ == outerIters_ && !std::exchange(outerCapWarned_, true))
+    warnOuterCap(corr);
+  return converged;
+}
+
+template <class Grid>
+void Solver<Grid>::warnOuterNonFinite() {
+  char msg[400];
+  std::snprintf(msg, sizeof msg,
+                "the velocity became NaN or infinite in outer iteration %ld of a step "
+                "(diagnostics.set_outer_tolerance): the step ended there and did not converge. A "
+                "smaller time step or implicit advection (set_implicit_advection(True)) may keep "
+                "it finite. This message appears once per solver.",
+                lastOuterIters_);
+  addWarning(msg);
+}
+
+template <class Grid>
+void Solver<Grid>::warnOuterCap(double change) {
+  char msg[700];
+  std::snprintf(msg, sizeof msg,
+                "a step used up its outer iterations (%d, diagnostics.set_outer_iterations) before "
+                "they converged: the last one changed the velocity by %.3g where "
+                "diagnostics.set_outer_tolerance asked for %.3g (cells per internal time unit). "
+                "The step can be off from the implicit one by many times that change. More "
+                "iterations or a larger tolerance end this message, which appears once per solver; "
+                "diagnostics.last_outer_iterations() reads the last step.",
+                outerIters_, change, outerTol_);
+  addWarning(msg);
 }
 
 template <class Grid>

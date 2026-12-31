@@ -12,7 +12,8 @@ the largest change, so that the change was 0 and the iteration "converged".
   with one lambda for every time step;
 - porous continuity holds in a box with a moving porosity;
 - several ranks give the result of one, and stop at the same iteration;
-- with a tolerance, a velocity that is no longer finite is not taken for a converged one: the step warns.
+- with a tolerance, a velocity that is no longer finite is not taken for a converged one: the step warns;
+- the step also warns if its iterations are used up before they reach the tolerance.
 
 Run: OMP_NUM_THREADS=2 PYTHONPATH=<build> [mpirun -np 2] python tests/python/test_outer_iterations.py
 Exit 0 pass, 1 fail, 77 skipped (no module).
@@ -213,6 +214,21 @@ def same_iteration_on_every_rank():
     report(all(len(set(n)) == 1 and 1 < n[0] < 50 for n in counts), f"iterations of the ranks per step: {counts}")
 
 
+def warned(solver, text):
+    """How often each of two steps warns with `text`."""
+    said = []
+    for _ in range(2):
+        with warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter("always")
+            solver.step()
+        said.append(sum(text in str(w.message) for w in caught))
+    return said
+
+
+def on_every_rank(seen):
+    return COMM.allgather(seen) if RANKS > 1 else [seen]
+
+
 def not_finite():
     """NaN in one cell, of one rank. The second step says nothing: once per solver."""
     for cls in (pf.Solver, pf.SolverColocated):
@@ -228,16 +244,22 @@ def not_finite():
         u = np.zeros(c.shape)
         u[3, 3, 3] = np.nan
         s.set_field("u", c.local(u))
-        said = []
-        for _ in range(2):
-            with warnings.catch_warnings(record=True) as caught:
-                warnings.simplefilter("always")
-                s.step()
-            said.append(sum("became NaN or infinite" in str(w.message) for w in caught))
-        seen = (finite, s.diagnostics.last_outer_iterations(), *said)
-        seen = COMM.allgather(seen) if RANKS > 1 else [seen]
+        said = warned(s, "became NaN or infinite")
+        seen = on_every_rank((finite, s.diagnostics.last_outer_iterations(), *said))
         ok = all(x == (seen[0][0], seen[0][1], 1, 0) and 1 < x[0] < 20 for x in seen)
         report(ok, f"{cls.__name__}, NaN in one cell: (iterations before, after, warnings of two steps) {seen}")
+
+
+def used_up():
+    """Iterations that end above the tolerance warn, once per solver; those that end below it, or without one, do not."""
+    for cls in (pf.Solver, pf.SolverColocated):
+        for outer, tolerance, expected in ((3, 1e-5, [1, 0]), (3, 0.0, [0, 0]), (3, 1e6, [0, 0])):
+            s = vortex(cls, 5.0, RANKS > 1).solver
+            s.diagnostics.set_outer_iterations(outer)
+            s.diagnostics.set_outer_tolerance(tolerance)
+            seen = on_every_rank(warned(s, "used up its outer iterations"))
+            report(all(x == expected for x in seen),
+                   f"{cls.__name__}, {outer} iterations, tolerance {tolerance:g}: warnings of two steps {seen}")
 
 
 def main():
@@ -247,6 +269,7 @@ def main():
     for outer in (1, 2):
         moving_porosity(outer)
     not_finite()
+    used_up()
     if RANKS > 1:
         same_iteration_on_every_rank()  # last: ranks that stop at different iterations wait for each other forever
     if not COMM or COMM.rank == 0:

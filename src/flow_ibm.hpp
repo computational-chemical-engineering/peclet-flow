@@ -1763,8 +1763,11 @@ class Solver {
   // Per Picard iteration: domain BCs re-imposed and the scalar open-face flux captured.
   void stepPostProjection();
   // The largest velocity change of this Picard iteration, over all ranks (so that they leave the loop
-  // together), is below the outer tolerance; or it is no longer finite, which warns once.
+  // together), is below the outer tolerance; or it is no longer finite, which warns once. The last
+  // iteration warns once if it did not converge.
   bool outerLoopDone();
+  void warnOuterNonFinite();
+  void warnOuterCap(double change);
   // After the Picard loop: colour advection, energy properties, scalars, superficial velocity.
   void stepTransport();
   // The one-time warning for reversed flow on an outflow face without backflow stabilization.
@@ -5704,7 +5707,7 @@ class Solver {
   int outerIters_ = 1;
   double outerTol_ = 0.0;  // Picard outer iteration (CUDA set_outer_iterations)
   long lastOuterIters_ = 0;
-  bool outerNonFiniteWarned_ = false;  // outerLoopDone warned: once per solver
+  bool outerNonFiniteWarned_ = false, outerCapWarned_ = false;  // warned: once per solver
   // per-step phase timers (seconds, this rank; see lastStepSeconds)
   double tStep_ = 0.0, tPredictor_ = 0.0, tMomentum_ = 0.0, tProjection_ = 0.0;
   // WO-V9: cumulative VoF-stage timers (armed by set_vof_timing; inert and unfenced when off)
