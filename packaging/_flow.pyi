@@ -136,12 +136,12 @@ class SolverDiagnostics:
 
     def set_outer_iterations(self, n: int) -> None:
         """
-        Set the number of outer (Picard) iterations per step (default 1). Converged, the step is the fully implicit one, with the material properties, VoF field and surface tension of its start.
+        Set the number of outer (Picard) iterations per step (default 1). Converged, with the incremental pressure (the default), the step is the fully implicit one, with the material properties, VoF field and surface tension of its start; with set_incremental_pressure(False) it keeps the splitting error of that scheme. With explicit advection many iterations at a large time step can make the velocity grow without bound: use set_implicit_advection(True).
         """
 
     def set_outer_tolerance(self, tol: float) -> None:
         """
-        End the outer iterations once no velocity component changes by more than tol on any rank (in cells per internal time unit; 0, the default, always runs all of them).
+        End the outer iterations once no velocity component changes by more than tol on any rank (in cells per internal time unit; 0, the default, always runs all of them). It bounds the last change, not the error: slowly converging iterations stop further from the implicit step than tol. If the velocity becomes NaN or infinite the iterations end and step() warns, once per solver.
         """
 
     def last_outer_iterations(self) -> int:
@@ -1979,12 +1979,12 @@ class SolverColocatedDiagnostics:
 
     def set_outer_iterations(self, n: int) -> None:
         """
-        Set the number of outer (Picard) iterations per step (default 1). Converged, the step is the fully implicit one, with the material properties, VoF field and surface tension of its start.
+        Set the number of outer (Picard) iterations per step (default 1). Converged, with the incremental pressure (the default), the step is the fully implicit one, with the material properties, VoF field and surface tension of its start; with set_incremental_pressure(False) it keeps the splitting error of that scheme. With explicit advection many iterations at a large time step can make the velocity grow without bound: use set_implicit_advection(True).
         """
 
     def set_outer_tolerance(self, tol: float) -> None:
         """
-        End the outer iterations once no velocity component changes by more than tol on any rank (in cells per internal time unit; 0, the default, always runs all of them).
+        End the outer iterations once no velocity component changes by more than tol on any rank (in cells per internal time unit; 0, the default, always runs all of them). It bounds the last change, not the error: slowly converging iterations stop further from the implicit step than tol. If the velocity becomes NaN or infinite the iterations end and step() warns, once per solver.
         """
 
     def last_outer_iterations(self) -> int:
