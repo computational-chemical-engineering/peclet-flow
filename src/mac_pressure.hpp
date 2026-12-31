@@ -298,7 +298,7 @@ inline void buildPorousCoeffCons(CCField cx, CCField cy, CCField cz, CCConst ox,
           const double epsF = 0.5 * (eps(i) + eps(i - s));
           const double bF = useBeta ? 0.5 * (beta(i) + beta(i - s)) : 0.0;
           const double inert = epsF * rhoidt;
-          return o(i) * inert / (inert + bF) * 1.0;
+          return o(i) * inert / (inert + bF);
         };
         cx(i) = cf(sx, ox);
         cy(i) = cf(sy, oy);
