@@ -11,6 +11,18 @@
 namespace peclet::flow {
 
 template <class Grid>
+void Solver<Grid>::refuseUnsupportedScene(const peclet::core::geom::SceneBuilder<double>& b) {
+  if (b.instances().empty())
+    throw std::runtime_error("set_scene: at least one instance required");
+  for (const auto& nd : b.nodes())
+    if (nd.kind == peclet::core::geom::kGrid)
+      throw std::runtime_error("set_scene: grid leaves are not supported (analytic scenes only)");
+  for (const auto& in : b.instances())
+    refuseCollocatedMotion("set_scene", {in.linVel.x, in.linVel.y, in.linVel.z},
+                           {in.angVel.x, in.angVel.y, in.angVel.z});
+}
+
+template <class Grid>
 void Solver<Grid>::setScene(const std::vector<int>& nodeInts, const std::vector<double>& nodeReals,
                             const std::vector<int>& instInts, const std::vector<double>& instReals,
                             bool periodic) {
@@ -18,14 +30,7 @@ void Solver<Grid>::setScene(const std::vector<int>& nodeInts, const std::vector<
   g::SceneBuilder<double> b =
       g::SceneBuilder<double>::decode(nodeInts, nodeReals, instInts, instReals, /*grids=*/{},
                                       /*pool=*/{});
-  if (b.instances().empty())
-    throw std::runtime_error("set_scene: at least one instance required");
-  for (const auto& nd : b.nodes())
-    if (nd.kind == g::kGrid)
-      throw std::runtime_error("set_scene: grid leaves are not supported (analytic scenes only)");
-  for (const auto& in : b.instances())
-    refuseCollocatedMotion("set_scene", {in.linVel.x, in.linVel.y, in.linVel.z},
-                           {in.angVel.x, in.angVel.y, in.angVel.z});
+  refuseUnsupportedScene(b);
   // Global inner-grid extents: the distributed build carries them (gnx_); single-rank (or a
   // non-MPI build) the local block IS the global grid.
   double GX = nx_, GY = ny_, GZ = nz_;

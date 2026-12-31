@@ -62,28 +62,40 @@ void Solver<Grid>::setScalarBc(const std::string& name, int face, int type, doub
 }
 
 template <class Grid>
+std::array<CCField, 3> Solver<Grid>::scalarFaceVelocities() {
+  std::array<CCField, 3> f;
+  if constexpr (Grid::collocated)
+    f = {uf_, vf_, wf_};
+  else
+    f = {C[0].u, C[1].u, C[2].u};
+  // Face velocities need the ±2 advection reach -- and the high-side boundary face must survive
+  // the fill: a plain fillGhosts hands the outlet the INLET plane on both grids, and on the
+  // staggered one it overwrote the projection-corrected C[0].u in place (doc/uf_outlet_fix.md).
+  for (int a = 0; a < 3; ++a)
+    fillFaceGhostsKeepBoundary(f[a], a);
+  return f;
+}
+
+template <class Grid>
+void Solver<Grid>::scalarSmooth(ScalarField& sc) {
+  // red-black Gauss-Seidel with a ghost fill before each color sweep
+  for (int it = 0; it < sc.iters; ++it)
+    for (int color = 0; color < 2; ++color) {
+      scalarFillGhosts(sc);
+      cutcellSmoothColor(sc.c, CCConst(sc.b), sc.AC, sc.AW, sc.AE, sc.AS, sc.AN, sc.AB, sc.AT, e_,
+                         og_, G, color);
+    }
+  scalarFillGhosts(sc);
+}
+
+template <class Grid>
 void Solver<Grid>::advanceScalars() {
   if (scalars_.empty())
     return;
   requireTimeStep("advance_scalars");
   requireFaceBlocks("advance_scalars", false);
   const double idt = 1.0 / dt_;
-  CCField Uf, Vf, Wf;
-  if constexpr (Grid::collocated) {
-    Uf = uf_;
-    Vf = vf_;
-    Wf = wf_;
-  } else {
-    Uf = C[0].u;
-    Vf = C[1].u;
-    Wf = C[2].u;
-  }
-  // Face velocities need the ±2 advection reach -- and the high-side boundary face must survive
-  // the fill: a plain fillGhosts hands the outlet the INLET plane on both grids, and on the
-  // staggered one it overwrote the projection-corrected C[0].u in place (doc/uf_outlet_fix.md).
-  fillFaceGhostsKeepBoundary(Uf, 0);
-  fillFaceGhostsKeepBoundary(Vf, 1);
-  fillFaceGhostsKeepBoundary(Wf, 2);
+  const std::array<CCField, 3> uFace = scalarFaceVelocities();
   // Phase 3 (V5.4): the cell metric the scalar/energy GFM rows pull back through. The per-axis
   // Laplacian weights are `u_.w[a]` — Phase 2's, passed at each call site in its own spelling.
   const vof::VofMetric gmS = u_.vofMetric();
@@ -151,8 +163,9 @@ void Solver<Grid>::advanceScalars() {
     if (energy)
       scalarBuildRhsHeat(sc.b, CCConst(sc.cOld), CCConst(sc.rcp), idt, e_, G);
     else
-      scalarBuildRhs(sc.b, CCConst(sc.cOld), CCConst(Uf), CCConst(Vf), CCConst(Wf), CCConst(ox_),
-                     CCConst(oy_), CCConst(oz_), idt, sc.scheme, e_, G);
+      scalarBuildRhs(sc.b, CCConst(sc.cOld), CCConst(uFace[0]), CCConst(uFace[1]),
+                     CCConst(uFace[2]), CCConst(ox_), CCConst(oy_), CCConst(oz_), idt, sc.scheme,
+                     e_, G);
     if (gfm)
       scalarAddGfmRhs(sc.b, CCConst(sc.gfmB), CCConst(sc.dmask), e_, G);
     // WO-P3f: the energy budget's PRE snapshot — taken here because `scalarMaskRhs` on the
@@ -162,16 +175,7 @@ void Solver<Grid>::advanceScalars() {
       pcBudgetPre(sc);
     if (hasMask)
       scalarMaskRhs(sc.b, sc.c, CCConst(sc.dmask), CCConst(sc.dval), e_, G);
-    // implicit diffusion: red-black Gauss-Seidel with a ghost fill before each color sweep.
-    for (int it = 0; it < sc.iters; ++it) {
-      scalarFillGhosts(sc);
-      cutcellSmoothColor(sc.c, CCConst(sc.b), sc.AC, sc.AW, sc.AE, sc.AS, sc.AN, sc.AB, sc.AT, e_,
-                         og_, G, 0);
-      scalarFillGhosts(sc);
-      cutcellSmoothColor(sc.c, CCConst(sc.b), sc.AC, sc.AW, sc.AE, sc.AS, sc.AN, sc.AB, sc.AT, e_,
-                         og_, G, 1);
-    }
-    scalarFillGhosts(sc);
+    scalarSmooth(sc);
     if (hasMask && pcBudgetOn_ && pcClsPrev_.extent(0) == n_)
       pcBudgetPost(sc);  // WO-P3f, inert when the instrument is off
   }

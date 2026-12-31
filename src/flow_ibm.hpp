@@ -1108,6 +1108,10 @@ class Solver {
                          const std::array<double, 3>& ang, const double* center = nullptr);
 
 
+  // What set_scene() does not take: an empty scene, grid leaves, moving bodies on the collocated grid.
+  static void refuseUnsupportedScene(const peclet::core::geom::SceneBuilder<double>& b);
+
+
   // Throws on the collocated grid if one of the two is not zero: its schemes have no wall velocity.
   static void refuseCollocatedMotion(const char* who, const std::array<double, 3>& lin,
                                      const std::array<double, 3>& ang);
@@ -5358,6 +5362,10 @@ class Solver {
   // Ghost fill for a scalar: periodic (single-rank) / MPI halo base, then override any domain
   // Dirichlet/Neumann faces.
   void scalarFillGhosts(ScalarField& sc);
+  // The projected face velocities that carry the scalars, ghosts filled to the +-2 advection reach.
+  std::array<CCField, 3> scalarFaceVelocities();
+  // Implicit diffusion of advanceScalars(): `sc.iters` red-black Gauss-Seidel sweeps, ghosts filled at the end.
+  void scalarSmooth(ScalarField& sc);
 
 
   // Overwrite the ghost band on each Dirichlet/Neumann domain face (both layers, for the ±2

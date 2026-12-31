@@ -199,18 +199,11 @@ double Solver<Grid>::stepAdaptive(double cflTarget, double capillaryCflTarget, d
     throw std::invalid_argument("step_adaptive: max_growth must be > 1");
   const bool first = !dtSet_;  // the setDt below then pins the unit of the boundary velocities
   const VofStepLimits L = vofStepLimits();
-  double dt = cflTarget * L.cflDt;
-  const double dc = capillaryCflTarget * L.capillaryDt;
-  if (dc < dt)
-    dt = dc;
+  const double grown = first ? std::numeric_limits<double>::infinity() : maxGrowth * dtPhys_;
   // The axis-sum limit gets a fixed margin, not `cflTarget`: at the default cap and target the
   // face limit gives S <= 0.3, so this binds only when a caller raises one of the two.
-  if (kVofSumDtMargin * L.cflSumDt < dt)
-    dt = kVofSumDtMargin * L.cflSumDt;
-  if (dtMax < dt)
-    dt = dtMax;
-  if (!first && maxGrowth * dtPhys_ < dt)
-    dt = maxGrowth * dtPhys_;
+  const double dt = std::min({cflTarget * L.cflDt, capillaryCflTarget * L.capillaryDt,
+                              kVofSumDtMargin * L.cflSumDt, dtMax, grown});
   if (!(dt > 0.0) || !std::isfinite(dt))
     throw std::runtime_error("step_adaptive: no finite dt (cfl_dt = " + std::to_string(L.cflDt) +
                              ", capillary_dt = " + std::to_string(L.capillaryDt) +

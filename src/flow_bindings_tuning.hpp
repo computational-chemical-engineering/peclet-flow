@@ -55,6 +55,35 @@ inline void bindDiagnosticsVelocityMgCoarse(C& cls) {
       "another solver ran.");
 }
 
+/// The outer (Picard) iterations of a step; called by bindDiagnosticsSolverOptions.
+template <class Grid, class C>
+inline void bindDiagnosticsOuterIterations(C& cls) {
+  using D = Diagnostics<Grid>;
+  cls.def(
+      "set_outer_iterations", [](D& diag, int iters) { return diag.s->setOuterIterations(iters); },
+      nb::arg("n"),
+      "Set the number of outer (Picard) iterations per step (default 1). Converged, with the "
+      "incremental pressure (the default), the step is the fully implicit one, with the material "
+      "properties, VoF field and surface tension of its start; with "
+      "set_incremental_pressure(False) "
+      "it keeps the splitting error of that scheme. With explicit advection many iterations at a "
+      "large time step can make the velocity grow without bound: use "
+      "set_implicit_advection(True).");
+  cls.def(
+      "set_outer_tolerance", [](D& diag, double tol) { return diag.s->setOuterTolerance(tol); },
+      nb::arg("tol"),
+      "End the outer iterations once no velocity component changes by more than tol on any rank "
+      "(in cells per internal time unit; 0, the default, always runs all of them). If the last of "
+      "the set_outer_iterations(n) still changes the velocity by more, or if the velocity becomes "
+      "NaN or infinite (the iterations then end), step() warns, once per solver for each. The "
+      "tolerance bounds the last change, not the error: beside a solid, and on the collocated grid "
+      "also between walls, the iterations converge slowly, often in hundreds, and the step was up "
+      "to 150 times further from the implicit one than the last change.");
+  cls.def(
+      "last_outer_iterations", [](D& diag) { return diag.s->lastOuterIterations(); },
+      "Return the outer-iteration count from the last step().");
+}
+
 template <class Grid, class C>
 inline void bindDiagnosticsSolverOptions(C& cls) {
   using D = Diagnostics<Grid>;
@@ -231,29 +260,7 @@ inline void bindDiagnosticsSolverOptions(C& cls) {
       "before "
       "set_solid): 'filter' = Design A (openness filter), 'star' = Design B (SPD Kron star "
       "elimination), 'off'. Any setting other than 'off' disables the AUTO scheme.");
-  cls.def(
-      "set_outer_iterations", [](D& diag, int iters) { return diag.s->setOuterIterations(iters); },
-      nb::arg("n"),
-      "Set the number of outer (Picard) iterations per step (default 1). Converged, with the "
-      "incremental pressure (the default), the step is the fully implicit one, with the material "
-      "properties, VoF field and surface tension of its start; with "
-      "set_incremental_pressure(False) "
-      "it keeps the splitting error of that scheme. With explicit advection many iterations at a "
-      "large time step can make the velocity grow without bound: use "
-      "set_implicit_advection(True).");
-  cls.def(
-      "set_outer_tolerance", [](D& diag, double tol) { return diag.s->setOuterTolerance(tol); },
-      nb::arg("tol"),
-      "End the outer iterations once no velocity component changes by more than tol on any rank "
-      "(in cells per internal time unit; 0, the default, always runs all of them). If the last of "
-      "the set_outer_iterations(n) still changes the velocity by more, or if the velocity becomes "
-      "NaN or infinite (the iterations then end), step() warns, once per solver for each. The "
-      "tolerance bounds the last change, not the error: beside a solid, and on the collocated grid "
-      "also between walls, the iterations converge slowly, often in hundreds, and the step was up "
-      "to 150 times further from the implicit one than the last change.");
-  cls.def(
-      "last_outer_iterations", [](D& diag) { return diag.s->lastOuterIterations(); },
-      "Return the outer-iteration count from the last step().");
+  bindDiagnosticsOuterIterations<Grid>(cls);
   cls.def(
       "set_velocity_solver",
       [](D& diag, const std::string& name) {
