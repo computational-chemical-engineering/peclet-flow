@@ -95,6 +95,75 @@ inline void buildCutcellOp(OpV AC, OpV AW, OpV AE, OpV AS, OpV AN, OpV AB, OpV A
       });
 }
 
+// --- The launch of a stencil pass: one copy for every smoother and matvec below ---------------
+// A pass visits the box [rlo, rhi) minus the skip box [slo, shi) (slo == shi skips nothing), either
+// every cell (`BothColors`: a matvec) or one colour of the global red-black ordering (`OneColor`:
+// a Gauss-Seidel sweep; og = the level's global origin). The distributed overlap splits a pass
+// into an INTERIOR launch (cells whose 7-point stencil reads no ghost cell, run while the halo
+// exchange is in flight) and a boundary-SHELL launch (after it lands). `cell(i, xp, xm, yp, ym, zp,
+// zm)` is the per-cell body, handed the neighbour indices of the field operand: i +- s, or with
+// `wrapMask` != 0 (K3, doc/vof_distributed_host_comm_design.md §5.2) the index across the level's
+// rank-local periodic axes, read in-kernel (ccMaskNbrs; g = the level's ghost width); the
+// coefficients are read at their own indices either way. Host: the H-7 row runs of ccBoxShellRuns
+// (§14.3: shell-only shell launch, skip-test-free interior launch, serial below the cutoff), each
+// x-run from the colour's parity, `omp simd`; device: one MDRange over the box, skip and colour
+// tested per cell. The cells of a pass are independent (elementwise, or one colour: a colour never
+// reads its own colour), so every launch form and visiting order gives the same bits, and a cell
+// visited twice recomputes the identical value.
+struct BothColors {
+  static constexpr int step = 1;
+  KOKKOS_INLINE_FUNCTION int first(int x0, int, int) const { return x0; }
+  KOKKOS_INLINE_FUNCTION bool has(int, int, int) const { return true; }
+};
+struct OneColor {
+  static constexpr int step = 2;
+  C3 og;
+  int color;
+  // The first x >= x0 of row (ly, lz) that has this colour.
+  KOKKOS_INLINE_FUNCTION int first(int x0, int ly, int lz) const {
+    const int P = (color + og.x + og.y + ly + og.z + lz) & 1;
+    return x0 + ((P ^ (x0 & 1)) & 1);
+  }
+  KOKKOS_INLINE_FUNCTION bool has(int lx, int ly, int lz) const {
+    return ((og.x + lx + og.y + ly + og.z + lz) & 1) == color;
+  }
+};
+template <class Colors, class Cell>
+inline void ccBoxPass(const char* name, C3 e, C3 rlo, C3 rhi, C3 slo, C3 shi, int wrapMask, int g,
+                      Colors colors, Cell cell) {
+  if (rhi.x <= rlo.x || rhi.y <= rlo.y || rhi.z <= rlo.z)
+    return;
+  const C3 n{e.x - 2 * g, e.y - 2 * g, e.z - 2 * g};
+  if constexpr (std::is_same_v<typename CCExec::memory_space, Kokkos::HostSpace>) {
+    auto run = [=](int ly, int lz, int x0, int x1) {
+      ccMaskRow(ly, lz, colors.first(x0, ly, lz), x1, Colors::step, e, n, g, wrapMask, cell);
+    };
+    ccBoxShellRuns(name, rlo, rhi, slo, shi, run);
+  } else {
+    const bool skip = slo.x < shi.x && slo.y < shi.y && slo.z < shi.z;
+    using MD = MDRange3<CCExec>;
+    Kokkos::parallel_for(
+        name, MD(CCExec(), {rlo.x, rlo.y, rlo.z}, {rhi.x, rhi.y, rhi.z}),
+        KOKKOS_LAMBDA(int lx, int ly, int lz) {
+          if (skip && lx >= slo.x && lx < shi.x && ly >= slo.y && ly < shi.y && lz >= slo.z &&
+              lz < shi.z)
+            return;  // inside the skip box (swept by the interior launch)
+          if (!colors.has(lx, ly, lz))
+            return;
+          const long sy = e.x, sz = (long)e.x * e.y;
+          const long i = (long)lx + (long)ly * sy + (long)lz * sz;
+          const CcNbrs w = ccMaskNbrs(lx, ly, lz, n, g, i, sy, sz, wrapMask);
+          cell(i, w.xp, w.xm, w.yp, w.ym, w.zp, w.zm);
+        });
+  }
+}
+// The pass over the inner cells [g, e-g) of a level: no skip box, no wrap.
+template <class Colors, class Cell>
+inline void ccInnerPass(const char* name, C3 e, int g, Colors colors, Cell cell) {
+  const C3 lo{g, g, g};
+  ccBoxPass(name, e, lo, C3{e.x - g, e.y - g, e.z - g}, lo, lo, 0, g, colors, cell);
+}
+
 // --- A2: the FACE form of the pressure operator (doc/vof_step_performance_design.md §4.2, §5.3) --
 // The pressure hierarchy stores the diagonal AC and ONE band coefficient per face instead of seven
 // bands: AFX(i) is the off-diagonal coefficient of cell i's LOW x face, -open_x(i) * gfx (MReal) --
@@ -184,119 +253,24 @@ inline void buildCutcellOpFace(OpV AC, OpV AFX, OpV AFY, OpV AFZ, CCConst ox, CC
 template <class OpV>
 inline void cutcellSmoothColorFace(CCField phi, CCConst b, OpV AC, OpV AFX, OpV AFY, OpV AFZ, C3 e,
                                    C3 og, int g, int color) {
-  CCExec space;
-  if constexpr (std::is_same_v<typename CCExec::memory_space, Kokkos::HostSpace>) {
-    const int nyi = e.y - 2 * g, nzi = e.z - 2 * g;
-    const long cells = (long)nyi * nzi * (e.x - 2 * g);
-    auto pencil = KOKKOS_LAMBDA(long t) {
-      const int ly = g + (int)(t % nyi), lz = g + (int)(t / nyi);
-      const long sx = 1, sy = e.x, sz = (long)e.x * e.y;
-      const int P = (color + og.x + og.y + ly + og.z + lz) & 1;
-      PECLET_FLOW_OMP_SIMD  // same-colour cells are independent (ccFor3's contract)
-          for (int lx = g + ((P ^ (g & 1)) & 1); lx < e.x - g; lx += 2) {
-        const long i = (long)lx + (long)ly * sy + (long)lz * sz;
-        cutcellSmoothFaceCell(phi, b, AC, AFX, AFY, AFZ, i, sx, sy, sz, i + sx, i - sx, i + sy,
-                              i - sy, i + sz, i - sz);
-      }
-    };
-    if (hostRunSerial(cells)) {  // coarse MG level: the fork/join costs more than the sweep
-      const HostSerialRegion serialRegion("peclet::flow::cc_smooth@serial");  // WO-T
-      for (long t = 0; t < (long)nyi * nzi; ++t)
-        pencil(t);
-      return;
-    }
-    Kokkos::parallel_for("peclet::flow::cc_smooth",
-                         Kokkos::RangePolicy<CCExec>(space, 0, (long)nyi * nzi), pencil);
-    return;
-  }
-  using MD = MDRange3<CCExec>;
-  Kokkos::parallel_for(
-      "peclet::flow::cc_smooth", MD(space, {g, g, g}, {e.x - g, e.y - g, e.z - g}),
-      KOKKOS_LAMBDA(int lx, int ly, int lz) {
-        if (((og.x + lx + og.y + ly + og.z + lz) & 1) != color)
-          return;
-        const long sx = 1, sy = e.x, sz = (long)e.x * e.y;
-        const long i = (long)lx + (long)ly * sy + (long)lz * sz;
-        cutcellSmoothFaceCell(phi, b, AC, AFX, AFY, AFZ, i, sx, sy, sz, i + sx, i - sx, i + sy,
-                              i - sy, i + sz, i - sz);
+  const long sx = 1, sy = e.x, sz = (long)e.x * e.y;
+  ccInnerPass(
+      "peclet::flow::cc_smooth", e, g, OneColor{og, color},
+      KOKKOS_LAMBDA(long i, long xp, long xm, long yp, long ym, long zp, long zm) {
+        cutcellSmoothFaceCell(phi, b, AC, AFX, AFY, AFZ, i, sx, sy, sz, xp, xm, yp, ym, zp, zm);
       });
 }
-// Box-restricted red/black sweep for the distributed overlap smoother: sweeps [rlo,rhi) only,
-// skipping the box [slo,shi) (pass slo==shi to skip nothing). Used to split one color's sweep into
-// an INTERIOR pass (cells whose 7-point stencil reads no ghost cell — runs while the halo exchange
-// is in flight) and a boundary-SHELL pass (after the exchange lands). A color's cells never read
-// same-color cells, so interior-then-shell ordering is bit-identical to the full blocking sweep
-// (and a cell swept twice recomputes the identical value — overlapping shell slabs are safe).
-// K3 (doc/vof_distributed_host_comm_design.md §5.2): `wrapMask` != 0 reads the field operand
-// across the level's rank-local periodic axes in-kernel (ccMaskNbrs; g = the level's ghost width);
-// the coefficients are read as today. wrapMask = 0 (the default) is today's code.
+// Box-restricted red/black sweep for the distributed overlap smoother: one colour over [rlo,rhi)
+// skipping [slo,shi), the field read across the rank-local periodic axes of `wrapMask` (ccBoxPass).
 template <class OpV>
 inline void cutcellSmoothColorBoxFace(CCField phi, CCConst b, OpV AC, OpV AFX, OpV AFY, OpV AFZ,
                                       C3 e, C3 og, int color, C3 rlo, C3 rhi, C3 slo, C3 shi,
                                       int wrapMask = 0, int g = 1) {
-  if (rhi.x <= rlo.x || rhi.y <= rlo.y || rhi.z <= rlo.z)
-    return;
-  CCExec space;
-  if (wrapMask != 0) {
-    const C3 n{e.x - 2 * g, e.y - 2 * g, e.z - 2 * g};
-    if constexpr (std::is_same_v<typename CCExec::memory_space, Kokkos::HostSpace>) {
-      auto run = [=](int ly, int lz, int x0, int x1) {
-        const long sx = 1, sy = e.x, sz = (long)e.x * e.y;
-        const int P = (color + og.x + og.y + ly + og.z + lz) & 1;
-        ccMaskRow(ly, lz, x0 + ((P ^ (x0 & 1)) & 1), x1, 2, e, n, g, wrapMask,
-                  [&](long i, long xp, long xm, long yp, long ym, long zp, long zm) {
-                    cutcellSmoothFaceCell(phi, b, AC, AFX, AFY, AFZ, i, sx, sy, sz, xp, xm, yp, ym,
-                                          zp, zm);
-                  });
-      };
-      ccBoxShellRuns("peclet::flow::cc_smooth_box", rlo, rhi, slo, shi, run);
-      return;
-    }
-    using MD = MDRange3<CCExec>;
-    Kokkos::parallel_for(
-        "peclet::flow::cc_smooth_box", MD(space, {rlo.x, rlo.y, rlo.z}, {rhi.x, rhi.y, rhi.z}),
-        KOKKOS_LAMBDA(int lx, int ly, int lz) {
-          if (lx >= slo.x && lx < shi.x && ly >= slo.y && ly < shi.y && lz >= slo.z && lz < shi.z)
-            return;
-          if (((og.x + lx + og.y + ly + og.z + lz) & 1) != color)
-            return;
-          const long sx = 1, sy = e.x, sz = (long)e.x * e.y;
-          const long i = (long)lx + (long)ly * sy + (long)lz * sz;
-          const CcNbrs w = ccMaskNbrs(lx, ly, lz, n, g, i, sy, sz, wrapMask);
-          cutcellSmoothFaceCell(phi, b, AC, AFX, AFY, AFZ, i, sx, sy, sz, w.xp, w.xm, w.yp, w.ym,
-                                w.zp, w.zm);
-        });
-    return;
-  }
-  if constexpr (std::is_same_v<typename CCExec::memory_space, Kokkos::HostSpace>) {
-    // H-7 (§14.3): the shell launch visits only the shell, the interior launch (empty skip box)
-    // whole rows with no skip test; each x-run takes the colour's parity at its own start, `omp
-    // simd` (same-colour cells are independent, ccFor3's contract). Same cells, same body.
-    auto run = [=](int ly, int lz, int x0, int x1) {
-      const long sx = 1, sy = e.x, sz = (long)e.x * e.y;
-      const int P = (color + og.x + og.y + ly + og.z + lz) & 1;
-      PECLET_FLOW_OMP_SIMD
-      for (int lx = x0 + ((P ^ (x0 & 1)) & 1); lx < x1; lx += 2) {
-        const long i = (long)lx + (long)ly * sy + (long)lz * sz;
-        cutcellSmoothFaceCell(phi, b, AC, AFX, AFY, AFZ, i, sx, sy, sz, i + sx, i - sx, i + sy,
-                              i - sy, i + sz, i - sz);
-      }
-    };
-    ccBoxShellRuns("peclet::flow::cc_smooth_box", rlo, rhi, slo, shi, run);
-    return;
-  }
-  using MD = MDRange3<CCExec>;
-  Kokkos::parallel_for(
-      "peclet::flow::cc_smooth_box", MD(space, {rlo.x, rlo.y, rlo.z}, {rhi.x, rhi.y, rhi.z}),
-      KOKKOS_LAMBDA(int lx, int ly, int lz) {
-        if (lx >= slo.x && lx < shi.x && ly >= slo.y && ly < shi.y && lz >= slo.z && lz < shi.z)
-          return;  // inside the skip box (already swept by the interior pass)
-        if (((og.x + lx + og.y + ly + og.z + lz) & 1) != color)
-          return;
-        const long sx = 1, sy = e.x, sz = (long)e.x * e.y;
-        const long i = (long)lx + (long)ly * sy + (long)lz * sz;
-        cutcellSmoothFaceCell(phi, b, AC, AFX, AFY, AFZ, i, sx, sy, sz, i + sx, i - sx, i + sy,
-                              i - sy, i + sz, i - sz);
+  const long sx = 1, sy = e.x, sz = (long)e.x * e.y;
+  ccBoxPass(
+      "peclet::flow::cc_smooth_box", e, rlo, rhi, slo, shi, wrapMask, g, OneColor{og, color},
+      KOKKOS_LAMBDA(long i, long xp, long xm, long yp, long ym, long zp, long zm) {
+        cutcellSmoothFaceCell(phi, b, AC, AFX, AFY, AFZ, i, sx, sy, sz, xp, xm, yp, ym, zp, zm);
       });
 }
 // Face-form sibling of applyCutcellOp.
@@ -312,64 +286,16 @@ inline void applyCutcellOpFace(CCField y, CCConst x, OpV AC, OpV AFX, OpV AFY, O
                                     i - sy, i + sz, i - sz);
       });
 }
-// Box-restricted matvec for the distributed overlap: rows in [rlo,rhi) skipping [slo,shi). Reads
-// x, writes y (no aliasing), so the interior rows can apply while x's ghost exchange is in flight
-// and the shell rows apply after it lands — trivially bit-identical to the blocking order.
+// Box-restricted matvec for the distributed overlap: rows in [rlo,rhi) skipping [slo,shi), x read
+// across the rank-local periodic axes of `wrapMask` (ccBoxPass). Reads x, writes y (no aliasing).
 template <class OpV>
 inline void applyCutcellOpBoxFace(CCField y, CCConst x, OpV AC, OpV AFX, OpV AFY, OpV AFZ, C3 e,
                                   C3 rlo, C3 rhi, C3 slo, C3 shi, int wrapMask = 0, int g = 1) {
-  if (rhi.x <= rlo.x || rhi.y <= rlo.y || rhi.z <= rlo.z)
-    return;
-  if (wrapMask != 0) {  // K3 (§5.2): see cutcellSmoothColorBoxFace
-    const C3 n{e.x - 2 * g, e.y - 2 * g, e.z - 2 * g};
-    if constexpr (std::is_same_v<typename CCExec::memory_space, Kokkos::HostSpace>) {
-      auto run = [=](int ly, int lz, int x0, int x1) {
-        const long sx = 1, sy = e.x, sz = (long)e.x * e.y;
-        ccMaskRow(ly, lz, x0, x1, 1, e, n, g, wrapMask,
-                  [&](long i, long xp, long xm, long yp, long ym, long zp, long zm) {
-                    y(i) = cutcellApplyFaceCell(x, AC, AFX, AFY, AFZ, i, sx, sy, sz, xp, xm, yp, ym,
-                                                zp, zm);
-                  });
-      };
-      ccBoxShellRuns("peclet::flow::cc_apply_box", rlo, rhi, slo, shi, run);
-      return;
-    }
-    ccFor3(
-        "peclet::flow::cc_apply_box", C3{rlo.x, rlo.y, rlo.z}, C3{rhi.x, rhi.y, rhi.z},
-        KOKKOS_LAMBDA(int lx, int ly, int lz) {
-          if (lx >= slo.x && lx < shi.x && ly >= slo.y && ly < shi.y && lz >= slo.z && lz < shi.z)
-            return;
-          const long sx = 1, sy = e.x, sz = (long)e.x * e.y;
-          const long i = (long)lx + (long)ly * sy + (long)lz * sz;
-          const CcNbrs w = ccMaskNbrs(lx, ly, lz, n, g, i, sy, sz, wrapMask);
-          y(i) = cutcellApplyFaceCell(x, AC, AFX, AFY, AFZ, i, sx, sy, sz, w.xp, w.xm, w.yp, w.ym,
-                                      w.zp, w.zm);
-        });
-    return;
-  }
-  if constexpr (std::is_same_v<typename CCExec::memory_space, Kokkos::HostSpace>) {
-    // H-7 (§14.3): shell-only shell launch, skip-test-free interior launch (ccBoxShellRuns).
-    auto run = [=](int ly, int lz, int x0, int x1) {
-      const long sx = 1, sy = e.x, sz = (long)e.x * e.y;
-      PECLET_FLOW_OMP_SIMD
-      for (int lx = x0; lx < x1; ++lx) {
-        const long i = (long)lx + (long)ly * sy + (long)lz * sz;
-        y(i) = cutcellApplyFaceCell(x, AC, AFX, AFY, AFZ, i, sx, sy, sz, i + sx, i - sx, i + sy,
-                                    i - sy, i + sz, i - sz);
-      }
-    };
-    ccBoxShellRuns("peclet::flow::cc_apply_box", rlo, rhi, slo, shi, run);
-    return;
-  }
-  ccFor3(
-      "peclet::flow::cc_apply_box", C3{rlo.x, rlo.y, rlo.z}, C3{rhi.x, rhi.y, rhi.z},
-      KOKKOS_LAMBDA(int lx, int ly, int lz) {
-        if (lx >= slo.x && lx < shi.x && ly >= slo.y && ly < shi.y && lz >= slo.z && lz < shi.z)
-          return;
-        const long sx = 1, sy = e.x, sz = (long)e.x * e.y;
-        const long i = (long)lx + (long)ly * sy + (long)lz * sz;
-        y(i) = cutcellApplyFaceCell(x, AC, AFX, AFY, AFZ, i, sx, sy, sz, i + sx, i - sx, i + sy,
-                                    i - sy, i + sz, i - sz);
+  const long sx = 1, sy = e.x, sz = (long)e.x * e.y;
+  ccBoxPass(
+      "peclet::flow::cc_apply_box", e, rlo, rhi, slo, shi, wrapMask, g, BothColors{},
+      KOKKOS_LAMBDA(long i, long xp, long xm, long yp, long ym, long zp, long zm) {
+        y(i) = cutcellApplyFaceCell(x, AC, AFX, AFY, AFZ, i, sx, sy, sz, xp, xm, yp, ym, zp, zm);
       });
 }
 
@@ -393,43 +319,10 @@ inline void divergOpen(CCConst u, CCConst v, CCConst w, CCConst ox, CCConst oy, 
 template <class OpV>
 inline void cutcellSmoothColor(CCField phi, CCConst b, OpV AC, OpV AW, OpV AE, OpV AS, OpV AN,
                                OpV AB, OpV AT, C3 e, C3 og, int g, int color) {
-  CCExec space;
-  // Host backends: line-sweep form (one (y,z) pencil per task, stride-2 x-loop at the colour's
-  // parity) — bit-identical (same-colour cells are independent); device keeps MDRange untouched.
-  if constexpr (std::is_same_v<typename CCExec::memory_space, Kokkos::HostSpace>) {
-    const int nyi = e.y - 2 * g, nzi = e.z - 2 * g;
-    const long cells = (long)nyi * nzi * (e.x - 2 * g);
-    auto pencil = KOKKOS_LAMBDA(long t) {
-      const int ly = g + (int)(t % nyi), lz = g + (int)(t / nyi);
-      const long sx = 1, sy = e.x, sz = (long)e.x * e.y;
-      const int P = (color + og.x + og.y + ly + og.z + lz) & 1;
-      PECLET_FLOW_OMP_SIMD  // same-colour cells are independent (ccFor3's contract)
-          for (int lx = g + ((P ^ (g & 1)) & 1); lx < e.x - g; lx += 2) {
-        const long i = (long)lx + (long)ly * sy + (long)lz * sz;
-        cutcellSmoothCell(phi, b, AC, AW, AE, AS, AN, AB, AT, i, i + sx, i - sx, i + sy, i - sy,
-                          i + sz, i - sz);
-      }
-    };
-    if (hostRunSerial(cells)) {  // coarse MG level: the fork/join costs more than the sweep
-      const HostSerialRegion serialRegion("peclet::flow::cc_smooth@serial");  // WO-T
-      for (long t = 0; t < (long)nyi * nzi; ++t)
-        pencil(t);
-      return;
-    }
-    Kokkos::parallel_for("peclet::flow::cc_smooth",
-                         Kokkos::RangePolicy<CCExec>(space, 0, (long)nyi * nzi), pencil);
-    return;
-  }
-  using MD = MDRange3<CCExec>;
-  Kokkos::parallel_for(
-      "peclet::flow::cc_smooth", MD(space, {g, g, g}, {e.x - g, e.y - g, e.z - g}),
-      KOKKOS_LAMBDA(int lx, int ly, int lz) {
-        if (((og.x + lx + og.y + ly + og.z + lz) & 1) != color)
-          return;
-        const long sx = 1, sy = e.x, sz = (long)e.x * e.y;
-        const long i = (long)lx + (long)ly * sy + (long)lz * sz;
-        cutcellSmoothCell(phi, b, AC, AW, AE, AS, AN, AB, AT, i, i + sx, i - sx, i + sy, i - sy,
-                          i + sz, i - sz);
+  ccInnerPass(
+      "peclet::flow::cc_smooth", e, g, OneColor{og, color},
+      KOKKOS_LAMBDA(long i, long xp, long xm, long yp, long ym, long zp, long zm) {
+        cutcellSmoothCell(phi, b, AC, AW, AE, AS, AN, AB, AT, i, xp, xm, yp, ym, zp, zm);
       });
 }
 
@@ -482,51 +375,17 @@ inline void applyCutcellOpExact(CCField y, CCConst x, CCConst ox, CCConst oy, CC
       });
 }
 
-// Box-restricted sibling of applyCutcellOpExact, for the distributed overlap matvec: rows in
-// [rlo,rhi) skipping [slo,shi). Same skip-box signature as applyCutcellOpBoxFace, and the same
-// argument for bit-identity with the blocking form — it reads x and the openness, writes y, no
-// aliasing — so interior-then-shell ordering reproduces the blocking apply exactly.
+// Box-restricted sibling of applyCutcellOpExact, for the distributed overlap matvec: the launch of
+// applyCutcellOpBoxFace (ccBoxPass); it reads x and the openness, writes y, no aliasing.
 inline void applyCutcellOpExactBox(CCField y, CCConst x, CCConst ox, CCConst oy, CCConst oz, C3 e,
                                    C3 rlo, C3 rhi, C3 slo, C3 shi, double gfx, double gfy,
                                    double gfz, int wrapMask = 0, int g = 1) {
-  if (rhi.x <= rlo.x || rhi.y <= rlo.y || rhi.z <= rlo.z)
-    return;
-  if (wrapMask != 0) {  // K3 (§5.2): see cutcellSmoothColorBoxFace
-    const C3 n{e.x - 2 * g, e.y - 2 * g, e.z - 2 * g};
-    if constexpr (std::is_same_v<typename CCExec::memory_space, Kokkos::HostSpace>) {
-      auto run = [=](int ly, int lz, int x0, int x1) {
-        const long sx = 1, sy = e.x, sz = (long)e.x * e.y;
-        ccMaskRow(ly, lz, x0, x1, 1, e, n, g, wrapMask,
-                  [&](long i, long xp, long xm, long yp, long ym, long zp, long zm) {
-                    y(i) = cutcellApplyExactCell(x, ox, oy, oz, i, sx, sy, sz, xp, xm, yp, ym, zp,
-                                                 zm, gfx, gfy, gfz);
-                  });
-      };
-      ccBoxShellRuns("peclet::flow::cc_apply_exact_box", rlo, rhi, slo, shi, run);
-      return;
-    }
-    ccFor3(
-        "peclet::flow::cc_apply_exact_box", C3{rlo.x, rlo.y, rlo.z}, C3{rhi.x, rhi.y, rhi.z},
-        KOKKOS_LAMBDA(int lx, int ly, int lz) {
-          if (lx >= slo.x && lx < shi.x && ly >= slo.y && ly < shi.y && lz >= slo.z && lz < shi.z)
-            return;
-          const long sx = 1, sy = e.x, sz = (long)e.x * e.y;
-          const long i = (long)lx + (long)ly * sy + (long)lz * sz;
-          const CcNbrs w = ccMaskNbrs(lx, ly, lz, n, g, i, sy, sz, wrapMask);
-          y(i) = cutcellApplyExactCell(x, ox, oy, oz, i, sx, sy, sz, w.xp, w.xm, w.yp, w.ym, w.zp,
-                                       w.zm, gfx, gfy, gfz);
-        });
-    return;
-  }
-  ccFor3(
-      "peclet::flow::cc_apply_exact_box", C3{rlo.x, rlo.y, rlo.z}, C3{rhi.x, rhi.y, rhi.z},
-      KOKKOS_LAMBDA(int lx, int ly, int lz) {
-        if (lx >= slo.x && lx < shi.x && ly >= slo.y && ly < shi.y && lz >= slo.z && lz < shi.z)
-          return;
-        const long sx = 1, sy = e.x, sz = (long)e.x * e.y;
-        const long i = (long)lx + (long)ly * sy + (long)lz * sz;
-        y(i) = cutcellApplyExactCell(x, ox, oy, oz, i, sx, sy, sz, i + sx, i - sx, i + sy, i - sy,
-                                     i + sz, i - sz, gfx, gfy, gfz);
+  const long sx = 1, sy = e.x, sz = (long)e.x * e.y;
+  ccBoxPass(
+      "peclet::flow::cc_apply_exact_box", e, rlo, rhi, slo, shi, wrapMask, g, BothColors{},
+      KOKKOS_LAMBDA(long i, long xp, long xm, long yp, long ym, long zp, long zm) {
+        y(i) = cutcellApplyExactCell(x, ox, oy, oz, i, sx, sy, sz, xp, xm, yp, ym, zp, zm, gfx, gfy,
+                                     gfz);
       });
 }
 
