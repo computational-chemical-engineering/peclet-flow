@@ -23,7 +23,7 @@ a swapped pair is caught). Checked:
   2. u, v, w, p, C of the two runs are byte-identical after 8 steps;
   3. dt_max binds: step_adaptive(..., dt_max=d) with d below both limits returns d exactly;
   4. max_growth: with a dt far below the limits the ratio of successive dt is the factor, also after a
-     set_dt; the first step without a dt is not limited; a factor that never binds, and None, change no bit;
+     set_dt and after refused steps, which do not count; the first step without a dt is not limited; a factor that never binds, and None, change no bit;
   5. refusals: without enable_vof(), and with a non-positive target, it raises RuntimeError; max_growth of 1,
      inf or NaN raises ValueError.
 
@@ -80,6 +80,23 @@ def growth(pf, fails):
     a.set_dt(100 * free)
     if a.step_adaptive(CFL, CAP, max_growth=1.2) >= 2 * free:
         fails.append("max_growth lifted the limit of the Courant number")
+    base = free / 50
+    a.set_dt(base)
+    a.set_capillary_cfl(1e-9)  # every step is refused
+    for _ in range(4):
+        try:
+            a.step_adaptive(CFL, CAP, max_growth=1.2)
+            fails.append("step_adaptive made a step above the capillary limit")
+        except RuntimeError:
+            pass
+    a.set_capillary_cfl(1.0)
+    got = a.step_adaptive(CFL, CAP, max_growth=1.2)
+    if got != 1.2 * base:
+        fails.append(f"max_growth=1.2 after four refused steps: dt {got / base:.4f} times that of the last set_dt")
+    a.set_dt(base)
+    a.step()
+    if a.step_adaptive(CFL, CAP, max_growth=1.2) != 1.2 * base:
+        fails.append("max_growth=1.2 after a plain step(): not 1.2 times its dt")
     for bad in (1.0, 0.5, np.inf, np.nan):
         try:
             a.step_adaptive(CFL, CAP, max_growth=bad)

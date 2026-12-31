@@ -200,7 +200,8 @@ double Solver<Grid>::stepAdaptive(double cflTarget, double capillaryCflTarget, d
     throw std::invalid_argument("step_adaptive: max_growth must be > 1");
   const bool first = !dtSet_;  // the setDt below then pins the unit of the boundary velocities
   const VofStepLimits L = vofStepLimits();
-  const double grown = first ? std::numeric_limits<double>::infinity() : maxGrowth * dtPhys_;
+  const double before = dtGrowthBase_;
+  const double grown = before > 0.0 ? maxGrowth * before : std::numeric_limits<double>::infinity();
   // The axis-sum limit gets a fixed margin, not `cflTarget`: at the default cap and target the
   // face limit gives S <= 0.3, so this binds only when a caller raises one of the two.
   const double dt = std::min({cflTarget * L.cflDt, capillaryCflTarget * L.capillaryDt,
@@ -210,6 +211,7 @@ double Solver<Grid>::stepAdaptive(double cflTarget, double capillaryCflTarget, d
                              ", capillary_dt = " + std::to_string(L.capillaryDt) +
                              ") - pass a finite dt_max when neither limit is active");
   setDt(dt);
+  dtGrowthBase_ = before;  // until step() has made the step: a refused one does not count
   // The limits were just evaluated on this exact state, so `step()`'s own head-of-step
   // pre-check (item 1) would repeat the interface-local reduction and the g=3 fill for nothing --
   // but for the first dt, after which the boundary velocities are filled in the new unit.

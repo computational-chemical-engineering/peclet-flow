@@ -499,8 +499,9 @@ inline void bindSolverStepping(C& cls) {
       "monotone, so f*min(a,b) == min(f*a,f*b)). set_dt/step semantics are unchanged. cfl_target "
       "and capillary_cfl are dimensionless; dt_max and the returned dt are in the caller's time "
       "units.\n\n"
-      "max_growth (> 1; None = no limit): dt is at most this factor times the dt in force before "
-      "the call, that of the last set_dt() or step. The first step without one is not limited. Use "
+      "max_growth (> 1; None = no limit): dt is at most this factor times that of the last step "
+      "that was made, or of a later set_dt(); a step that raised does not count. The first step "
+      "without one is not limited. Use "
       "max_growth=1.2 for VoF at a large density ratio in a packing: a time step that grows faster "
       "can let short peaks of the gas velocity in nearly closed gaps grow without bound. It stops "
       "the growth of the peaks, not the peaks.");

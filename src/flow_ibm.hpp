@@ -4337,8 +4337,8 @@ class Solver {
   // (rising-bubble, bubble-through-packing, trickle-flow-packing) do in Python -- and bitwise so,
   // because IEEE multiplication is monotone, hence `f*min(a,b) == min(f*a,f*b)`.
   //
-  // maxGrowth: dt is at most this factor times the dt in force before the call (the last set_dt or
-  // stepAdaptive), if there is one. Infinite = no such limit.
+  // maxGrowth: dt is at most this factor times that of the last step that was made, or of a later
+  // set_dt, if there is one; a refused step does not count. Infinite = no such limit.
   //
   // `set_dt` / `step()` semantics are untouched: this is a wrapper, not a mode.
   double stepAdaptive(double cflTarget, double capillaryCflTarget, double dtMax,
@@ -5448,6 +5448,7 @@ class Solver {
   // The caller's own values, kept verbatim so refreshUnitDerived() can re-derive the internal
   // ones in any call order. Equal to the internal ones on the cell-unit path.
   double rhoPhys_ = 1.0, muPhys_ = 0.1, dtPhys_ = 50.0;
+  double dtGrowthBase_ = 0.0;  // stepAdaptive's maxGrowth: dt of the last step made or set_dt; 0: none
   std::array<double, 3> fPhys_{{0, 0, 0}};
   double sigmaPhys_ = 0.0;
   double slipPhys_ = 0.0;

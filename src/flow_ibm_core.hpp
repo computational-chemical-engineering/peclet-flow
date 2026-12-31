@@ -332,6 +332,7 @@ void Solver<Grid>::requireTimeStep(const char* who, const char* note) const {
 template <class Grid>
 void Solver<Grid>::setDt(double d) {
   dtPhys_ = d;
+  dtGrowthBase_ = d;
   dtSet_ = true;
   if (u_.physical && !u_.tRefSet) {
     u_.tRef = d;

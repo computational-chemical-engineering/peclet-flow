@@ -72,6 +72,7 @@ void Solver<Grid>::step() {
   syncPorousPrev();
   stepTransport();
   stepBackflowWarning();
+  dtGrowthBase_ = dtPhys_;
   tStep_ = phaseTick() - ts0;
   if (vofTiming_) {  // WO-V9: the coarse phases, summed over the profiled window
     tStepSum_ += tStep_;
