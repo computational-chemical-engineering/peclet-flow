@@ -10,6 +10,9 @@ Three mistakes broke it.
 - The outlet at a high face still corrected its closed faces: behind a cylinder across the outlet they counted as
   reversed flow (48 of 144), and a run without the backflow term printed the warning for it. The velocity was right.
 
+The ghost scheme (default in a periodic box) also needs the uncorrected closed faces for continuity: the solve assumes
+the flux of a face between a fluid and a solid cell; past an off-centre sphere the divergence was 0.48, now 1.5e-4.
+
 Run: OMP_NUM_THREADS=2 PYTHONPATH=<build> [mpirun -np 2] python tests/python/test_colocated_advection_symmetry.py
 Exit 0 pass, 1 fail, 77 skipped (no module).
 """
@@ -156,6 +159,19 @@ def outlet_pair():
             f"{seen}, {seen_mirrored}")
 
 
+def sphere_divergence(split):
+    """The first Stokes step past a sphere off the centers of the cells, ghost scheme."""
+    c = Case((16, 12, 10), False, split, 5.0, 0.1)
+    s = c.solver
+    s.set_advection(False)
+    s.set_body_force((0.1, 0.05, 0.02))
+    s.set_collocated_scheme("ghost")
+    r2 = (c.x - 7.7) ** 2 + (c.y - 5.6) ** 2 + (np.arange(10) + 0.5 - 5.3) ** 2
+    s.set_solid(c.local(np.sqrt(r2) - 2.6), cutcell_pressure=True)
+    s.step()
+    return s.max_open_divergence()
+
+
 CASES = [
     ("cylinder between walls", cylinder, {}),
     ("cylinder, periodic, gauge-exact scheme", cylinder, {"walls": False, "scheme": "gauge-exact"}),
@@ -175,6 +191,8 @@ def report(ok, text):
 def main():
     warnings.simplefilter("ignore")
     failed = report(*outlet_pair())
+    div = sphere_divergence(RANKS > 1)
+    failed += report(div < 1e-2, f"sphere, ghost scheme: divergence after the first step {div:.1e}")
     for name, flow, options in CASES:
         u, mirrored = (flow(mirror, False, **options) for mirror in (False, True))
         size = np.abs(u).max()

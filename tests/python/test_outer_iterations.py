@@ -145,8 +145,8 @@ def vortex(cls, dt, split=False):
     return c
 
 
-def decay_rate(dt, split):
-    c = vortex(pf.Solver, dt, split)
+def decay_rate(cls, dt, split):
+    c = vortex(cls, dt, split)
     last = u = None
     for _ in range(int(400 / dt) + 3):
         last = u
@@ -157,10 +157,13 @@ def decay_rate(dt, split):
 
 
 def fully_implicit():
-    rates = [decay_rate(dt, RANKS > 1) for dt in (5.0, 20.0, 80.0)]
-    spread = np.ptp(rates) / rates[0]
-    report(rates[0] > 0 and abs(spread) < 1e-7, "Solver, decay rate at dt 5, 20 and 80: "
-           + ", ".join(f"{r:.10f}" for r in rates))
+    # collocated: 2e-7; 3e-5 if only the ghost cells of the pressure beyond the walls are of the iteration before. It
+    # runs all 100 iterations of every step, so two time steps only: 15 minutes with three on two ranks of a GPU.
+    for cls, bar, steps in ((pf.Solver, 1e-7, (5.0, 20.0, 80.0)), (pf.SolverColocated, 1e-6, (20.0, 80.0))):
+        rates = [decay_rate(cls, dt, RANKS > 1) for dt in steps]
+        spread = np.ptp(rates) / rates[0]
+        report(rates[0] > 0 and abs(spread) < bar, f"{cls.__name__}, decay rate at dt {steps}: "
+               + ", ".join(f"{r:.10f}" for r in rates) + f", spread {spread:.1e}")
 
 
 def moving_porosity(outer):
