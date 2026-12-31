@@ -208,10 +208,10 @@ inline void projectCorrectVarHarm(CCField u, CCField v, CCField w, CCConst phi, 
       });
 }
 
-// --- Volume-averaged (porous) continuity for unresolved CFD-DEM
-// ----------------------------------- The proper continuity is d(eps)/dt + div(eps u) = 0 (eps =
-// void fraction from the particles), so the velocity is NOT solenoidal: div(eps u) = -d(eps)/dt.
-// These size the projection to that constraint.
+// --- Volume-averaged (porous) continuity for unresolved CFD-DEM ---------------------------------
+// The proper continuity is d(eps)/dt + div(eps u) = 0 (eps = void fraction from the particles), so
+// the velocity is NOT solenoidal: div(eps u) = -d(eps)/dt. These size the projection to that
+// constraint.
 
 // eps-weighted open-face divergence: d = div(open * eps_f * u), eps_f = arithmetic face mean.
 // Reduces to divergOpen when eps == 1 everywhere (no particles).
