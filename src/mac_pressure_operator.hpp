@@ -96,7 +96,11 @@ inline void buildCutcellOp(OpV AC, OpV AW, OpV AE, OpV AS, OpV AN, OpV AB, OpV A
       });
 }
 
-// --- The launch of a stencil pass: one copy for every smoother and matvec below ---------------
+// --- The launch of a stencil pass (ccBoxPass, ccInnerPass) -----------------------------------
+// Every smoother below and the box matvecs launch through it: cutcellSmoothColor,
+// cutcellSmoothColorFace, cutcellSmoothColorBoxFace, applyCutcellOpBoxFace, applyCutcellOpExactBox.
+// The full-level matvecs applyCutcellOp, applyCutcellOpFace and applyCutcellOpExact do NOT: they
+// still launch ccFor3 with the neighbour indices i +- s written inline.
 // A pass visits the box [rlo, rhi) minus the skip box [slo, shi) (slo == shi skips nothing), either
 // every cell (`BothColors`: a matvec) or one colour of the global red-black ordering (`OneColor`:
 // a Gauss-Seidel sweep; og = the level's global origin). The distributed overlap splits a pass
