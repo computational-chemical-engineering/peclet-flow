@@ -110,7 +110,9 @@ inline void bindSolverGeometry(C& cls) {
       "1/time either way). Any nonzero component switches the solver onto the moving-geometry "
       "path: the momentum operator's no-slip datum becomes the local wall velocity and the "
       "cut-cell projection gains the wall's own volume flux. All-zero keeps the static path, "
-      "bit for bit. Staggered grid only in v1 (no ghost projection / porous / variable rho).");
+      "bit for bit. Use Solver (the staggered grid) for moving bodies, without ghost projection, "
+      "porous continuity or variable rho: SolverColocated accepts zero velocities only and raises "
+      "ValueError otherwise, here and in set_scene.");
   cls.def("has_moving_instance", &S::hasMovingInstance,
           "True when at least one scene instance carries a nonzero velocity.");
   cls.def("num_scene_instances", &S::sceneInstanceCount,

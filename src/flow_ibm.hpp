@@ -1102,9 +1102,15 @@ class Solver {
   /// Setting any nonzero component switches the solver onto the moving-geometry path: the
   /// momentum operator's no-slip datum becomes the local wall velocity instead of zero (rung 2)
   /// and the cut-cell projection gains the wall's own volume flux (rung 3). With every component
-  /// zero the solver stays on the static path, bit for bit.
+  /// zero the solver stays on the static path, bit for bit. The collocated grid has no moving
+  /// bodies: a nonzero component throws std::invalid_argument there, also in setScene.
   void setInstanceMotion(int i, const std::array<double, 3>& lin,
                          const std::array<double, 3>& ang, const double* center = nullptr);
+
+
+  // Throws on the collocated grid if one of the two is not zero: its schemes have no wall velocity.
+  static void refuseCollocatedMotion(const char* who, const std::array<double, 3>& lin,
+                                     const std::array<double, 3>& ang);
 
 
 

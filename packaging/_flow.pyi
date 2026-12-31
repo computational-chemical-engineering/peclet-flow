@@ -1217,7 +1217,7 @@ class Solver:
 
     def set_instance_motion(self, instance: int, lin_vel: Sequence[float] = [0.0, 0.0, 0.0], ang_vel: Sequence[float] = [0.0, 0.0, 0.0], center: Sequence[float] | None = None) -> None:
         """
-        Rigid-body motion of one scene instance, in the scene's own coordinates per time (the caller's physical length with an extent, CELLS without one; the angular velocity is 1/time either way). Any nonzero component switches the solver onto the moving-geometry path: the momentum operator's no-slip datum becomes the local wall velocity and the cut-cell projection gains the wall's own volume flux. All-zero keeps the static path, bit for bit. Staggered grid only in v1 (no ghost projection / porous / variable rho).
+        Rigid-body motion of one scene instance, in the scene's own coordinates per time (the caller's physical length with an extent, CELLS without one; the angular velocity is 1/time either way). Any nonzero component switches the solver onto the moving-geometry path: the momentum operator's no-slip datum becomes the local wall velocity and the cut-cell projection gains the wall's own volume flux. All-zero keeps the static path, bit for bit. Use Solver (the staggered grid) for moving bodies, without ghost projection, porous continuity or variable rho: SolverColocated accepts zero velocities only and raises ValueError otherwise, here and in set_scene.
         """
 
     def has_moving_instance(self) -> bool:
@@ -3058,7 +3058,7 @@ class SolverColocated:
 
     def set_instance_motion(self, instance: int, lin_vel: Sequence[float] = [0.0, 0.0, 0.0], ang_vel: Sequence[float] = [0.0, 0.0, 0.0], center: Sequence[float] | None = None) -> None:
         """
-        Rigid-body motion of one scene instance, in the scene's own coordinates per time (the caller's physical length with an extent, CELLS without one; the angular velocity is 1/time either way). Any nonzero component switches the solver onto the moving-geometry path: the momentum operator's no-slip datum becomes the local wall velocity and the cut-cell projection gains the wall's own volume flux. All-zero keeps the static path, bit for bit. Staggered grid only in v1 (no ghost projection / porous / variable rho).
+        Rigid-body motion of one scene instance, in the scene's own coordinates per time (the caller's physical length with an extent, CELLS without one; the angular velocity is 1/time either way). Any nonzero component switches the solver onto the moving-geometry path: the momentum operator's no-slip datum becomes the local wall velocity and the cut-cell projection gains the wall's own volume flux. All-zero keeps the static path, bit for bit. Use Solver (the staggered grid) for moving bodies, without ghost projection, porous continuity or variable rho: SolverColocated accepts zero velocities only and raises ValueError otherwise, here and in set_scene.
         """
 
     def has_moving_instance(self) -> bool:

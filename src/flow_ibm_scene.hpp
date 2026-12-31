@@ -23,6 +23,9 @@ void Solver<Grid>::setScene(const std::vector<int>& nodeInts, const std::vector<
   for (const auto& nd : b.nodes())
     if (nd.kind == g::kGrid)
       throw std::runtime_error("set_scene: grid leaves are not supported (analytic scenes only)");
+  for (const auto& in : b.instances())
+    refuseCollocatedMotion("set_scene", {in.linVel.x, in.linVel.y, in.linVel.z},
+                           {in.angVel.x, in.angVel.y, in.angVel.z});
   // Global inner-grid extents: the distributed build carries them (gnx_); single-rank (or a
   // non-MPI build) the local block IS the global grid.
   double GX = nx_, GY = ny_, GZ = nz_;
@@ -106,12 +109,24 @@ bool Solver<Grid>::instanceCenterPinned(int i) const {
 }
 
 template <class Grid>
+void Solver<Grid>::refuseCollocatedMotion(const char* who, const std::array<double, 3>& lin,
+                                          const std::array<double, 3>& ang) {
+  const std::array<double, 3> rest{};
+  if (Grid::collocated && (lin != rest || ang != rest))
+    throw std::invalid_argument(
+        std::string(who) +
+        ": SolverColocated does not support a moving body (nonzero lin_vel or ang_vel): the flow "
+        "near it would be wrong with every collocated scheme. Use Solver, the staggered grid");
+}
+
+template <class Grid>
 void Solver<Grid>::setInstanceMotion(int i, const std::array<double, 3>& lin,
                                      const std::array<double, 3>& ang, const double* center) {
   if (!hasScene_)
     throw std::runtime_error("set_instance_motion: call set_scene first");
   if (i < 0 || i >= nInst_)
     throw std::runtime_error("set_instance_motion: instance index out of range");
+  refuseCollocatedMotion("set_instance_motion", lin, ang);
   auto& in = sceneB_->instanceRef(i);
   for (int k = 0; k < 3; ++k) {
     instLin_[3 * (std::size_t)i + k] = lin[k];

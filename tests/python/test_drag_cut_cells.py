@@ -14,9 +14,9 @@ did not carry the gas with them.
    (beta H^2/mu = 100) on 16, 32 and 64 cells; the r.m.s. error of the flow rate over eight wall positions
    falls with order 1.8 or better. The scheme with beta / D passes it too, with smaller errors: its extra
    force acts on one cell, where u is of order h, and cancels part of the error of the wall closure.
-3. A plate that moves along itself with a velocity U (both grids) or a sphere (MAC grid), and particles
-   that move with U, no other force, with explicit and with implicit advection, with a variable
-   viscosity and density on the MAC grid: the gas moves with U everywhere, to 1e-10 of it.
+3. A plate that moves along itself with a velocity U or a sphere, and particles that move with U, no other
+   force, with explicit and with implicit advection, with a variable viscosity and density: the gas moves
+   with U everywhere, to 1e-10 of it. MAC grid; the collocated grid refuses moving bodies.
 
 1 and 3 fail with beta / D, and so does the pressure loop of the porous mode, test_drag_pressure_loop.py.
 
@@ -122,11 +122,11 @@ def test_order():
 # ---- walls and particles that move together ------------------------------------------------------------
 
 
-def co_moving(cls, shape="sphere", implicit=False, mu_field=False, rho_field=False):
+def co_moving(shape="sphere", implicit=False, mu_field=False, rho_field=False):
     """max |u - U| / |U| over the fluid values of all three components."""
     n, vel = 16, np.array([0.02, 0.0, 0.0])
     centre = np.full(3, n / 2 + 0.2)  # in scene coordinates: the centre of cell i is at i
-    s = cls(n, n, n)
+    s = pf.Solver(n, n, n)
     s.set_rho(1.0)
     s.set_mu(0.1)
     s.set_dt(0.1)
@@ -162,7 +162,7 @@ def co_moving(cls, shape="sphere", implicit=False, mu_field=False, rho_field=Fal
         s.step()
     err = []
     for c, get in enumerate((s.get_u, s.get_v, s.get_w)):
-        x = [np.arange(n) - (0.5 if a == c and cls is pf.Solver else 0.0) - centre[a] for a in range(3)]
+        x = [np.arange(n) - (0.5 if a == c else 0.0) - centre[a] for a in range(3)]
         x = np.meshgrid(*x, indexing="ij")
         fluid = np.sqrt(sum(g**2 for g in x)) > 4.3 if shape == "sphere" else np.abs(x[1]) > 3.3
         err.append(np.abs(np.asarray(get()) - vel[c])[fluid].max())
@@ -172,14 +172,12 @@ def co_moving(cls, shape="sphere", implicit=False, mu_field=False, rho_field=Fal
 def test_co_moving():
     print("3. walls and particles that move with one velocity carry the gas with them")
     both = (False, True)
-    cases = [(cls, dict(shape="plate", implicit=imp)) for cls in SOLVERS for imp in both]
-    cases += [(pf.Solver, dict(implicit=imp)) for imp in both]
-    cases += [(pf.Solver, dict(mu_field=True)), (pf.Solver, dict(rho_field=True)),
-              (pf.Solver, dict(rho_field=True, mu_field=True, implicit=True))]
-    for cls, kw in cases:
+    cases = [dict(shape=shape, implicit=imp) for shape in ("plate", "sphere") for imp in both]
+    cases += [dict(mu_field=True), dict(rho_field=True), dict(rho_field=True, mu_field=True, implicit=True)]
+    for kw in cases:
         name = ", ".join([kw.get("shape", "sphere")] + [k for k, on in kw.items() if on is True])
-        err = co_moving(cls, **kw)
-        check(f"{cls.__name__} ({name})", err < 1e-10, f"max |u - U| / U = {err:.1e}")
+        err = co_moving(**kw)
+        check(f"Solver ({name})", err < 1e-10, f"max |u - U| / U = {err:.1e}")
 
 
 if __name__ == "__main__":

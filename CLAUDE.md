@@ -394,6 +394,8 @@ Any explicit `set_collocated_scheme` / `diagnostics.set_face_interp` / `set_ghos
   overlay), `"gauge-exact"` (converges, carries an attractor family), `"plain"` (first order, legacy),
   `"embed"` (the Basilisk embed.h port — the accuracy-ceiling candidate; Stokes flow only,
   `step()` raises with advection on). Internals: ref §7.
+- **Moving bodies are refused** (`refuseCollocatedMotion`, ValueError in `set_instance_motion` and `set_scene`): the
+  collocated operators have no wall velocity, and the flow near a moving body was wrong with every scheme.
 - MPI validated np = 1, 2, 4 (**np ≥ 16 unresolved**). The mixed `(matrix_order=1, rhs_order=2)` ghost
   mode is **do-not-use**.
 - Variable density + surface tension (V8) run **all-fluid** through the mass-adjoint ABC pair

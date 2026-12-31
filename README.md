@@ -15,6 +15,13 @@ Both ship the incompressible cut-cell IBM Navier–Stokes solver as `peclet.flow
 exclusive in one environment — one venv per backend. Multi-GPU/MPI and AMD/HIP are source or
 container builds: see [Install & run](https://computational-chemical-engineering.github.io/peclet/DEPLOYMENT/).
 
+> **Known fault in releases 0.5.0 to 1.4.0: moving bodies on the collocated grid.** If a scene instance moves
+> (`set_instance_motion`) in a `SolverColocated`, the flow is wrong, without an error message, on one rank and on several. In our
+> tests with moving and spinning spheres the velocity near the body was off by 0.4 to more than 10 000 times the speed of the body
+> with the default scheme, and by 0.3 to 0.6 times that speed with `set_collocated_scheme("gauge-exact")`; a finer grid does not
+> help. Bodies at rest are not affected. **Use `peclet.flow.Solver`** (the staggered grid) for moving bodies: it is right in the
+> same tests. Since these releases `SolverColocated` refuses a moving body with a `ValueError`.
+
 GPU-accelerated incompressible **Navier–Stokes** solver for flow in complex geometry, built around a
 staggered **MAC** grid, a signed-distance-field (**SDF**) description of the solid, a cut-cell **Immersed
 Boundary Method**, and a pressure-projection step with a geometric **multigrid** Poisson solve. The code is

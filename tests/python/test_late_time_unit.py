@@ -4,7 +4,7 @@
 The solver works in units of the cell, the first density and the first time step. A field that is
 converted once and stored before the first set_dt used to keep the unit in force then:
   the wall velocity of a moving body (set_solid_from_scene before set_dt): sphere spinning at rest,
-      max|u| 88 instead of 0.69;
+      max|u| 88 instead of 0.69 (staggered grid; the collocated one refuses moving bodies);
   the default field of set_property_mode('variable') (the scalar viscosity, never written by the
       user): mean u 4.9e-4 instead of 6.3e-2;
   the liquid viscosity of set_contact_angle_dynamic: the contact-line capillary number was too large
@@ -50,8 +50,8 @@ def solver(dt_first, collocated=False, dt=DT):
     return s
 
 
-def spinning_sphere(dt_first, **args):
-    s = solver(dt_first, **args)
+def spinning_sphere(dt_first):
+    s = solver(dt_first)
     node_int = np.array([1, -1, -1], dtype=np.int32)
     node_real = np.zeros(16)
     node_real[0] = 0.27  # radius
@@ -96,7 +96,6 @@ def spreading_drop(dt_first, angle_sigma=False):
 
 CASES = [
     ("spinning sphere", spinning_sphere),
-    ("spinning sphere, collocated", lambda first: spinning_sphere(first, collocated=True)),
     ("default viscosity field", default_viscosity_field),
     ("default viscosity field, collocated",
      lambda first: default_viscosity_field(first, collocated=True)),
