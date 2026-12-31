@@ -1573,7 +1573,9 @@ double Solver<Grid>::maxAbsDiffInner(CCConst a, CCConst b) {
       KOKKOS_LAMBDA(int x, int y, int z, double& acc) {
         const long i = (long)x + (long)y * e.x + (long)z * (long)e.x * e.y;
         const double d = Kokkos::fabs(a(i) - b(i));
-        if (d > acc)
+        if (!Kokkos::isfinite(d))
+          acc = Kokkos::Experimental::infinity_v<double>;  // a NaN would lose every comparison
+        else if (d > acc)
           acc = d;
       },
       Kokkos::Max<double>(m));

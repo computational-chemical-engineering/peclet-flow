@@ -4,13 +4,15 @@
 The projection updates the inner cells of the pressure only. Its ghost cells were filled once, at the head of the
 step, so from the second iteration on the pressure gradient next to every block edge (a periodic edge, a wall, the
 next rank) mixed two iterations. The porosity of the time level before was replaced after the first projection, and
-the second one lost d(eps)/dt. With a tolerance, each rank decided alone when to stop.
+the second one lost d(eps)/dt. With a tolerance, each rank decided alone when to stop, and a NaN lost the comparison for
+the largest change, so that the change was 0 and the iteration "converged".
 
 - a flow that does not depend on z stays independent of z;
 - the converged iteration is the fully implicit step: a decaying vortex between walls shrinks by 1/(1 + lambda dt),
   with one lambda for every time step;
 - porous continuity holds in a box with a moving porosity;
-- several ranks give the result of one, and stop at the same iteration.
+- several ranks give the result of one, and stop at the same iteration;
+- with a tolerance, a velocity that is no longer finite is not taken for a converged one: the step warns.
 
 Run: OMP_NUM_THREADS=2 PYTHONPATH=<build> [mpirun -np 2] python tests/python/test_outer_iterations.py
 Exit 0 pass, 1 fail, 77 skipped (no module).
@@ -211,12 +213,40 @@ def same_iteration_on_every_rank():
     report(all(len(set(n)) == 1 and 1 < n[0] < 50 for n in counts), f"iterations of the ranks per step: {counts}")
 
 
+def not_finite():
+    """NaN in one cell, of one rank. The second step says nothing: once per solver."""
+    for cls in (pf.Solver, pf.SolverColocated):
+        c = Case(cls, (16, 8, 6), 1.0, 0.3, RANKS > 1)
+        s = c.solver
+        s.set_advection(False)
+        s.set_body_force((0.1, 0.0, 0.0))
+        s.set_pressure_geometry(c.local(np.full(c.shape, 100.0)))
+        s.diagnostics.set_outer_iterations(20)
+        s.diagnostics.set_outer_tolerance(1e-9)
+        s.step()
+        finite = s.diagnostics.last_outer_iterations()
+        u = np.zeros(c.shape)
+        u[3, 3, 3] = np.nan
+        s.set_field("u", c.local(u))
+        said = []
+        for _ in range(2):
+            with warnings.catch_warnings(record=True) as caught:
+                warnings.simplefilter("always")
+                s.step()
+            said.append(sum("became NaN or infinite" in str(w.message) for w in caught))
+        seen = (finite, s.diagnostics.last_outer_iterations(), *said)
+        seen = COMM.allgather(seen) if RANKS > 1 else [seen]
+        ok = all(x == (seen[0][0], seen[0][1], 1, 0) and 1 < x[0] < 20 for x in seen)
+        report(ok, f"{cls.__name__}, NaN in one cell: (iterations before, after, warnings of two steps) {seen}")
+
+
 def main():
     warnings.simplefilter("ignore")
     uniform_along_z()
     fully_implicit()
     for outer in (1, 2):
         moving_porosity(outer)
+    not_finite()
     if RANKS > 1:
         same_iteration_on_every_rank()  # last: ranks that stop at different iterations wait for each other forever
     if not COMM or COMM.rank == 0:

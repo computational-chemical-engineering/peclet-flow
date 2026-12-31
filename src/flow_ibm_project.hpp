@@ -65,7 +65,7 @@ void Solver<Grid>::step() {
     stepProjection();
     tProjection_ += phaseTick() - tp2;
     stepPostProjection();
-    if (outerTol_ > 0 && outerConverged())
+    if (outerTol_ > 0 && outerLoopDone())
       break;
   }
   // eps^{n+1} -> eps^n for the next step's d(eps)/dt, after the last projection of this one.
@@ -93,12 +93,23 @@ void Solver<Grid>::embedStokesPrecheck() const {
 }
 
 template <class Grid>
-bool Solver<Grid>::outerConverged() {
+bool Solver<Grid>::outerLoopDone() {
   double corr = 0.0;
   for (int c = 0; c < 3; ++c)
     corr = Kokkos::fmax(corr, maxAbsDiffInner(CCConst(C[c].u), CCConst(prev_[c])));
-  lastOuterCorr_ = maxOverRanks(corr);
-  return lastOuterCorr_ < outerTol_;
+  corr = maxOverRanks(corr);
+  if (std::isfinite(corr))
+    return corr < outerTol_;
+  if (!outerNonFiniteWarned_)
+    addWarning(
+        ("the velocity became NaN or infinite in outer iteration " +
+         std::to_string(lastOuterIters_) +
+         " of a step (diagnostics.set_outer_tolerance): the step ended there and did not "
+         "converge. A smaller time step or implicit advection (set_implicit_advection(True)) "
+         "may keep it finite. This message appears once per solver.")
+            .c_str());
+  outerNonFiniteWarned_ = true;
+  return true;
 }
 
 template <class Grid>
