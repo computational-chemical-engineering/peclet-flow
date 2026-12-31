@@ -101,6 +101,16 @@ runs its cut-cell flux path there. Design record: `doc/history/vof_workorders_v5
   with the dynamic angle (last call wins). Needs `set_solid(..., cutcell_pressure=True)`.
 - State λ with every dynamic-wetting result. Ablations: `s.diagnostics.set_contact_angle_pivot`
   (default `'volume'`), `set_contact_angle_smoothing` (ON), `set_contact_angle_clamp` (1°, 179°).
+- **Accuracy of the static angle.** The drop settles at an angle that differs from the one set, in degrees:
+
+  | set | 30 | 60 | 90 | 120 | 150 |
+  |---|---|---|---|---|---|
+  | flat wall (cut-cell solid), density ratio 1 | +0.7 | 0.0 | -1.2 | -3.1 | -3.8 |
+  | flat wall, density ratio 100 | 0.0 | -1.2 | -1.5 | -3.5 | -7.0 |
+  | sphere of radius 12 cells, density ratio 1 | | +4.5 | -2.7 | -6.4 | |
+
+  Flat wall: 24 cells per drop diameter; sphere: a drop with the volume of a sphere of radius 8 cells. Staggered grid, 500 to 600 steps
+  from the set angle, one resolution only, so no order of convergence. Not measured: the collocated grid, domain walls, the dynamic angle.
 - Design record: `doc/history/vof_workorders_v5.md` (V5b), `doc/history/vof_workorders_v6.md` (WO-V6, WO-V6b).
 
 ## 7. Open boundaries
