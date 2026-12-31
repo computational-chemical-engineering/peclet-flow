@@ -435,9 +435,10 @@ inline void projectCorrectVar(CCField u, CCField v, CCField w, CCConst phi, CCCo
       KOKKOS_LAMBDA(int x, int y, int z) {
         const long sx = 1, sy = e.x, sz = (long)e.x * e.y;
         const long i = (long)x + (long)y * sy + (long)z * sz;
-        u(i) -= wx * (rho0 / (0.5 * (rho(i) + rho(i - sx))) * (phi(i) - phi(i - sx)));
-        v(i) -= wy * (rho0 / (0.5 * (rho(i) + rho(i - sy))) * (phi(i) - phi(i - sy)));
-        w(i) -= wz * (rho0 / (0.5 * (rho(i) + rho(i - sz))) * (phi(i) - phi(i - sz)));
+        auto wf = [&](long s) { return rho0 / (0.5 * (rho(i) + rho(i - s))); };
+        u(i) -= wx * (wf(sx) * (phi(i) - phi(i - sx)));
+        v(i) -= wy * (wf(sy) * (phi(i) - phi(i - sy)));
+        w(i) -= wz * (wf(sz) * (phi(i) - phi(i - sz)));
       });
 }
 
@@ -453,9 +454,10 @@ inline void buildRhoCoeff(CCField cx, CCField cy, CCField cz, CCConst ox, CCCons
       KOKKOS_LAMBDA(int x, int y, int z) {
         const long sx = 1, sy = e.x, sz = (long)e.x * e.y;
         const long i = (long)x + (long)y * sy + (long)z * sz;
-        cx(i) = ox(i) * rho0 / (0.5 * (rho(i) + rho(i - sx)));
-        cy(i) = oy(i) * rho0 / (0.5 * (rho(i) + rho(i - sy)));
-        cz(i) = oz(i) * rho0 / (0.5 * (rho(i) + rho(i - sz)));
+        auto cf = [&](long s, CCConst o) { return o(i) * rho0 / (0.5 * (rho(i) + rho(i - s))); };
+        cx(i) = cf(sx, ox);
+        cy(i) = cf(sy, oy);
+        cz(i) = cf(sz, oz);
       });
 }
 
@@ -496,9 +498,12 @@ inline void buildRhoCoeffHarm(CCField cx, CCField cy, CCField cz, CCConst ox, CC
         const long sx = 1, sy = e.x, sz = (long)e.x * e.y;
         const long i = (long)x + (long)y * sy + (long)z * sz;
         // 2 a b/(a+b) written as rho0*(a+b)/(2ab) for the coefficient rho0/rho_f.
-        cx(i) = ox(i) * rho0 * (rho(i) + rho(i - sx)) / (2.0 * rho(i) * rho(i - sx));
-        cy(i) = oy(i) * rho0 * (rho(i) + rho(i - sy)) / (2.0 * rho(i) * rho(i - sy));
-        cz(i) = oz(i) * rho0 * (rho(i) + rho(i - sz)) / (2.0 * rho(i) * rho(i - sz));
+        auto cf = [&](long s, CCConst o) {
+          return o(i) * rho0 * (rho(i) + rho(i - s)) / (2.0 * rho(i) * rho(i - s));
+        };
+        cx(i) = cf(sx, ox);
+        cy(i) = cf(sy, oy);
+        cz(i) = cf(sz, oz);
       });
 }
 
@@ -550,12 +555,12 @@ inline void projectCorrectVarHarm(CCField u, CCField v, CCField w, CCConst phi, 
       KOKKOS_LAMBDA(int x, int y, int z) {
         const long sx = 1, sy = e.x, sz = (long)e.x * e.y;
         const long i = (long)x + (long)y * sy + (long)z * sz;
-        u(i) -= wx * (rho0 * (rho(i) + rho(i - sx)) / (2.0 * rho(i) * rho(i - sx)) *
-                      (phi(i) - phi(i - sx)));
-        v(i) -= wy * (rho0 * (rho(i) + rho(i - sy)) / (2.0 * rho(i) * rho(i - sy)) *
-                      (phi(i) - phi(i - sy)));
-        w(i) -= wz * (rho0 * (rho(i) + rho(i - sz)) / (2.0 * rho(i) * rho(i - sz)) *
-                      (phi(i) - phi(i - sz)));
+        auto wf = [&](long s) {
+          return rho0 * (rho(i) + rho(i - s)) / (2.0 * rho(i) * rho(i - s));
+        };
+        u(i) -= wx * (wf(sx) * (phi(i) - phi(i - sx)));
+        v(i) -= wy * (wf(sy) * (phi(i) - phi(i - sy)));
+        w(i) -= wz * (wf(sz) * (phi(i) - phi(i - sz)));
       });
 }
 
@@ -573,12 +578,13 @@ inline void divergOpenEps(CCConst u, CCConst v, CCConst w, CCConst ox, CCConst o
       KOKKOS_LAMBDA(int x, int y, int z) {
         const long sx = 1, sy = e.x, sz = (long)e.x * e.y;
         const long i = (long)x + (long)y * sy + (long)z * sz;
-        const double exp = 0.5 * (eps(i) + eps(i + sx)), exm = 0.5 * (eps(i) + eps(i - sx));
-        const double eyp = 0.5 * (eps(i) + eps(i + sy)), eym = 0.5 * (eps(i) + eps(i - sy));
-        const double ezp = 0.5 * (eps(i) + eps(i + sz)), ezm = 0.5 * (eps(i) + eps(i - sz));
-        d(i) = (ox(i + sx) * exp * u(i + sx) - ox(i) * exm * u(i)) +
-               (oy(i + sy) * eyp * v(i + sy) - oy(i) * eym * v(i)) +
-               (oz(i + sz) * ezp * w(i + sz) - oz(i) * ezm * w(i));
+        // Net open*eps_f outflow through the high and low face of axis stride s.
+        auto flux = [&](long s, CCConst o, CCConst vel) {
+          const double epsHi = 0.5 * (eps(i) + eps(i + s));
+          const double epsLo = 0.5 * (eps(i) + eps(i - s));
+          return o(i + s) * epsHi * vel(i + s) - o(i) * epsLo * vel(i);
+        };
+        d(i) = flux(sx, ox, u) + flux(sy, oy, v) + flux(sz, oz, w);
       });
 }
 
@@ -618,9 +624,12 @@ inline void buildPorousCoeffDrag(CCField cx, CCField cy, CCField cz, CCConst ox,
       KOKKOS_LAMBDA(int x, int y, int z) {
         const long sx = 1, sy = e.x, sz = (long)e.x * e.y;
         const long i = (long)x + (long)y * sy + (long)z * sz;
-        cx(i) = ox(i) * 0.5 * (eps(i) + eps(i - sx)) * idt / (idt + 0.5 * (beta(i) + beta(i - sx)));
-        cy(i) = oy(i) * 0.5 * (eps(i) + eps(i - sy)) * idt / (idt + 0.5 * (beta(i) + beta(i - sy)));
-        cz(i) = oz(i) * 0.5 * (eps(i) + eps(i - sz)) * idt / (idt + 0.5 * (beta(i) + beta(i - sz)));
+        auto cf = [&](long s, CCConst o) {
+          return o(i) * 0.5 * (eps(i) + eps(i - s)) * idt / (idt + 0.5 * (beta(i) + beta(i - s)));
+        };
+        cx(i) = cf(sx, ox);
+        cy(i) = cf(sy, oy);
+        cz(i) = cf(sz, oz);
       });
 }
 
@@ -681,9 +690,10 @@ inline void projectCorrectPorousDrag(CCField u, CCField v, CCField w, CCConst ph
       KOKKOS_LAMBDA(int x, int y, int z) {
         const long sx = 1, sy = e.x, sz = (long)e.x * e.y;
         const long i = (long)x + (long)y * sy + (long)z * sz;
-        u(i) -= wx * (idt / (idt + 0.5 * (beta(i) + beta(i - sx))) * (phi(i) - phi(i - sx)));
-        v(i) -= wy * (idt / (idt + 0.5 * (beta(i) + beta(i - sy))) * (phi(i) - phi(i - sy)));
-        w(i) -= wz * (idt / (idt + 0.5 * (beta(i) + beta(i - sz))) * (phi(i) - phi(i - sz)));
+        auto wf = [&](long s) { return idt / (idt + 0.5 * (beta(i) + beta(i - s))); };
+        u(i) -= wx * (wf(sx) * (phi(i) - phi(i - sx)));
+        v(i) -= wy * (wf(sy) * (phi(i) - phi(i - sy)));
+        w(i) -= wz * (wf(sz) * (phi(i) - phi(i - sz)));
       });
 }
 
