@@ -267,6 +267,7 @@ inline void cutcellSmoothColorFace(CCField phi, CCConst b, OpV AC, OpV AFX, OpV 
 }
 // Box-restricted red/black sweep for the distributed overlap smoother: one colour over [rlo,rhi)
 // skipping [slo,shi), the field read across the rank-local periodic axes of `wrapMask` (ccBoxPass).
+// WARNING: g defaults to 1; with wrapMask != 0 on a g=2 level the caller must pass g = 2.
 template <class OpV>
 inline void cutcellSmoothColorBoxFace(CCField phi, CCConst b, OpV AC, OpV AFX, OpV AFY, OpV AFZ,
                                       C3 e, C3 og, int color, C3 rlo, C3 rhi, C3 slo, C3 shi,
@@ -293,6 +294,7 @@ inline void applyCutcellOpFace(CCField y, CCConst x, OpV AC, OpV AFX, OpV AFY, O
 }
 // Box-restricted matvec for the distributed overlap: rows in [rlo,rhi) skipping [slo,shi), x read
 // across the rank-local periodic axes of `wrapMask` (ccBoxPass). Reads x, writes y (no aliasing).
+// WARNING: g defaults to 1; with wrapMask != 0 on a g=2 level the caller must pass g = 2.
 template <class OpV>
 inline void applyCutcellOpBoxFace(CCField y, CCConst x, OpV AC, OpV AFX, OpV AFY, OpV AFZ, C3 e,
                                   C3 rlo, C3 rhi, C3 slo, C3 shi, int wrapMask = 0, int g = 1) {
@@ -368,6 +370,7 @@ inline void applyCutcellOpExact(CCField y, CCConst x, CCConst ox, CCConst oy, CC
 
 // Box-restricted sibling of applyCutcellOpExact, for the distributed overlap matvec: the launch of
 // applyCutcellOpBoxFace (ccBoxPass); it reads x and the openness, writes y, no aliasing.
+// WARNING: g defaults to 1; with wrapMask != 0 on a g=2 level the caller must pass g = 2.
 inline void applyCutcellOpExactBox(CCField y, CCConst x, CCConst ox, CCConst oy, CCConst oz, C3 e,
                                    C3 rlo, C3 rhi, C3 slo, C3 shi, double gfx, double gfy,
                                    double gfz, int wrapMask = 0, int g = 1) {
