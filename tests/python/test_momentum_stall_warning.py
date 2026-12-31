@@ -9,7 +9,8 @@ returned with a residual larger than the right-hand side, and nothing said so.
    raise the residual and the solve stops above its tolerance. step() warns once (RuntimeWarning), and
    diagnostics.num_momentum_stalled_solves counts each such solve.
 2. The message names the solve that stopped and its own residual, not the largest of the step: the first
-   component uses up its V-cycles at a larger residual, the second one stops short.
+   component uses up its V-cycles at a larger residual (a warning of its own, in the same step), the second
+   one stops short.
 3. No warning and no count where the solve is good: the same case with two and three levels at a moderate
    time step, the default solver, and a hydrostatic column at a tolerance of 1e-16 (its right-hand side is
    round-off, and the guard ends every solve), in a periodic box and between walls, on both grids.
@@ -48,7 +49,12 @@ def march(s, steps):
         warnings.simplefilter("always")
         for _ in range(steps):
             s.step()
-    return [w for w in seen if issubclass(w.category, RuntimeWarning) and "momentum solve" in str(w.message)]
+    return [w for w in seen if issubclass(w.category, RuntimeWarning) and stalled(w)]
+
+
+def stalled(w):
+    """The line of a warning about a solve that stopped short; one at its cap may stand before it."""
+    return next((line for line in str(w.message).splitlines() if "no longer decreased" in line), "")
 
 
 def sphere(n, dt, levels=None, cls=pf.Solver):
@@ -97,7 +103,7 @@ def two_components(force, start):
     for c, u in enumerate(start):
         s.set_velocity(c, F(np.full((32, 32, 32), u)))
     seen = march(s, 1)
-    return str(seen[0].message) if seen else "", s.diagnostics.last_momentum_residual()
+    return stalled(seen[0]) if seen else "", s.diagnostics.last_momentum_residual()
 
 
 def main():
