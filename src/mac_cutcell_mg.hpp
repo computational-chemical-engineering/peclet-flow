@@ -8,9 +8,9 @@
 /// Gauss-Seidel smoothing + average restriction + trilinear prolongation + constant-null-space
 /// (mean) removal, and an MG-PCG outer driver (CG preconditioned by one symmetric V-cycle).
 /// Operator stored single-precision (mreal=float) + double iterate, exactly as CUDA. Reuses
-/// buildCutcellOp / cutcellSmoothColor / applyCutcellOp (mac_pressure). Not yet ported (noted for
-/// later): Galerkin coarse op, Chebyshev smoother, semi-coarsening, domain-BC MG, MPI. Runs on any
-/// Kokkos backend.
+/// the operator kernels of mac_pressure_operator.hpp (build, smoother, matvec). Not yet ported
+/// (noted for later): Galerkin coarse op, Chebyshev smoother, semi-coarsening, domain-BC MG, MPI.
+/// Runs on any Kokkos backend.
 #ifndef PECLET_FLOW_MAC_CUTCELL_MG_HPP
 #define PECLET_FLOW_MAC_CUTCELL_MG_HPP
 
@@ -256,7 +256,7 @@ inline void residualCutcellBox(CCField r, CCConst x, CCConst b, FPC AC, FPC AW, 
       });
 }
 
-// Face-form siblings of residualCutcell / residualCutcellBox (A2, see mac_pressure.hpp).
+// Face-form siblings of residualCutcell / residualCutcellBox (A2, see mac_pressure_operator.hpp).
 inline void residualCutcellFace(CCField r, CCConst x, CCConst b, FPC AC, FPC AFX, FPC AFY, FPC AFZ,
                                 C3 e, int g) {
   ccFor3(
@@ -1126,7 +1126,8 @@ class CutcellMG {
     int g = 1;
     bool caOk = false;  // width-2 topology built and every rank's block extent >= 4
     CCField x, rhs, res, ox, oy, oz;
-    // A2 face form (mac_pressure.hpp): the diagonal + one coefficient per face, full extent.
+    // A2 face form (mac_pressure_operator.hpp): the diagonal + one coefficient per face, full
+    // extent.
     FPV AC, AFX, AFY, AFZ;
     // H-1 (doc/vof_projection_cost_design.md §8, host single rank only): the count of inner FLUID
     // cells (AC > 1e-30f, the reductions' predicate) and whether that is every inner cell, set by

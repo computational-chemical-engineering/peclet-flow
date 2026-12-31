@@ -183,8 +183,8 @@ inline void ccInnerPass(const char* name, C3 e, int g, Colors colors, Cell cell)
 // 8.8e-15 (u, relative) in 50 steps; host builds do not contract and were bitwise either way
 // (doc/vof_step_performance_design.md §4.2 note, WO-3). AC is built by the identical expression.
 // 32 instead of 56 bytes of operator per cell (double), and three arrays per level instead of six.
-// The seven-band kernels above stay for the scalar-transport smoother and the standalone kernel
-// tests.
+// The seven-band kernels (buildCutcellOp above, cutcellSmoothColor and applyCutcellOp below) stay
+// for the scalar transport (smoother and matvec) and the standalone kernel tests.
 //
 // AFX/AFY/AFZ are written over the FULL extent [0, ext) -- every index a band consumer ever reads,
 // including the i+sx of the last ring cell of a communication-avoiding (g=2) level -- from the

@@ -424,8 +424,8 @@ inline double ibmRbgsStencilColorDu(CCField x, CCConst b, MC AC, MC AW, MC AE, M
 
 // Box-restricted variant for the distributed overlap smoother: sweeps [rlo,rhi) only, skipping
 // [slo,shi) (pass slo==shi to skip nothing). Interior-then-shell split of one colour's sweep is
-// bit-identical to the full sweep — a colour's cells never read same-colour cells (see
-// cutcellSmoothColorBoxFace in mac_pressure.hpp).
+// bit-identical to the full sweep — a colour's cells never read same-colour cells (see ccBoxPass
+// in mac_pressure_operator.hpp).
 template <class MC>
 inline void ibmRbgsStencilColorBox(CCField x, CCConst b, MC AC, MC AW, MC AE, MC AS, MC AN, MC AB,
                                    MC AT, CCConst solidmask, C3 ext, C3 og, int color, C3 rlo,
