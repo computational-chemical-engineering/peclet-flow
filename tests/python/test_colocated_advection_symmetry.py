@@ -7,8 +7,8 @@ Three mistakes broke it.
   took it for a gradient. The flow past a cylinder varied along the cylinder (up to 0.3 of the largest velocity).
 - With variable density and implicit advection (always on with walls) the upwind part of the operator carried the
   density of the face below the cell, the explicit part that of the cell.
-- The outlet at a high face still corrected its closed faces: behind a cylinder across the outlet they counted as
-  reversed flow (48 of 144), and a run without the backflow term printed the warning for it. The velocity was right.
+- The closed faces of an outlet counted as reversed flow: 48 of 144 behind a cylinder across it, at the high side of the
+  box and at the low side, and a run without the backflow term printed the warning for it. Now 0 at both.
 
 The ghost scheme (default in a periodic box) also needs the uncorrected closed faces for continuity: the solve assumes
 the flux of a face between a fluid and a solid cell; past an off-centre sphere the divergence was 0.48, now 1.5e-4.
