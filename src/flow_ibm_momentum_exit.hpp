@@ -87,20 +87,26 @@ void Solver<Grid>::checkMomentumCap(int c) {
   if (momentumCapWarned_ || !(momentumExitRatio_ > kWarnAbove))
     return;
   momentumCapWarned_ = true;
+  const char* solver = "gauss_seidel";
+  const char* advice =
+      "A smaller time step, more iterations (diagnostics.set_velocity_solver_params) or the "
+      "velocity multigrid (set_velocity_multigrid)";
+  if (velocityMultigridActive()) {
+    solver = "multigrid";
+    advice = "A smaller time step or more cycles (set_velocity_multigrid(True, vcycles=...))";
+  } else if (velocityChebyshevActive()) {  // its number of iterations is fixed
+    solver = "chebyshev";
+    advice = "A smaller time step or the velocity multigrid (set_velocity_multigrid)";
+  }
   char msg[800];
   std::snprintf(
       msg, sizeof msg,
       "a momentum solve (velocity component %d, solver '%s') used up its iterations at "
       "max|r|/max|b| = %.3g where %.1e was asked. A steady state is not spoiled by this, but the "
-      "velocity of this step is off by about half of that ratio. A smaller time step, more "
-      "iterations (diagnostics.set_velocity_solver_params) or the velocity multigrid help. This "
+      "velocity of this step is off by about half of that ratio. %s help. This "
       "message appears once per solver, above 1e-2; diagnostics.num_momentum_capped_solves counts "
       "all such solves.",
-      c,
-      velocityMultigridActive()   ? "multigrid"
-      : velocityChebyshevActive() ? "chebyshev"
-                                  : "gauss_seidel",
-      momentumExitRatio_, velocityResidualTolerance());
+      c, solver, momentumExitRatio_, velocityResidualTolerance(), advice);
   addWarning(msg);
 }
 

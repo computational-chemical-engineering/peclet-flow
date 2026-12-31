@@ -6,7 +6,8 @@ one with max|r|/max|b| above 1e-2 warns, once per solver. diagnostics.last_momen
 solve left it at -1 there. A sphere in a periodic box, on both grids:
 
 1. at a cap that is too small every solve counts, the residual is above the tolerance, and one warning comes if it is
-   above 1e-2 in one of the steps, none if it is not;
+   above 1e-2 in one of the steps, none if it is not; it advises more sweeps to 'gauss_seidel' only,
+   more cycles to the multigrid;
 2. at a cap that is large enough none counts, and the residual is below the tolerance;
 3. the Chebyshev solve, whose interval is empty in an all-solid box, runs the red-black sweeps there (it called
    itself without end), and always with implicit advection: on upwind rows it diverged, also with an interval
@@ -68,6 +69,8 @@ def capped(cls, name, dt, cap, expected):
     texts = [str(w.message) for w in seen if "used up its iterations" in str(w.message)]
     ok = n == expected and (q > TOL if expected else 0.0 <= q <= TOL)
     ok = ok and len(texts) == len(seen) == int(expected > 0 and max(ratios) > 1e-2)
+    advice = {"multigrid": "vcycles=", "chebyshev": "or the velocity multigrid"}.get(name, "set_velocity_solver_params")
+    ok = ok and all(advice in t and (name == "gauss_seidel") == ("set_velocity_solver_params" in t) for t in texts)
     check(f"{cls.__name__}, {name}, dt {dt:g}, cap {cap}", ok,
           f"{n} of 6 solves counted, residuals {ratios[0]:.1e} {ratios[1]:.1e}, {len(seen)} warnings")
 
