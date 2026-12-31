@@ -22,7 +22,10 @@ a swapped pair is caught). Checked:
      distinct values over the run);
   2. u, v, w, p, C of the two runs are byte-identical after 8 steps;
   3. dt_max binds: step_adaptive(..., dt_max=d) with d below both limits returns d exactly;
-  4. refusals: without enable_vof(), and with a non-positive target, it raises RuntimeError.
+  4. max_growth: with a dt far below the limits the ratio of successive dt is the factor, also after a
+     set_dt; the first step without a dt is not limited; a factor that never binds, and None, change no bit;
+  5. refusals: without enable_vof(), and with a non-positive target, it raises RuntimeError; max_growth of 1,
+     inf or NaN raises ValueError.
 
 Run:  OMP_NUM_THREADS=4 OMP_PROC_BIND=false PYTHONPATH=<build> python tests/python/test_step_adaptive.py
 Exit 0 pass, 1 fail, 77 skipped (no module).
@@ -57,6 +60,32 @@ def build(pf):
 def state(s):
     return [np.ascontiguousarray(a).tobytes()
             for a in (s.get_u(), s.get_v(), s.get_w(), s.get_p(), s.get_vof())]
+
+
+def growth(pf, fails):
+    a, b, c = build(pf), build(pf), build(pf)
+    for n in range(3):
+        got = (a.step_adaptive(CFL, CAP), b.step_adaptive(CFL, CAP, max_growth=None),
+               c.step_adaptive(CFL, CAP, max_growth=1e6))
+        if len(set(got)) != 1:
+            fails.append(f"step {n}: dt without a limit, with None, with a factor of 1e6: {got}")
+    if not state(a) == state(b) == state(c):
+        fails.append("a max_growth that does not bind changed a field")
+    free = got[0]
+    for start in (free / 50, free / 90):
+        a.set_dt(start)
+        dts = [start] + [a.step_adaptive(CFL, CAP, max_growth=1.2) for _ in range(3)]
+        if any(y != 1.2 * x for x, y in zip(dts, dts[1:])) or a.dt != dts[-1]:
+            fails.append(f"max_growth=1.2 after set_dt({start:.3e}): dt {dts}")
+    a.set_dt(100 * free)
+    if a.step_adaptive(CFL, CAP, max_growth=1.2) >= 2 * free:
+        fails.append("max_growth lifted the limit of the Courant number")
+    for bad in (1.0, 0.5, np.inf, np.nan):
+        try:
+            a.step_adaptive(CFL, CAP, max_growth=bad)
+            fails.append(f"max_growth = {bad} did not raise")
+        except ValueError:
+            pass
 
 
 def main():
@@ -101,13 +130,14 @@ def main():
         except RuntimeError:
             pass
 
+    growth(pf, fails)
     print(f"dts = {[f'{d:.6e}' for d in dts]}")
     if fails:
         for f in fails:
             print("FAIL:", f)
         return 1
     print(f"PASS: step_adaptive == hand loop bitwise over {STEPS} steps "
-          f"({len(set(dts))} distinct dt), dt_max binds, refusals raise")
+          f"({len(set(dts))} distinct dt), dt_max and max_growth bind, refusals raise")
     return 0
 
 

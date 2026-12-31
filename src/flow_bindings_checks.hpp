@@ -51,6 +51,10 @@ inline void fraction(const char* who, const std::string& name, double v) {
   require(std::isfinite(v) && v >= 0.0 && v <= 1.0, who, name,
           "finite and in [0, 1] (dimensionless)", v);
 }
+/// A factor by which a quantity may grow: finite and above 1.
+inline void growthFactor(const char* who, const std::string& name, double v) {
+  require(std::isfinite(v) && v > 1.0, who, name, "finite and > 1 (dimensionless)", v);
+}
 /// A count (cells, levels, iterations): an integer >= `lo`.
 inline void count(const char* who, const std::string& name, std::int64_t v, std::int64_t lo) {
   require(v >= lo, who, name, "an integer >= " + std::to_string(lo), static_cast<double>(v));

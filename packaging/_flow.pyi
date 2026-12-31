@@ -1275,13 +1275,15 @@ class Solver:
         ATOMIC across the explicit two-phase stability caps: the two Courant limits of the colour advection (vof_step_limits()) and the Brackbill capillary limit are evaluated at the HEAD of the call, so a rejected dt leaves every field bitwise as it was and a retry at a smaller dt is exact. (Before 2026-09-04 the momentum half had already advanced by the rejected dt, so catch-and-halve desynchronised colour and momentum.) The WY pre-check reads the field the call starts from; where the projection itself accelerates the field inside the step, use step_adaptive().
         """
 
-    def step_adaptive(self, cfl_target: float = 0.4, capillary_cfl: float = 0.4, dt_max: float = float('inf')) -> float:
+    def step_adaptive(self, cfl_target: float = 0.4, capillary_cfl: float = 0.4, dt_max: float = float('inf'), max_growth: float | None = None) -> float:
         """
         One step at a dt re-picked from the CURRENT state; returns the dt used.
 
         dt = min(cfl_target * cfl_dt, 0.95 * cfl_sum_dt, capillary_cfl * capillary_dt, dt_max) with the limits of vof_step_limits() at the call, then set_dt(dt) + step(). The second term never binds at the defaults. Needs enable_vof().
 
         WHY: the limits are INSTANTANEOUS. Re-picking every ten steps is safe for a free bubble or a falling film and is NOT safe in a packing -- a throat jet can grow max|uf| by more than 50 %% inside ten steps (measured, examples/bubble-through-packing) and the Courant limits are a hard throw; and capillary_dt itself reads the density field, so a value taken before the closures have run can be 7x too large (measured, examples/pore-scale-imbibition). At the defaults this is bitwise the `dt = 0.4*min(L['cfl_dt'], L['capillary_dt']); s.set_dt(dt); s.step()` loop the gallery drivers write by hand (IEEE multiplication is monotone, so f*min(a,b) == min(f*a,f*b)). set_dt/step semantics are unchanged. cfl_target and capillary_cfl are dimensionless; dt_max and the returned dt are in the caller's time units.
+
+        max_growth (> 1; None = no limit): dt is at most this factor times the dt in force before the call, that of the last set_dt() or step. The first step without one is not limited. Use max_growth=1.2 for VoF at a large density ratio in a packing: a time step that grows faster can let short peaks of the gas velocity in nearly closed gaps grow without bound. It stops the growth of the peaks, not the peaks.
         """
 
     def set_velocity(self, c: int, array: Annotated[NDArray[numpy.float64], dict(order='F')]) -> None:
@@ -3116,13 +3118,15 @@ class SolverColocated:
         ATOMIC across the explicit two-phase stability caps: the two Courant limits of the colour advection (vof_step_limits()) and the Brackbill capillary limit are evaluated at the HEAD of the call, so a rejected dt leaves every field bitwise as it was and a retry at a smaller dt is exact. (Before 2026-09-04 the momentum half had already advanced by the rejected dt, so catch-and-halve desynchronised colour and momentum.) The WY pre-check reads the field the call starts from; where the projection itself accelerates the field inside the step, use step_adaptive().
         """
 
-    def step_adaptive(self, cfl_target: float = 0.4, capillary_cfl: float = 0.4, dt_max: float = float('inf')) -> float:
+    def step_adaptive(self, cfl_target: float = 0.4, capillary_cfl: float = 0.4, dt_max: float = float('inf'), max_growth: float | None = None) -> float:
         """
         One step at a dt re-picked from the CURRENT state; returns the dt used.
 
         dt = min(cfl_target * cfl_dt, 0.95 * cfl_sum_dt, capillary_cfl * capillary_dt, dt_max) with the limits of vof_step_limits() at the call, then set_dt(dt) + step(). The second term never binds at the defaults. Needs enable_vof().
 
         WHY: the limits are INSTANTANEOUS. Re-picking every ten steps is safe for a free bubble or a falling film and is NOT safe in a packing -- a throat jet can grow max|uf| by more than 50 %% inside ten steps (measured, examples/bubble-through-packing) and the Courant limits are a hard throw; and capillary_dt itself reads the density field, so a value taken before the closures have run can be 7x too large (measured, examples/pore-scale-imbibition). At the defaults this is bitwise the `dt = 0.4*min(L['cfl_dt'], L['capillary_dt']); s.set_dt(dt); s.step()` loop the gallery drivers write by hand (IEEE multiplication is monotone, so f*min(a,b) == min(f*a,f*b)). set_dt/step semantics are unchanged. cfl_target and capillary_cfl are dimensionless; dt_max and the returned dt are in the caller's time units.
+
+        max_growth (> 1; None = no limit): dt is at most this factor times the dt in force before the call, that of the last set_dt() or step. The first step without one is not limited. Use max_growth=1.2 for VoF at a large density ratio in a packing: a time step that grows faster can let short peaks of the gas velocity in nearly closed gaps grow without bound. It stops the growth of the peaks, not the peaks.
         """
 
     def set_velocity(self, c: int, array: Annotated[NDArray[numpy.float64], dict(order='F')]) -> None:

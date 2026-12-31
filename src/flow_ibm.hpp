@@ -4307,8 +4307,12 @@ class Solver {
   // (rising-bubble, bubble-through-packing, trickle-flow-packing) do in Python -- and bitwise so,
   // because IEEE multiplication is monotone, hence `f*min(a,b) == min(f*a,f*b)`.
   //
+  // maxGrowth: dt is at most this factor times the dt in force before the call (the last set_dt or
+  // stepAdaptive), if there is one. Infinite = no such limit.
+  //
   // `set_dt` / `step()` semantics are untouched: this is a wrapper, not a mode.
-  double stepAdaptive(double cflTarget, double capillaryCflTarget, double dtMax);
+  double stepAdaptive(double cflTarget, double capillaryCflTarget, double dtMax,
+                      double maxGrowth = std::numeric_limits<double>::infinity());
 
 
   // ISSUES sweep item 1: the two explicit two-phase stability caps, evaluated at the head of

@@ -472,13 +472,17 @@ inline void bindSolverStepping(C& cls) {
       "accelerates the field inside the step, use step_adaptive().");
   cls.def(
       "step_adaptive",
-      [](S& s, double cfl, double capCfl, double dtMax) {
-        const double dt = s.stepAdaptive(cfl, capCfl, dtMax);
+      [](S& s, double cfl, double capCfl, double dtMax, std::optional<double> maxGrowth) {
+        if (maxGrowth)
+          chk::growthFactor("step_adaptive", "max_growth", *maxGrowth);
+        const double dt = s.stepAdaptive(
+            cfl, capCfl, dtMax, maxGrowth.value_or(std::numeric_limits<double>::infinity()));
         raise_solver_warning<Grid>(s);
         return dt;
       },
       nb::arg("cfl_target") = 0.4, nb::arg("capillary_cfl") = 0.4,
       nb::arg("dt_max") = std::numeric_limits<double>::infinity(),
+      nb::arg("max_growth") = nb::none(),
       "One step at a dt re-picked from the CURRENT state; returns the dt used.\n\n"
       "dt = min(cfl_target * cfl_dt, 0.95 * cfl_sum_dt, capillary_cfl * capillary_dt, dt_max) with "
       "the limits of vof_step_limits() at the call, then set_dt(dt) + step(). The second term "
@@ -492,7 +496,12 @@ inline void bindSolverStepping(C& cls) {
       "s.set_dt(dt); s.step()` loop the gallery drivers write by hand (IEEE multiplication is "
       "monotone, so f*min(a,b) == min(f*a,f*b)). set_dt/step semantics are unchanged. cfl_target "
       "and capillary_cfl are dimensionless; dt_max and the returned dt are in the caller's time "
-      "units.");
+      "units.\n\n"
+      "max_growth (> 1; None = no limit): dt is at most this factor times the dt in force before "
+      "the call, that of the last set_dt() or step. The first step without one is not limited. Use "
+      "max_growth=1.2 for VoF at a large density ratio in a packing: a time step that grows faster "
+      "can let short peaks of the gas velocity in nearly closed gaps grow without bound. It stops "
+      "the growth of the peaks, not the peaks.");
 }
 
 /// `Solver` (and its collocated twin): velocity and field access.

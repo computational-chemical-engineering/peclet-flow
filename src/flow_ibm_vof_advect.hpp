@@ -187,13 +187,16 @@ void Solver<Grid>::phaseDensityRange(double& rlo, double& rhi) {
 }
 
 template <class Grid>
-double Solver<Grid>::stepAdaptive(double cflTarget, double capillaryCflTarget, double dtMax) {
+double Solver<Grid>::stepAdaptive(double cflTarget, double capillaryCflTarget, double dtMax,
+                                  double maxGrowth) {
   if (!vofEnabled_)
     throw std::runtime_error(
         "step_adaptive: needs enable_vof() (it picks dt from the two "
         "explicit two-phase limits vof_step_limits() reports)");
   if (!(cflTarget > 0.0) || !(capillaryCflTarget > 0.0) || !(dtMax > 0.0))
     throw std::runtime_error("step_adaptive: cfl_target, capillary_cfl and dt_max must be > 0");
+  if (!(maxGrowth > 1.0))
+    throw std::invalid_argument("step_adaptive: max_growth must be > 1");
   const bool first = !dtSet_;  // the setDt below then pins the unit of the boundary velocities
   const VofStepLimits L = vofStepLimits();
   double dt = cflTarget * L.cflDt;
@@ -206,6 +209,8 @@ double Solver<Grid>::stepAdaptive(double cflTarget, double capillaryCflTarget, d
     dt = kVofSumDtMargin * L.cflSumDt;
   if (dtMax < dt)
     dt = dtMax;
+  if (!first && maxGrowth * dtPhys_ < dt)
+    dt = maxGrowth * dtPhys_;
   if (!(dt > 0.0) || !std::isfinite(dt))
     throw std::runtime_error("step_adaptive: no finite dt (cfl_dt = " + std::to_string(L.cflDt) +
                              ", capillary_dt = " + std::to_string(L.capillaryDt) +
