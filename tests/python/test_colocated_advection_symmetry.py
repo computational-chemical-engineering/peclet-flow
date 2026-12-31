@@ -1,17 +1,21 @@
 #!/usr/bin/env python
 """Momentum advection on the collocated grid: the mirror image of a flow gives the mirror image of the result.
 
-Two mistakes broke it.
+Three mistakes broke it.
 - Advection reads the projected face velocity, closed faces included. Such a face is not in the pressure operator,
   and the pressure increment of a cell with closed faces only is whatever the solve left there; the projection
   took it for a gradient. The flow past a cylinder varied along the cylinder (up to 0.3 of the largest velocity).
 - With variable density and implicit advection (always on with walls) the upwind part of the operator carried the
   density of the face below the cell, the explicit part that of the cell.
+- The outlet at a high face still corrected its closed faces: behind a cylinder across the outlet they counted as
+  reversed flow (48 of 144), and a run without the backflow term printed the warning for it. The velocity was right.
 
 Run: OMP_NUM_THREADS=2 PYTHONPATH=<build> [mpirun -np 2] python tests/python/test_colocated_advection_symmetry.py
 Exit 0 pass, 1 fail, 77 skipped (no module).
 """
+import os
 import sys
+import tempfile
 import warnings
 
 import numpy as np
@@ -110,6 +114,48 @@ def drop(mirror, split, walls=True, implicit=False):
     return c.run(5)
 
 
+def standard_error(call):
+    """What the solver itself writes to standard error (the reversed-flow warning) during call()."""
+    sys.stderr.flush()
+    kept = os.dup(2)
+    with tempfile.TemporaryFile() as f:
+        os.dup2(f.fileno(), 2)
+        try:
+            call()
+        finally:
+            os.dup2(kept, 2)
+            os.close(kept)
+        f.seek(0)
+        return f.read().decode()
+
+
+def outlet(high, split):
+    """A cylinder across the outlet: velocity, reversed faces of the outlet, reversed-flow warnings on any rank."""
+    c = Case((12, 12, 12), False, split, 0.5, 0.1)
+    s = c.solver
+    s.set_advection(True)
+    s.set_domain_bc("-x" if high else "+x", "inflow", (1.0 if high else -1.0, 0.0, 0.0))
+    s.set_domain_bc("+x" if high else "-x", "outflow")
+    s.set_backflow_stabilization(0.0)
+    s.set_solid(c.local(np.hypot((c.x if high else 12 - c.x) - 10.7, c.y - 5.6) - 2.6), cutcell_pressure=True)
+    flow = []
+    said = "reversed flow" in standard_error(lambda: flow.append(c.run(6)))
+    if split:
+        said = COMM.allreduce(said, op=MPI.LOR)
+    u = flow[0]
+    if not high:
+        u = u[:, ::-1] * np.array([-1.0, 1.0, 1.0])[:, None, None, None]
+    return u, s.diagnostics.outflow_backflow()["reversed_faces"], said
+
+
+def outlet_pair():
+    (u, *seen), (mirrored, *seen_mirrored) = (outlet(high, RANKS > 1) for high in (True, False))
+    differs = np.abs(u - mirrored).max() / np.abs(u).max()
+    return (differs < 1e-8 and seen == seen_mirrored == [0, False],
+            f"cylinder across the outlet, high and low side: mirror image {differs:.1e}, (reversed faces, warning) "
+            f"{seen}, {seen_mirrored}")
+
+
 CASES = [
     ("cylinder between walls", cylinder, {}),
     ("cylinder, periodic, gauge-exact scheme", cylinder, {"walls": False, "scheme": "gauge-exact"}),
@@ -120,9 +166,15 @@ CASES = [
 ]
 
 
+def report(ok, text):
+    if not COMM or COMM.rank == 0:
+        print(f"  {'ok  ' if ok else 'FAIL'} {text}", flush=True)
+    return not ok
+
+
 def main():
     warnings.simplefilter("ignore")
-    failed = 0
+    failed = report(*outlet_pair())
     for name, flow, options in CASES:
         u, mirrored = (flow(mirror, False, **options) for mirror in (False, True))
         size = np.abs(u).max()
@@ -130,10 +182,7 @@ def main():
         if RANKS > 1:
             worst[f"{RANKS} ranks against one"] = np.abs(flow(False, True, **options) - u).max() / size
         ok = max(worst.values()) < 1e-8
-        failed += not ok
-        if not COMM or COMM.rank == 0:
-            print(f"  {'ok  ' if ok else 'FAIL'} {name}: "
-                  + ", ".join(f"{k} {v:.1e}" for k, v in worst.items()), flush=True)
+        failed += report(ok, f"{name}: " + ", ".join(f"{k} {v:.1e}" for k, v in worst.items()))
     if not COMM or COMM.rank == 0:
         print("PASS" if not failed else f"FAIL: {failed}")
     return 1 if failed else 0

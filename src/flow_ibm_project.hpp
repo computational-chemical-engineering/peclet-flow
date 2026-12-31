@@ -2013,6 +2013,8 @@ void Solver<Grid>::projectCorrectFaceFieldOutflow() {
                       // (phi=0 there)
     B3 e{e_.x, e_.y, e_.z};
     CCField fa[3] = {uf_, vf_, wf_};
+    const bool gp = ghostProjection_;  // the operator's openness, as in projectCorrectFaceField
+    const CCField open[3] = {gp ? oxb_ : ox_, gp ? oyb_ : oy_, gp ? ozb_ : oz_};
     // WO-R2 item 1: same rule as the staggered path below — with the operator's outflow row
     // carrying rho0/rho_f (setOutflowCoefficient) the consistent correction carries it too.
     const bool var = varRho_ && !porous_ && outflowRhoCorr_;
@@ -2021,7 +2023,7 @@ void Solver<Grid>::projectCorrectFaceFieldOutflow() {
         if (var)
           bcCorrectOutflowVar(fa[a], phi_, rhoField_, rho_, e, G, a, rhoFaceHarmonic_, u_.w[a]);
         else
-          bcCorrectOutflow(fa[a], phi_, e, G, a, u_.w[a]);
+          bcCorrectOutflow(fa[a], phi_, e, G, a, u_.w[a], open[a]);
       }
   }
 }

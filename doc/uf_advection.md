@@ -118,7 +118,8 @@ operator: its value is the cell→face average of `u*`, one half of the fluid ve
 the pressure increment across it as on any other face, but the increment of a cell with closed faces only is whatever
 the solve left there (gauge-exact scheme), or 0 (ghost scheme), not a pressure. Flow past a cylinder with inflow and
 outflow then varied along the cylinder by 0.3 of the largest velocity in the first steps and 0.01 later. The
-correction now skips the faces the operator does not hold (`projectCorrectOpen`). Under the ghost scheme the
+correction now skips the faces the operator does not hold (`projectCorrectOpen`; at a high-side outflow plane
+`bcCorrectOutflow`, where only the backflow census saw the difference). Under the ghost scheme the
 explicit sliver faces then also keep the flux the solve assumed: in a random bed the divergence after the first step
 falls from 3.5e-3 to 2.1e-7. Zero velocity on closed faces was not taken: it is another scheme, and changes steady flows.
 Test: `colocated_advection_symmetry`.

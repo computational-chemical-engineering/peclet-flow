@@ -345,19 +345,25 @@ inline void bcZeroPressureGhost(BField phi, B3 ext, int g, int a, int s) {
 // PHASE 2 (doc/anisotropic_metric.md §3): `wa` is the per-axis pressure weight w_a = 1/h_a'^2 of
 // the face's own axis, applied OUTSIDE the existing expression exactly as in the interior
 // kernels (projectCorrect and friends) this face continues. 1.0 on the isotropic path (exact).
-inline void bcCorrectOutflow(BField f, BField phi, B3 ext, int g, int a, double wa = 1.0) {
+//
+// `open`: the openness of the faces; a closed one (0) is not corrected, as in projectCorrectOpen.
+// Without it every face is corrected.
+inline void bcCorrectOutflow(BField f, BField phi, B3 ext, int g, int a, double wa = 1.0,
+                             BField open = BField()) {
   BExec space;
   int dims[3];
   long strides[3];
   bcdetail::axisDims(ext, dims, strides);
   const int b = (a + 1) % 3, c = (a + 2) % 3;
   const long sa = strides[a], sb = strides[b], sc = strides[c];
+  const bool all = open.extent(0) == 0;
   using MD = MDRange2<BExec>;
   Kokkos::parallel_for(
       "peclet::flow::bc_correct_outflow", MD(space, {0, 0}, {dims[b], dims[c]}),
       KOKKOS_LAMBDA(int p0, int p1) {
         const long bf = (long)p0 * sb + (long)p1 * sc + (long)(dims[a] - g) * sa;
-        f(bf) -= wa * (phi(bf) - phi(bf - sa));
+        if (all || open(bf) > 0.0)
+          f(bf) -= wa * (phi(bf) - phi(bf - sa));
       });
 }
 
