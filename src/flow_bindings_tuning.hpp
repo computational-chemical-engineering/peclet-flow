@@ -624,8 +624,8 @@ inline void bindDiagnosticsPressure(C& cls) {
       "steady constraint on a 7-point matrix. Collocated: the same closures/matrix on the "
       "face-averaged field, plus a directional (one-sided 2nd-order) cell gradient for the "
       "-grad(P) predictor and cell correction; requires face_interp 0. v1: single-rank, "
-      "periodic + IBM, stationary walls; incompatible with "
-      "porous/variable-rho/domain-BC/Chebyshev.");
+      "periodic + IBM, stationary walls (a moving scene instance raises ValueError, in either "
+      "order); incompatible with porous/variable-rho/domain-BC/Chebyshev.");
   cls.def(
       "pressure_mg_level_ratios", [](D& diag) { return diag.s->pressureMgLevelRatios(); },
       "The pressure multigrid's per-level coarsening ratio, one (rx, ry, rz) per level "

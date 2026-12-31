@@ -394,8 +394,9 @@ Any explicit `set_collocated_scheme` / `diagnostics.set_face_interp` / `set_ghos
   overlay), `"gauge-exact"` (converges, carries an attractor family), `"plain"` (first order, legacy),
   `"embed"` (the Basilisk embed.h port — the accuracy-ceiling candidate; Stokes flow only,
   `step()` raises with advection on). Internals: ref §7.
-- **Moving bodies are refused** (`refuseCollocatedMotion`, ValueError in `set_instance_motion` and `set_scene`): the
-  collocated operators have no wall velocity, and the flow near a moving body was wrong with every scheme.
+- **Moving bodies are refused** (`refuseUnsupportedMotion`, ValueError in `set_instance_motion` and `set_scene`): the
+  collocated operators have no wall velocity, and the flow near a moving body was wrong with every scheme. The same for
+  `Solver` with `diagnostics.set_ghost_projection(True)`, in either order.
 - **A scalar without `cutcell=True` beside a solid is refused with the ghost projection** (`ghostScalarPrecheck`, ValueError in
   `step()` and `advance_scalars()` unless the fluid is at rest): its flux lacks the closure terms, and a uniform 1 became 0.70 to 1.24.
 - **The face velocities of the ghost projection carry nothing after a change of scheme** (`refuseGhostFaceField`, `ghostFaceField_`):

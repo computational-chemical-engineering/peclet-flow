@@ -16,8 +16,8 @@ A sphere moves with U along -z in a closed box of 24^3 cells (Stokes, 20 steps):
   has the mirrored traction, 1e-8 (the low and the high face take different paths in the code).
 
 The collocated solver refuses a moving body with every scheme, on every rank, before it changes anything: next to one
-the velocity was off by 0.4 to more than 1e4 times the speed of the body, with and without domain walls. A body at rest
-is accepted.
+the velocity was off by 0.4 to more than 1e4 times the speed of the body, with and without domain walls. Solver with
+diagnostics.set_ghost_projection does too, whichever comes first (off by 3.4 to 9 times). A body at rest is accepted.
 
 Run: OMP_NUM_THREADS=2 PYTHONPATH=<build> [mpirun -np 2] python tests/python/test_moving_body_domain_walls.py
 Exit 0 pass, 1 fail, 77 skipped (no module).
@@ -53,6 +53,11 @@ def check(name, value, bar):
     OK &= good
     if RANK == 0:
         print(f"{name:52s} {value:.1e} (bar {bar:.0e})  {'ok' if good else 'FAIL'}", flush=True)
+
+
+def on_all_ranks(name, refusal):
+    fails = 0 if refusal else 1
+    check(f"{name}: not refused on a rank", fails if COMM is None else COMM.allreduce(fails), 0)
 
 
 def box(solver, walls):
@@ -137,6 +142,32 @@ def collocated_refuses(scheme):
     return not s.has_moving_instance() and np.abs(runs[0]).max() > 0 and np.array_equal(*runs)
 
 
+def ghost_projection_refuses():
+    """Solver with diagnostics.set_ghost_projection: motion refused in either order; what was set before stays in force."""
+    turn = (0.0, 0.0, 1e-9)
+    s = box(pf.Solver, walls=False)
+    s.diagnostics.set_ghost_projection(True)
+    s.set_scene(*sphere(FREE), periodic=True)
+    good = refused(lambda: s.set_instance_motion(0, (0.0, 0.0, -U), (0.0, 0.0, 0.0)))
+    good &= refused(lambda: s.set_instance_motion(0, (0.0, 0.0, 0.0), turn))
+    good &= refused(lambda: s.set_scene(*sphere(FREE, (0.0, 0.0, -U, 0.0, 0.0, 0.0)), periodic=True))
+    s.set_instance_motion(0, (0.0, 0.0, 0.0), (0.0, 0.0, 0.0))
+    s.set_solid_from_scene(cutcell_pressure=True)
+    s.step()
+    good &= not s.has_moving_instance()
+    runs = []
+    for way in ("not asked", "motion", "scene"):
+        s = box(pf.Solver, walls=False)
+        s.set_scene(*sphere(FREE, (0.0, 0.0, -U if way == "scene" else 0.0, 0.0, 0.0, 0.0)), periodic=True)
+        if way != "scene":
+            s.set_instance_motion(0, (0.0, 0.0, -U), (0.0, 0.0, 0.0))
+        good &= way == "not asked" or refused(lambda s=s: s.diagnostics.set_ghost_projection(True))
+        s.set_solid_from_scene(cutcell_pressure=True)
+        s.step()
+        runs.append(np.stack([np.asarray(a()) for a in (s.get_u, s.get_v, s.get_w)]))
+    return good and all(np.array_equal(runs[0], r) for r in runs[1:])
+
+
 def main():
     clear = [k for k in range(N) if abs(k - FREE[2]) > RADIUS + 1]
     down = (0.0, 0.0, -U)
@@ -153,9 +184,8 @@ def main():
     mirrored = traction(high)[0] * (1, 1, -1)
     check("cut by a wall: force against the mirror image", np.abs(traction(low)[0] - mirrored).max(), 1e-8)
     for scheme in ("", "ghost", "gauge-exact", "plain", "embed"):
-        fails = 0 if collocated_refuses(scheme) else 1
-        check(f"collocated, scheme '{scheme or 'default'}': not refused on a rank",
-              fails if COMM is None else COMM.allreduce(fails), 0)
+        on_all_ranks(f"collocated, scheme '{scheme or 'default'}'", collocated_refuses(scheme))
+    on_all_ranks("Solver, set_ghost_projection", ghost_projection_refuses())
     if RANK == 0:
         print("PASS" if OK else "FAIL")
     return 0 if OK else 1

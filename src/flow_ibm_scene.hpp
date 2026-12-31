@@ -11,15 +11,15 @@
 namespace peclet::flow {
 
 template <class Grid>
-void Solver<Grid>::refuseUnsupportedScene(const peclet::core::geom::SceneBuilder<double>& b) {
+void Solver<Grid>::refuseUnsupportedScene(const peclet::core::geom::SceneBuilder<double>& b) const {
   if (b.instances().empty())
     throw std::runtime_error("set_scene: at least one instance required");
   for (const auto& nd : b.nodes())
     if (nd.kind == peclet::core::geom::kGrid)
       throw std::runtime_error("set_scene: grid leaves are not supported (analytic scenes only)");
   for (const auto& in : b.instances())
-    refuseCollocatedMotion("set_scene", {in.linVel.x, in.linVel.y, in.linVel.z},
-                           {in.angVel.x, in.angVel.y, in.angVel.z});
+    refuseUnsupportedMotion("set_scene", {in.linVel.x, in.linVel.y, in.linVel.z},
+                            {in.angVel.x, in.angVel.y, in.angVel.z});
 }
 
 template <class Grid>
@@ -114,14 +114,18 @@ bool Solver<Grid>::instanceCenterPinned(int i) const {
 }
 
 template <class Grid>
-void Solver<Grid>::refuseCollocatedMotion(const char* who, const std::array<double, 3>& lin,
-                                          const std::array<double, 3>& ang) {
+void Solver<Grid>::refuseUnsupportedMotion(const char* who, const std::array<double, 3>& lin,
+                                           const std::array<double, 3>& ang) const {
   const std::array<double, 3> rest{};
-  if (Grid::collocated && (lin != rest || ang != rest))
+  if (lin == rest && ang == rest)
+    return;
+  if (Grid::collocated)
     throw std::invalid_argument(
         std::string(who) +
         ": SolverColocated does not support a moving body (nonzero lin_vel or ang_vel): the flow "
         "near it would be wrong with every collocated scheme. Use Solver, the staggered grid");
+  if (ghostProjection_)
+    throw std::invalid_argument(std::string(who) + kGhostMotion);
 }
 
 template <class Grid>
@@ -131,7 +135,7 @@ void Solver<Grid>::setInstanceMotion(int i, const std::array<double, 3>& lin,
     throw std::runtime_error("set_instance_motion: call set_scene first");
   if (i < 0 || i >= nInst_)
     throw std::runtime_error("set_instance_motion: instance index out of range");
-  refuseCollocatedMotion("set_instance_motion", lin, ang);
+  refuseUnsupportedMotion("set_instance_motion", lin, ang);
   auto& in = sceneB_->instanceRef(i);
   for (int k = 0; k < 3; ++k) {
     instLin_[3 * (std::size_t)i + k] = lin[k];

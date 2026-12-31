@@ -1102,19 +1102,24 @@ class Solver {
   /// Setting any nonzero component switches the solver onto the moving-geometry path: the
   /// momentum operator's no-slip datum becomes the local wall velocity instead of zero (rung 2)
   /// and the cut-cell projection gains the wall's own volume flux (rung 3). With every component
-  /// zero the solver stays on the static path, bit for bit. The collocated grid has no moving
-  /// bodies: a nonzero component throws std::invalid_argument there, also in setScene.
+  /// zero the solver stays on the static path, bit for bit. The collocated grid and the
+  /// ghost projection have no moving bodies: a nonzero component throws std::invalid_argument there,
+  /// also in setScene.
   void setInstanceMotion(int i, const std::array<double, 3>& lin,
                          const std::array<double, 3>& ang, const double* center = nullptr);
 
 
-  // What set_scene() does not take: an empty scene, grid leaves, moving bodies on the collocated grid.
-  static void refuseUnsupportedScene(const peclet::core::geom::SceneBuilder<double>& b);
+  // What set_scene() does not take: an empty scene, grid leaves, moving bodies where they are refused.
+  void refuseUnsupportedScene(const peclet::core::geom::SceneBuilder<double>& b) const;
 
 
-  // Throws on the collocated grid if one of the two is not zero: its schemes have no wall velocity.
-  static void refuseCollocatedMotion(const char* who, const std::array<double, 3>& lin,
-                                     const std::array<double, 3>& ang);
+  // Throws if one of the two is not zero and the projection has no wall velocity: on the collocated
+  // grid with every scheme, on the staggered one with the ghost projection.
+  void refuseUnsupportedMotion(const char* who, const std::array<double, 3>& lin,
+                               const std::array<double, 3>& ang) const;
+  static constexpr const char* kGhostMotion =
+      ": the ghost projection (diagnostics.set_ghost_projection) does not support a moving body "
+      "(nonzero lin_vel or ang_vel): the flow near it would be wrong. Use Solver without it";
 
 
 

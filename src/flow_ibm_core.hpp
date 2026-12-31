@@ -704,6 +704,8 @@ void Solver<Grid>::setPressureFcg(bool on, int maxit, double rtol) {
 
 template <class Grid>
 void Solver<Grid>::setGhostProjection(bool on, int matrixOrder, int rhsOrder) {
+  if (on && hasMovingInstance())
+    throw std::invalid_argument(std::string("set_ghost_projection") + kGhostMotion);
   if constexpr (Grid::collocated) {
     // Collocated ghost mode: the SAME phi matrix/closures on the 1/2-1/2 face-averaged field
     // (the face correction uf -= grad(phi) is the identical substitution), plus the directional
