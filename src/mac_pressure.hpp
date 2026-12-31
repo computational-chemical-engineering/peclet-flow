@@ -79,10 +79,10 @@ inline void projectCorrectVar(CCField u, CCField v, CCField w, CCConst phi, CCCo
       KOKKOS_LAMBDA(int x, int y, int z) {
         const long sx = 1, sy = e.x, sz = (long)e.x * e.y;
         const long i = (long)x + (long)y * sy + (long)z * sz;
-        auto wf = [&](long s) { return rho0 / (0.5 * (rho(i) + rho(i - s))); };
-        u(i) -= wx * (wf(sx) * (phi(i) - phi(i - sx)));
-        v(i) -= wy * (wf(sy) * (phi(i) - phi(i - sy)));
-        w(i) -= wz * (wf(sz) * (phi(i) - phi(i - sz)));
+        auto mobility = [&](long s) { return rho0 / (0.5 * (rho(i) + rho(i - s))); };
+        u(i) -= wx * (mobility(sx) * (phi(i) - phi(i - sx)));
+        v(i) -= wy * (mobility(sy) * (phi(i) - phi(i - sy)));
+        w(i) -= wz * (mobility(sz) * (phi(i) - phi(i - sz)));
       });
 }
 
@@ -199,12 +199,12 @@ inline void projectCorrectVarHarm(CCField u, CCField v, CCField w, CCConst phi, 
       KOKKOS_LAMBDA(int x, int y, int z) {
         const long sx = 1, sy = e.x, sz = (long)e.x * e.y;
         const long i = (long)x + (long)y * sy + (long)z * sz;
-        auto wf = [&](long s) {
+        auto mobility = [&](long s) {
           return rho0 * (rho(i) + rho(i - s)) / (2.0 * rho(i) * rho(i - s));
         };
-        u(i) -= wx * (wf(sx) * (phi(i) - phi(i - sx)));
-        v(i) -= wy * (wf(sy) * (phi(i) - phi(i - sy)));
-        w(i) -= wz * (wf(sz) * (phi(i) - phi(i - sz)));
+        u(i) -= wx * (mobility(sx) * (phi(i) - phi(i - sx)));
+        v(i) -= wy * (mobility(sy) * (phi(i) - phi(i - sy)));
+        w(i) -= wz * (mobility(sz) * (phi(i) - phi(i - sz)));
       });
 }
 
@@ -313,14 +313,14 @@ inline void projectCorrectPorousCons(CCField u, CCField v, CCField w, CCConst ph
       KOKKOS_LAMBDA(int x, int y, int z) {
         const long sx = 1, sy = e.x, sz = (long)e.x * e.y;
         const long i = (long)x + (long)y * sy + (long)z * sz;
-        auto wf = [&](long s) {
+        auto mobility = [&](long s) {
           const double epsF = 0.5 * (eps(i) + eps(i - s));
           const double bF = useBeta ? 0.5 * (beta(i) + beta(i - s)) : 0.0;
           return rhoidt / (epsF * rhoidt + bF);
         };
-        u(i) -= wx * (wf(sx) * (phi(i) - phi(i - sx)));
-        v(i) -= wy * (wf(sy) * (phi(i) - phi(i - sy)));
-        w(i) -= wz * (wf(sz) * (phi(i) - phi(i - sz)));
+        u(i) -= wx * (mobility(sx) * (phi(i) - phi(i - sx)));
+        v(i) -= wy * (mobility(sy) * (phi(i) - phi(i - sy)));
+        w(i) -= wz * (mobility(sz) * (phi(i) - phi(i - sz)));
       });
 }
 
@@ -334,10 +334,10 @@ inline void projectCorrectPorousDrag(CCField u, CCField v, CCField w, CCConst ph
       KOKKOS_LAMBDA(int x, int y, int z) {
         const long sx = 1, sy = e.x, sz = (long)e.x * e.y;
         const long i = (long)x + (long)y * sy + (long)z * sz;
-        auto wf = [&](long s) { return idt / (idt + 0.5 * (beta(i) + beta(i - s))); };
-        u(i) -= wx * (wf(sx) * (phi(i) - phi(i - sx)));
-        v(i) -= wy * (wf(sy) * (phi(i) - phi(i - sy)));
-        w(i) -= wz * (wf(sz) * (phi(i) - phi(i - sz)));
+        auto mobility = [&](long s) { return idt / (idt + 0.5 * (beta(i) + beta(i - s))); };
+        u(i) -= wx * (mobility(sx) * (phi(i) - phi(i - sx)));
+        v(i) -= wy * (mobility(sy) * (phi(i) - phi(i - sy)));
+        w(i) -= wz * (mobility(sz) * (phi(i) - phi(i - sz)));
       });
 }
 
