@@ -24,12 +24,16 @@ class VelocityMgStop {
   void setScale(double r0, double scale) {
     scale_ = scale;
     bound_ = resTol_ * scale;
-    ratio_ = scale > 0.0 ? r0 / scale : 0.0;
+    ratio_ = residualRatio(r0, scale);
   }
 
   // max|r| after a cycle. True: the solve ends, on the tolerance or on the guard.
   bool residualEnds(double r, bool recombined) {
-    ratio_ = scale_ > 0.0 ? r / scale_ : 0.0;
+    ratio_ = residualRatio(r, scale_);
+    if (!std::isfinite(ratio_)) {  // no further cycle can mend it
+      stall_ = ratio_;
+      return true;
+    }
     // round-off floor / stagnation guard (see IbmSolver::velSweepLoop). Recombined cycles lower the
     // correction, not max|r|, which may rise for a cycle in a good solve: their guard is givesUp.
     const bool floor = r <= 1e-14 * scale_ || (!recombined && r_ >= 0.0 && r >= r_);
@@ -40,7 +44,7 @@ class VelocityMgStop {
       sinceMin_ = 0;
       restarted_ = false;
     }
-    if (!(r <= bound_ || floor))  // also when r is not a number
+    if (!(r <= bound_ || floor))
       return false;
     noteStall();
     return true;
@@ -69,7 +73,8 @@ class VelocityMgStop {
   }
 
   double ratio() const { return ratio_; }  // last max|r| / scale; -1 without the criterion
-  // max|r| if a guard ended the solve above the tolerance, else -1.
+  // max|r| if a guard ended the solve above the tolerance, infinite if it met a value that is not
+  // finite, else -1.
   double stall() const { return stall_; }
   // After the last cycle: neither the tolerance nor a guard ended the solve.
   bool capped() const { return useResidual && stall_ < 0.0 && !(r_ <= bound_); }

@@ -2959,8 +2959,8 @@ class Solver {
 
 
   // After smoothComp(c): count and report (once per solver) a solve that the round-off / stagnation
-  // guard ended above the asked tolerance AND above round-off. Reads only; costs one reduction, and
-  // only when the guard ended the solve.
+  // guard ended above the asked tolerance AND above round-off, or that met a value that is not
+  // finite. Reads only; costs one reduction, and only when the guard ended the solve.
   void checkMomentumExit(int c);
 
 
@@ -2969,6 +2969,9 @@ class Solver {
   void noteMomentumExit(bool guard, double r, double bound, double ratio);
   void checkMomentumCap(int c);  // counts a solve that ended at its cap, warns once above 1e-2
   void addWarning(const char* msg);  // for takeWarning(); one line per message
+  // Once per solver, from the exits of the momentum and the pressure solves: `solve` met a NaN or an
+  // infinity (max_norm.hpp). A scalar has its own solve and does not come here.
+  void warnNotFinite(const char* solve);
 
 
   // One velocity-multigrid solve of component c on the operators set up before the call: the solve
@@ -5488,14 +5491,15 @@ class Solver {
   // (DEFAULT since 2026-09-02), 0 = the update criterion, > 0 = a fixed tolerance.
   double velResTol_ = -1.0;
   double lastMomentumResid_ = -1.0;  // max_c max|r|/max|b| at exit (residual mode)
-  // max|r| of the present component's solve if the guard ended it above the tolerance, else -1, and
-  // that solve's max|r|/max|b|; the solves counted by checkMomentumExit; its message until
+  // max|r| of the present component's solve if the guard ended it above the tolerance, infinite if
+  // it met a value that is not finite, else -1, and that solve's max|r|/max|b|; the solves counted by checkMomentumExit; its message until
   // takeWarning() hands it over.
   double momentumStall_ = -1.0, momentumExitRatio_ = -1.0;
   long numMomentumStalledSolves_ = 0;
   bool momentumCapped_ = false;  // the present component's solve ended at its cap, above the tolerance
   long numMomentumCappedSolves_ = 0;
   bool momentumCapWarned_ = false;  // checkMomentumCap warned: once per solver
+  bool notFiniteWarned_ = false;    // warnNotFinite
   std::string pendingWarning_;
   CCField velRes_;                 // scratch for the stencil-path residual
   CCField chebD_;                  // scratch: the Chebyshev search direction (see chebSolveComp)

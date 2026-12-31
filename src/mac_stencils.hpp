@@ -14,6 +14,7 @@
 #include <Kokkos_Core.hpp>
 #include <type_traits>
 
+#include "max_norm.hpp"
 #include "policy.hpp"
 
 namespace peclet::flow {
@@ -158,9 +159,7 @@ inline void diffResidualMaxT(SConst c, SConst b, I3 e, int g, double bx, double 
         double r = b(i) - ((Ac + (hasD ? dcorr(i) : 0.0)) * c(i) - sum);
         if (holdAxis >= 0 && (holdAxis == 0 ? x : (holdAxis == 1 ? y : z)) == holdIdx)
           r = 0.0;
-        const double ar = Kokkos::fabs(r);
-        if (ar > m)
-          m = ar;
+        raiseMax(m, Kokkos::fabs(r));
         const double ad = Kokkos::fabs(b(i) - r);
         if (ad > d)
           d = ad;

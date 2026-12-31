@@ -1688,6 +1688,8 @@ void Solver<Grid>::projectSolve() {
   // and the usual rule-3b "no capped solve" check both catch it. It used to print one line to
   // stdout, silently zero the correction and report 0 iterations.
   lastPressureFailed_ = mg_.lastSolveFailed();
+  if (lastPressureFailed_)
+    warnNotFinite("the pressure solve");
   if (fluidOnlyMode_ == 2) {
     // Pin phi at solid-centered cells to 0 (their rows are unconstrained; the smoother must not
     // leave garbage there -- projectCorrect reads phi_s at fluid|solid faces and the
@@ -1908,16 +1910,16 @@ void Solver<Grid>::checkCgExit(CCField rhs1, CCField x1, long iters, const char*
   if (r == 0)
     std::fprintf(
         stderr,
-        "peclet::flow: the %s pressure solve did not converge (%s; true residual "
+        "peclet::flow: the %s pressure solve %s (true residual "
         "max|b - A x| = %.3g x the stop tolerance rtol*r0, limit %.3g, rtol %.1e) -- the "
         "field it returned is not a projection. %ld such solve%s so far "
         "(diagnostics.num_pressure_unconverged_solves; next report at %ld). Chebyshev, the "
         "variable-density default, is healthy at high density contrast "
         "(set_pressure_chebyshev).\n",
         which,
-        failed               ? "broke down"
-        : iters >= pcgMaxit_ ? "capped"
-                             : "stopped on its recurrence residual",
+        failed               ? "met a value that is not finite"
+        : iters >= pcgMaxit_ ? "did not converge: capped"
+                             : "did not converge: stopped on its recurrence residual",
         lastPressureTrueResidual_, limit, pcgRtol_, numPressureUnconvergedSolves_,
         numPressureUnconvergedSolves_ == 1 ? "" : "s", cgGuardNextReport_);
 }

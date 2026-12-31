@@ -1656,13 +1656,13 @@ void Solver<Grid>::velSweepLoop(Fill&& fill, Color&& sweepColor, ColorDu&& sweep
       if (it == 0 || (it + 1) % 4 == 0 || it + 1 == velIters_) {
         fill();
         const double r = gmax(resid());
-        const double ratio = scale > 0 ? r / scale : 0.0;
+        const double ratio = residualRatio(r, scale);
         // Round-off floor / stagnation guard: a residual at ~1e-14 of the scale, or one that no
         // longer decreases between checks, cannot be improved by more sweeps -- stop rather than
         // chase noise to the cap (an exact case such as the hydrostatic column lands here).
         const bool floor = r <= 1e-14 * scale || (rPrev >= 0.0 && r >= rPrev);
         rPrev = r;
-        if (r <= vtol * scale || floor || it + 1 == velIters_) {
+        if (r <= vtol * scale || floor || it + 1 == velIters_ || !std::isfinite(ratio)) {
           noteMomentumExit(floor, r, vtol * scale, ratio);
           lastMomentumResid_ = std::max(lastMomentumResid_, ratio);  // EXIT ratio per component
           used = it + 1;
@@ -1708,7 +1708,7 @@ double Solver<Grid>::finishResidual(int c) {
   if (heldResidualPlane(c) >= 0)
     zeroPlane(velRes_, e_, c, G);
   lastAxNorm_ = peclet::flow::maxAbsDiffInner(CCConst(C[c].b), CCConst(velRes_), e_, G);
-  return maxAbsInner(CCConst(velRes_), e_, G);
+  return maxResidualInner(CCConst(velRes_), e_, G);
 }
 
 template <class Grid>
@@ -1825,9 +1825,9 @@ bool Solver<Grid>::chebSolveComp(int c) {
       // left <u> 3.9 % off the red-black answer. Stagnation is instead caught by the cap.
       const bool floor = r <= 1e-14 * scale;
       rPrev = r;
-      const bool ends = r <= vtol * scale || floor;
+      const bool ends = r <= vtol * scale || floor || !std::isfinite(residualRatio(r, scale));
       if (ends || it + 1 == velChebMaxit_) {  // at the cap: the residual before the last update
-        const double ratio = scale > 0 ? r / scale : 0.0;
+        const double ratio = residualRatio(r, scale);
         noteMomentumExit(floor, r, vtol * scale, ratio);
         lastMomentumResid_ = std::max(lastMomentumResid_, ratio);
       }

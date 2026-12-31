@@ -58,6 +58,10 @@ double Solver<Grid>::rowMagnitudeMax(int c) const {
 
 template <class Grid>
 void Solver<Grid>::noteMomentumExit(bool guard, double r, double bound, double ratio) {
+  if (!std::isfinite(ratio)) {
+    momentumStall_ = ratio;
+    return;
+  }
   if (r <= bound)
     return;
   momentumExitRatio_ = ratio;
@@ -111,9 +115,26 @@ void Solver<Grid>::checkMomentumCap(int c) {
 }
 
 template <class Grid>
+void Solver<Grid>::warnNotFinite(const char* solve) {
+  if (notFiniteWarned_)
+    return;
+  notFiniteWarned_ = true;
+  addWarning((std::string(solve) +
+              " met a value that is not finite (NaN or infinity), in the velocity, the pressure, a "
+              "body force or a fluid property. The fields of this step cannot be used, and a step "
+              "that starts from them gives no better ones. This message appears once per solver.")
+                 .c_str());
+}
+
+template <class Grid>
 void Solver<Grid>::checkMomentumExit(int c) {
   if (!(momentumStall_ >= 0.0))
     return;
+  if (!std::isfinite(momentumStall_)) {
+    ++numMomentumStalledSolves_;
+    warnNotFinite(("the momentum solve of velocity component " + std::to_string(c)).c_str());
+    return;
+  }
   // The round-off of the residual, from the terms it is formed of. With u = 2^-53 and
   // M = max_i (|b_i| + sum_j |a_ij| |x_j|), evaluating b - A x costs at most 8 u M (eight terms),
   // and the last sweep's own update leaves each row as far off again, on its own row and through

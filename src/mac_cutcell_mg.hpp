@@ -32,6 +32,7 @@
 #include "ghost_projection.hpp"  // GpOverlay + gpApplyDelta (ghost-projection BiCGStab matvec)
 #include "mac_bc.hpp"
 #include "mac_pressure.hpp"
+#include "max_norm.hpp"
 #include "mg_bottom_direct.hpp"              // §13: the direct preconditioner of the device bottom
 #include "peclet/core/solver/graph_amg.hpp"  // decomposition-agnostic algebraic bottom solve
 #include "periodic_ghosts.hpp"
@@ -2536,16 +2537,26 @@ class CutcellMG {
   // projection had been handed nothing. Report the cap (the return value) and raise the flag;
   // set_pressure_strict(True) turns it into a throw. `who` names the Krylov driver.
   int failNonFiniteZ(const char* who, Level& l0, CCField x, int maxit) {
-    solveFailed_ = true;
     printf(
         "peclet::flow CutcellMG::%s: preconditioner produced non-finite z; "
         "returning zero correction (reported as %d/%d iterations, i.e. a CAPPED solve)\n",
         who, maxit, maxit);
+    return failSolve(who, "preconditioner produced non-finite z", l0, x, maxit);
+  }
+  // The same for a solve whose first residual r0 is not finite: its right-hand side or its operator
+  // holds a NaN or an infinity. The caller reads lastSolveFailed() and reports it.
+  int failNonFiniteStart(const char* who, Level& l0, CCField x, int maxit) {
+    lastVcycleFp32_ = false;  // an FP64 attempt would meet the same value
+    return failSolve(who, "the right-hand side or the operator is not finite", l0, x, maxit);
+  }
+  // A failed solve: no correction, the cap for its iterations, a throw under set_pressure_strict.
+  int failSolve(const char* who, const char* what, Level& l0, CCField x, int maxit) {
+    solveFailed_ = true;
     Kokkos::deep_copy(CCExec(), x, 0.0);
     Kokkos::deep_copy(CCExec(), l0.x, x);
     if (strictPressure_ && !restartArmed())  // R (§4): the restart handles it
-      throw std::runtime_error(std::string("peclet::flow CutcellMG::") + who +
-                               ": preconditioner produced non-finite z (set_pressure_strict)");
+      throw std::runtime_error(std::string("peclet::flow CutcellMG::") + who + ": " + what +
+                               " (set_pressure_strict)");
     return maxit;
   }
   // This rank's index in the solve's communicator (0 single-rank): the Krylov traces print on
@@ -2678,6 +2689,8 @@ class CutcellMG {
     const bool f32 = beginAttemptPrecision(maxit);
     const bool fuseK4 = distKrylovFusion();  // K4 (§5.4): C2-C4, the same MPI calls
     const double rref = armStopTest(r0, rtol);
+    if (!std::isfinite(r0))
+      return failNonFiniteStart("solvePCG", l0, x, maxit);
     int it = 0;
     // Env-gated convergence trace (PECLET_FLOW_MG_DEBUG>=2): |b|inf, r0 and the per-iteration
     // residual, so a decomposition-dependent iteration count can be read as a rate (preconditioner
@@ -2692,7 +2705,7 @@ class CutcellMG {
     // Breakdown guards: a non-finite recurrence scalar means the preconditioner or operator
     // produced NaN/Inf (should not happen — the guards fail safe rather than poisoning x with a
     // NaN alpha/beta and letting the projection silently corrupt every field downstream).
-    if (r0 > 0.0 && std::isfinite(r0)) {
+    if (r0 > 0.0) {
       if (f32)  // §5.5
         Kokkos::deep_copy(CCExec(), z, 0.0);
       double rz = pcgPrecondRz(l0, f32, fuseK4, z, r, r0, kRz, p);  // p = z
@@ -2957,11 +2970,8 @@ class CutcellMG {
             else
               meanSubtractCell(ff, ac, i, mean);
           }
-          if (all || ac(i) > 1e-30f) {
-            const double v = Kokkos::fabs(ff(i));
-            if (v > m)
-              m = v;
-          }
+          if (all || ac(i) > 1e-30f)
+            raiseMax(m, Kokkos::fabs(ff(i)));
         },
         Kokkos::Max<double, CCMem>(slot(k)));
   }
@@ -2975,9 +2985,7 @@ class CutcellMG {
           "mgmax", C3{g, g, g}, C3{e.x - g, e.y - g, e.z - g},
           KOKKOS_LAMBDA(int x, int y, int z, double& acc) {
             const long i = (long)x + (long)y * e.x + (long)z * (long)e.x * e.y;
-            const double v = Kokkos::fabs(aa(i));
-            if (v > acc)
-              acc = v;
+            raiseMax(acc, Kokkos::fabs(aa(i)));
           },
           Kokkos::Max<double, CCMem>(slot(k)));
       return;
@@ -2986,11 +2994,8 @@ class CutcellMG {
         "mgmax", C3{g, g, g}, C3{e.x - g, e.y - g, e.z - g},
         KOKKOS_LAMBDA(int x, int y, int z, double& acc) {
           const long i = (long)x + (long)y * e.x + (long)z * (long)e.x * e.y;
-          if (ac(i) > 1e-30f) {
-            const double v = Kokkos::fabs(aa(i));
-            if (v > acc)
-              acc = v;
-          }
+          if (ac(i) > 1e-30f)
+            raiseMax(acc, Kokkos::fabs(aa(i)));
         },
         Kokkos::Max<double, CCMem>(slot(k)));
   }
@@ -3443,6 +3448,8 @@ class CutcellMG {
     // or the caller's FULL right-hand-side norm when one is set (setStopReference; only the
     // balanced-force projection sets it). Unset, rref IS r0: `rtol * rref` is the old test bitwise.
     const double rref = armStopTest(r0, rtol);
+    if (!std::isfinite(r0))
+      return failNonFiniteStart("solvePCG", l0, x, maxit);
     int it = 0;
     if (trace)
       printf("[mg] solve %d: r0=%.6e rtol=%.1e (pre=%d post=%d bottom=%d)\n", dbgSolve_, r0, rtol,
@@ -3462,7 +3469,7 @@ class CutcellMG {
     const bool health = trace || healthTrace_;
     healthLog_.clear();
     lastSolveConverged_ = r0 == 0.0;  // R (§4): the loop is skipped on a zero residual
-    if (r0 > 0.0 && std::isfinite(r0)) {
+    if (r0 > 0.0) {
       const double rz0 = firstPrecondRz(l0, f32, fuseC, std::ilogb(r0), z, r, p);  // the guard
       if (!std::isfinite(rz0))
         return failNonFiniteZ("solvePCG", l0, x, maxit);
@@ -3580,13 +3587,15 @@ class CutcellMG {
                       /*resident=*/false);
     const double r0 = s0.r0;
     const double rref = armStopTest(r0, rtol);
+    if (!std::isfinite(r0))
+      return failNonFiniteStart("solveFCG", l0, x, maxit);
     int it = 0;
     if (trace)
       printf("[mg] fcg solve %d: r0=%.6e rtol=%.1e (pre=%d post=%d bottom=%d)\n", dbgSolve_, r0,
              rtol, pre, post, bottom);
     ++dbgSolve_;
     lastSolveConverged_ = r0 == 0.0;  // R (§4): the loop is skipped on a zero residual
-    if (r0 > 0.0 && std::isfinite(r0)) {
+    if (r0 > 0.0) {
       if (f32 && distributed_)  // D-dist §5.5: the exit writes inner z only; wall ghosts stay 0
         Kokkos::deep_copy(CCExec(), z, 0.0);
       double rz = fcgPrecondRz(l0, f32, fuseC4, z, r, r0, p);  // p = z
@@ -3661,6 +3670,8 @@ class CutcellMG {
   // stop test saw and those counts. Host integers and values the solve already computed (no extra
   // reduction), so the solve is unchanged with the trace on or off.
   void noteBicgExit(int exitCode, int it, int maxit, double r0n, double rnLast, double rtol) {
+    if (exitCode == 3)
+      solveFailed_ = true;
     if (exitCode >= 1 && exitCode <= 5)
       ++dbgBicgBreakdowns_;
     else if (exitCode == 6)
@@ -3714,13 +3725,15 @@ class CutcellMG {
     removeMean(l0, r);
     Kokkos::deep_copy(CCExec(), rh, r);  // shadow residual r^ = r_0
     const double r0n = maxabs(l0, r);
+    if (!std::isfinite(r0n))
+      return failNonFiniteStart("solveBiCGStab", l0, x, maxit);
     int it = 0;
     // Exit reason, for the debug trace below only (values the solve computes anyway): 0 stop test
     // met, 1 (rh,r) breakdown, 2 (rh,v) breakdown, 3 non-finite residual, 4 (t,t) breakdown,
     // 5 omega breakdown, 6 compatibility-floor stagnation, 7 iteration cap.
-    int exitCode = r0n > 0.0 ? (std::isfinite(r0n) ? 7 : 3) : 0;
+    int exitCode = r0n > 0.0 ? 7 : 0;
     double rnLast = r0n;
-    if (r0n > 0.0 && std::isfinite(r0n)) {
+    if (r0n > 0.0) {
       double rho = 1.0, alpha = 1.0, omega = 1.0;
       double best = r0n;
       int lastImprove = 0;
@@ -6933,6 +6946,8 @@ class CutcellMG {
     axpy(r, -1.0, w);
     removeMean(l0, r);
     const double r0 = maxabs(l0, r);
+    if (!std::isfinite(r0))
+      return failNonFiniteStart("solveChebyshev", l0, x, maxit);
     // The stop reference: r0 (the default), or the caller's FULL right-hand-side norm when a
     // stop reference is set (setStopReference; only the balanced-force projection sets it).
     // With it unset rref IS r0, so `rtol * rref` is bit-for-bit the old test.
@@ -7051,11 +7066,14 @@ class CutcellMG {
   // driver tests drifts from it when the V-cycle preconditioner is indefinite (high density
   // contrast), and the driver can stop "converged" on a field that is not a projection. Reads x,
   // writes only the scratch r and Ap: one matvec and the r0 reductions, collective under MPI
-  // (every rank gets the same value). 0 when the last solve had a zero right-hand side.
+  // (every rank gets the same value). 0 when the last solve had a zero right-hand side,
+  // infinite when it was not finite.
   double cgTrueResidual(CCField b, CCField x, CCField r, CCField Ap,
                         const StarOverlay* star = nullptr, int nStar = 0, C3 nnStar = C3{0, 0, 0}) {
     if (!(cgStopRef_ > 0.0) || !(cgStopRtol_ > 0.0))
       return 0.0;
+    if (!std::isfinite(cgStopRef_))  // failNonFiniteStart
+      return cgStopRef_;
     Level& l0 = lv_[0];
     OverlayScope overlay(overlaySolve_, star != nullptr);
     matvecOverlap(l0, Ap, x);
@@ -7186,9 +7204,7 @@ class CutcellMG {
           "mgmax", C3{g, g, g}, C3{e.x - g, e.y - g, e.z - g},
           KOKKOS_LAMBDA(int x, int y, int z, double& acc) {
             const long i = (long)x + (long)y * e.x + (long)z * (long)e.x * e.y;
-            const double v = Kokkos::fabs(aa(i));
-            if (v > acc)
-              acc = v;
+            raiseMax(acc, Kokkos::fabs(aa(i)));
           },
           Kokkos::Max<double>(m));
     else
@@ -7196,11 +7212,8 @@ class CutcellMG {
           "mgmax", C3{g, g, g}, C3{e.x - g, e.y - g, e.z - g},
           KOKKOS_LAMBDA(int x, int y, int z, double& acc) {
             const long i = (long)x + (long)y * e.x + (long)z * (long)e.x * e.y;
-            if (ac(i) > 1e-30f) {
-              const double v = Kokkos::fabs(aa(i));
-              if (v > acc)
-                acc = v;
-            }
+            if (ac(i) > 1e-30f)
+              raiseMax(acc, Kokkos::fabs(aa(i)));
           },
           Kokkos::Max<double>(m));
     return m;
@@ -7428,11 +7441,8 @@ class CutcellMG {
           const long i = (long)x_ + (long)y * e.x + (long)z * (long)e.x * e.y;
           if (sub)
             meanSubtractCell(rr, ac, i, mean);
-          if (ac(i) > 1e-30f) {
-            const double v = Kokkos::fabs(rr(i));
-            if (v > acc)
-              acc = v;
-          }
+          if (ac(i) > 1e-30f)
+            raiseMax(acc, Kokkos::fabs(rr(i)));
         },
         Kokkos::Max<double>(m));
 #ifdef PECLET_FLOW_MPI

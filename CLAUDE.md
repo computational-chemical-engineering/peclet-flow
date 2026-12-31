@@ -258,6 +258,8 @@ you want). Detail and numbers for every bullet: ref §6.
   unchanged; ctest `cg_guard_mpi`). Since A3 the failure needs the trilinear V-cycle
   (`set_pressure_vcycle_symmetric(False)`: FCG at 1e5 flagged, true residual 5e10× tol); on the
   default SPD V-cycle FCG/PCG at 1e4 stay silent (true residual ≤ 5× tol).
+- **A residual norm is formed with `raiseMax`** (`max_norm.hpp`), never `if (v > acc) acc = v`: NaN loses that comparison, and a residual
+  that is NaN everywhere had the norm 0, converged. Not finite: one warning per solver, or a throw under `set_pressure_strict(True)`.
 - **Operator storage precision** (`MReal`; double by default, +12 % step time) covers the pressure
   hierarchy, momentum stencil, K/M/X/Nbc/R/D_rescale and the ghost overlay. Float = **invalid, not
   degraded** on a high-contrast bed (`../docs/SCALING_ISSUES.md` #1). Ctest `no_float_operator_casts`

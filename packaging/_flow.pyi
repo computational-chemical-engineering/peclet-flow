@@ -109,7 +109,7 @@ class SolverDiagnostics:
 
     def set_pressure_strict(self, on: bool) -> None:
         """
-        Raise instead of report when the pressure preconditioner returns a non-finite correction. DEFAULT False: the shipped behaviour caps the solve, prints one line, and raises the pressure_solve_failed() flag, so a check can catch it without changing control flow. True turns the same event into an exception.
+        Raise instead of report when the pressure solve meets a value that is not finite, in its right-hand side, its operator or its preconditioner. DEFAULT False: the shipped behaviour caps the solve, warns once per solver (RuntimeWarning), and raises the pressure_solve_failed() flag, so a check can catch it without changing control flow. True turns the same event into an exception.
         """
 
     @property
@@ -222,7 +222,7 @@ class SolverDiagnostics:
 
     def last_momentum_residual(self) -> float:
         """
-        max over components of max|r|/max|b| at exit of the last step's momentum solves (residual mode only; -1 otherwise). At the cap of the 'chebyshev' solve: before its last update.
+        max over components of max|r|/max|b| at exit of the last step's momentum solves (residual mode only; -1 otherwise), infinite if one met a NaN or an infinity. At the cap of the 'chebyshev' solve: before its last update.
         """
 
     def set_deferred_correction(self, on: bool) -> None:
@@ -293,7 +293,7 @@ class SolverDiagnostics:
 
     def set_ghost_projection(self, on: bool, matrix_order: int = 2, rhs_order: int = 2) -> None:
         """
-        QUARANTINED 2026-08-18 (verification only, unsupported): superseded by the gauge-exact collocated scheme, which matches its accuracy at 5-6x lower cost. Kept as the independent second discretization behind the cross-IBM physics gate. Enabling it on the collocated grid silently selects the plain face map, since it owns the operators the gauge-exact scheme replaces. EXPERIMENTAL directional ghost-cell projection (second staggered IBM): point-based FD divergence with wall-anchored directional closures instead of the openness-weighted cut-cell projection; solved by MG-preconditioned BiCGStab. Call BEFORE set_solid (a later call raises; on=False is accepted then, and step() must follow before a scalar or a volume fraction is advanced on its own). Closure orders (1=linear, 2=quadratic): (matrix_order, rhs_order) = (2,2) full quadratic 13-point matrix; (1,1) linear 7-point; (1,2) mixed/deferred — 2nd-order steady constraint on a 7-point matrix. Collocated: the same closures/matrix on the face-averaged field, plus a directional (one-sided 2nd-order) cell gradient for the -grad(P) predictor and cell correction; requires face_interp 0. v1: single-rank, periodic + IBM, stationary walls (a moving scene instance raises ValueError, in either order); incompatible with porous/variable-rho/domain-BC/Chebyshev.
+        QUARANTINED 2026-08-18 (verification only, unsupported): superseded by the gauge-exact collocated scheme, which matches its accuracy at 5-6x lower cost. Kept as the independent second discretization behind the cross-IBM physics gate. Enabling it on the collocated grid silently selects the plain face map, since it owns the operators the gauge-exact scheme replaces. EXPERIMENTAL directional ghost-cell projection (second staggered IBM): point-based FD divergence with wall-anchored directional closures instead of the openness-weighted cut-cell projection; solved by MG-preconditioned BiCGStab. Call BEFORE set_solid (a later call raises; on=False is accepted then, and step() must follow before a scalar or a volume fraction is advanced on its own). Beside a solid in a moving fluid step() raises ValueError with VoF or a scalar: their fluxes do not hold the closure terms. Closure orders (1=linear, 2=quadratic): (matrix_order, rhs_order) = (2,2) full quadratic 13-point matrix; (1,1) linear 7-point; (1,2) mixed/deferred — 2nd-order steady constraint on a 7-point matrix. Collocated: the same closures/matrix on the face-averaged field, plus a directional (one-sided 2nd-order) cell gradient for the -grad(P) predictor and cell correction; requires face_interp 0. v1: single-rank, periodic + IBM, stationary walls (a moving scene instance raises ValueError, in either order); incompatible with porous/variable-rho/domain-BC/Chebyshev.
         """
 
     def pressure_mg_level_ratios(self) -> list[list[int]]:
@@ -355,14 +355,14 @@ class SolverDiagnostics:
 
     def last_pressure_true_residual(self) -> float:
         """
-        The last MG-PCG / flexible-CG pressure solve's TRUE residual max|b - A x| divided by its stop tolerance rtol * r0 (r0 the initial residual, or the balanced-force projection's full right-hand side): <= 1 means the exit really meets the tolerance; above max(10, 1e-8 / rtol) the solve counts in num_pressure_unconverged_solves. Unit-free. Not updated by Chebyshev or ghost-projection (BiCGStab) solves; 0 before the first CG solve and after one with a zero right-hand side.
+        The last MG-PCG / flexible-CG pressure solve's TRUE residual max|b - A x| divided by its stop tolerance rtol * r0 (r0 the initial residual, or the balanced-force projection's full right-hand side): <= 1 means the exit really meets the tolerance; above max(10, 1e-8 / rtol) the solve counts in num_pressure_unconverged_solves. Unit-free. Not updated by Chebyshev or ghost-projection (BiCGStab) solves; 0 before the first CG solve and after one with a zero right-hand side; infinite after one that was not finite.
         """
 
     def pressure_solve_failed(self) -> bool:
         """
-        Did the last pressure solve break down on a non-finite recurrence scalar (a preconditioner or operator that produced NaN/Inf)?
+        Did the last pressure solve break down on a value that is not finite (a right-hand side, preconditioner or operator that holds NaN/Inf)?
 
-        The driver then zeroes the correction and continues -- so the projection was handed NOTHING for that step and the run is invalid. Until 2026-09-04 the only trace was one line on stdout ('preconditioner produced non-finite z') while last_pressure_iterations() reported 0, i.e. a perfectly healthy-looking solve (measured: examples/pore-scale-imbibition, a 3.1-cell throat). Set set_pressure_strict(True) to raise instead.
+        The driver then zeroes the correction and continues -- so the projection was handed NOTHING for that step and the run is invalid. Set set_pressure_strict(True) to raise instead.
         """
 
     def last_step_timers(self) -> dict:
@@ -373,7 +373,7 @@ class SolverDiagnostics:
     @property
     def num_momentum_stalled_solves(self) -> int:
         """
-        How many momentum solves (one per velocity component and Picard iteration) since construction were ended by the solver's round-off / stagnation guard -- the residual no longer decreased between two checks -- while it was still above the asked tolerance (set_velocity_residual_tolerance) and above the round-off of its own terms. Such a velocity does not solve the momentum equation. The first one raises a RuntimeWarning from step(), on every rank (Python's default filters print it on rank 0 only). A solve that used up its sweeps or V-cycles is not counted here but in num_momentum_capped_solves. Reads only: the results are the same with and without the count. Identical on every rank.
+        How many momentum solves (one per velocity component and Picard iteration) since construction were ended by the solver's round-off / stagnation guard -- the residual no longer decreased between two checks -- while it was still above the asked tolerance (set_velocity_residual_tolerance) and above the round-off of its own terms. Such a velocity does not solve the momentum equation. The first one raises a RuntimeWarning from step(), on every rank (Python's default filters print it on rank 0 only). A solve that used up its sweeps or V-cycles is not counted here but in num_momentum_capped_solves. Reads only: the results are the same with and without the count. A solve that met a NaN or an infinity counts here too, with a warning of its own. Identical on every rank.
         """
 
     @property
@@ -1260,7 +1260,7 @@ class Solver:
 
     def set_solid(self, sdf: Annotated[NDArray[numpy.float64], dict(order='F')], cutcell_pressure: bool = False) -> None:
         """
-        Set the solid SDF as a Fortran-order (nx,ny,nz) float64 array sampled at cell_centers() (negative inside the solid, positive in fluid, in the solver's length unit). cutcell_pressure=True enables the open-face-weighted cut-cell pressure operator (proper no-slip); it composes with domain BCs, so this is the single call for a no-slip immersed body in an inflow/outflow domain. The multigrid coarse operators are always the rediscretized per-level cut-cell operators (the former `pressure_coarse=` mode selector is gone).
+        Set the solid SDF as a Fortran-order (nx,ny,nz) float64 array sampled at cell_centers() (negative inside the solid, positive in fluid, in the solver's length unit). cutcell_pressure=True enables the open-face-weighted cut-cell pressure operator (proper no-slip); it composes with domain BCs, so this is the single call for a no-slip immersed body in an inflow/outflow domain. With False no projection runs, and VoF and a scalar without cutcell=True raise in step(). The multigrid coarse operators are always the rediscretized per-level cut-cell operators.
         """
 
     def set_state(self, u: Annotated[NDArray[numpy.float64], dict(order='F')], v: Annotated[NDArray[numpy.float64], dict(order='F')], w: Annotated[NDArray[numpy.float64], dict(order='F')]) -> None:
@@ -1373,9 +1373,9 @@ class Solver:
 
     def add_scalar(self, name: str, diffusivity: float = 0.0, scheme: str = 'koren', iters: int | None = None, cutcell: bool = False) -> None:
         """
-        Register a transported scalar (temperature/concentration/...): constant diffusivity (length^2/time, in the solver's physical units -- cells^2 per time unit without an extent), advection scheme 'fou' (first-order upwind), 'koren' (Koren TVD, the default) or 'sou' (second-order upwind), and RB-GS diffusion sweeps (iters, default 50). The scalar is a registered field (get_field/set_field/diagnostics.field_view). Requires geometry (set_solid/set_pressure_geometry) for the openness-weighted operators. Without cutcell=True, beside a solid in a moving fluid, the ghost projection (the default scheme of SolverColocated in a periodic box) is refused: step() raises ValueError. Use set_collocated_scheme('gauge-exact') or Solver.
+        Register a transported scalar (temperature/concentration/...): constant diffusivity (length^2/time, in the solver's physical units -- cells^2 per time unit without an extent), advection scheme 'fou' (first-order upwind), 'koren' (Koren TVD, the default) or 'sou' (second-order upwind), and RB-GS diffusion sweeps (iters, default 50). The scalar is a registered field (get_field/set_field/diagnostics.field_view). Without cutcell=True it needs set_solid(..., cutcell_pressure=True) or set_pressure_geometry (else step() raises RuntimeError), and beside a solid in a moving fluid the ghost projection (the default scheme of SolverColocated in a periodic box) is refused with a ValueError: use set_collocated_scheme('gauge-exact') or Solver.
 
-        cutcell=True selects the cut-cell discretization (doc/scalar_ibm_design.md): kappa (fluid fraction) storage, the scalar's own apertures, wall conditions per body (set_scalar_wall, default insulating), sources (set_scalar_source), BiCGStab to a residual tolerance (set_scalar_residual_tolerance; iters must then be None), a steady solve (solve_scalar_steady) and per-body wall fluxes (scalar_wall_flux). Cells that are not fluid unknowns hold 0. Advection is not yet part of the cut-cell operator.
+        cutcell=True selects the cut-cell discretization (doc/scalar_ibm_design.md): kappa (fluid fraction) storage, the scalar's own apertures, wall conditions per body (set_scalar_wall, default insulating), sources (set_scalar_source), BiCGStab to a residual tolerance (set_scalar_residual_tolerance; iters must then be None), a steady solve (solve_scalar_steady) and per-body wall fluxes (scalar_wall_flux). Cells that are not fluid unknowns hold 0.
         """
 
     @overload
@@ -1447,7 +1447,7 @@ class Solver:
 
     def advance_scalars(self) -> None:
         """
-        Advance all registered scalars one dt with the current velocity (also done by step()). Raises until a time step was given (set_dt), and, beside a solid, after a change from the scheme 'ghost' to another one until the next step().
+        Advance all registered scalars one dt with the current velocity (also done by step()). Raises until a time step was given (set_dt), and, beside a solid, after a change from the scheme 'ghost' to another one until the next step(). SolverColocated raises in a moving fluid from a new geometry (rebuild_geometry too) until the next step().
         """
 
     def enable_vof(self) -> None:
@@ -1952,7 +1952,7 @@ class SolverColocatedDiagnostics:
 
     def set_pressure_strict(self, on: bool) -> None:
         """
-        Raise instead of report when the pressure preconditioner returns a non-finite correction. DEFAULT False: the shipped behaviour caps the solve, prints one line, and raises the pressure_solve_failed() flag, so a check can catch it without changing control flow. True turns the same event into an exception.
+        Raise instead of report when the pressure solve meets a value that is not finite, in its right-hand side, its operator or its preconditioner. DEFAULT False: the shipped behaviour caps the solve, warns once per solver (RuntimeWarning), and raises the pressure_solve_failed() flag, so a check can catch it without changing control flow. True turns the same event into an exception.
         """
 
     @property
@@ -2065,7 +2065,7 @@ class SolverColocatedDiagnostics:
 
     def last_momentum_residual(self) -> float:
         """
-        max over components of max|r|/max|b| at exit of the last step's momentum solves (residual mode only; -1 otherwise). At the cap of the 'chebyshev' solve: before its last update.
+        max over components of max|r|/max|b| at exit of the last step's momentum solves (residual mode only; -1 otherwise), infinite if one met a NaN or an infinity. At the cap of the 'chebyshev' solve: before its last update.
         """
 
     def set_deferred_correction(self, on: bool) -> None:
@@ -2136,7 +2136,7 @@ class SolverColocatedDiagnostics:
 
     def set_ghost_projection(self, on: bool, matrix_order: int = 2, rhs_order: int = 2) -> None:
         """
-        QUARANTINED 2026-08-18 (verification only, unsupported): superseded by the gauge-exact collocated scheme, which matches its accuracy at 5-6x lower cost. Kept as the independent second discretization behind the cross-IBM physics gate. Enabling it on the collocated grid silently selects the plain face map, since it owns the operators the gauge-exact scheme replaces. EXPERIMENTAL directional ghost-cell projection (second staggered IBM): point-based FD divergence with wall-anchored directional closures instead of the openness-weighted cut-cell projection; solved by MG-preconditioned BiCGStab. Call BEFORE set_solid (a later call raises; on=False is accepted then, and step() must follow before a scalar or a volume fraction is advanced on its own). Closure orders (1=linear, 2=quadratic): (matrix_order, rhs_order) = (2,2) full quadratic 13-point matrix; (1,1) linear 7-point; (1,2) mixed/deferred — 2nd-order steady constraint on a 7-point matrix. Collocated: the same closures/matrix on the face-averaged field, plus a directional (one-sided 2nd-order) cell gradient for the -grad(P) predictor and cell correction; requires face_interp 0. v1: single-rank, periodic + IBM, stationary walls (a moving scene instance raises ValueError, in either order); incompatible with porous/variable-rho/domain-BC/Chebyshev.
+        QUARANTINED 2026-08-18 (verification only, unsupported): superseded by the gauge-exact collocated scheme, which matches its accuracy at 5-6x lower cost. Kept as the independent second discretization behind the cross-IBM physics gate. Enabling it on the collocated grid silently selects the plain face map, since it owns the operators the gauge-exact scheme replaces. EXPERIMENTAL directional ghost-cell projection (second staggered IBM): point-based FD divergence with wall-anchored directional closures instead of the openness-weighted cut-cell projection; solved by MG-preconditioned BiCGStab. Call BEFORE set_solid (a later call raises; on=False is accepted then, and step() must follow before a scalar or a volume fraction is advanced on its own). Beside a solid in a moving fluid step() raises ValueError with VoF or a scalar: their fluxes do not hold the closure terms. Closure orders (1=linear, 2=quadratic): (matrix_order, rhs_order) = (2,2) full quadratic 13-point matrix; (1,1) linear 7-point; (1,2) mixed/deferred — 2nd-order steady constraint on a 7-point matrix. Collocated: the same closures/matrix on the face-averaged field, plus a directional (one-sided 2nd-order) cell gradient for the -grad(P) predictor and cell correction; requires face_interp 0. v1: single-rank, periodic + IBM, stationary walls (a moving scene instance raises ValueError, in either order); incompatible with porous/variable-rho/domain-BC/Chebyshev.
         """
 
     def pressure_mg_level_ratios(self) -> list[list[int]]:
@@ -2198,14 +2198,14 @@ class SolverColocatedDiagnostics:
 
     def last_pressure_true_residual(self) -> float:
         """
-        The last MG-PCG / flexible-CG pressure solve's TRUE residual max|b - A x| divided by its stop tolerance rtol * r0 (r0 the initial residual, or the balanced-force projection's full right-hand side): <= 1 means the exit really meets the tolerance; above max(10, 1e-8 / rtol) the solve counts in num_pressure_unconverged_solves. Unit-free. Not updated by Chebyshev or ghost-projection (BiCGStab) solves; 0 before the first CG solve and after one with a zero right-hand side.
+        The last MG-PCG / flexible-CG pressure solve's TRUE residual max|b - A x| divided by its stop tolerance rtol * r0 (r0 the initial residual, or the balanced-force projection's full right-hand side): <= 1 means the exit really meets the tolerance; above max(10, 1e-8 / rtol) the solve counts in num_pressure_unconverged_solves. Unit-free. Not updated by Chebyshev or ghost-projection (BiCGStab) solves; 0 before the first CG solve and after one with a zero right-hand side; infinite after one that was not finite.
         """
 
     def pressure_solve_failed(self) -> bool:
         """
-        Did the last pressure solve break down on a non-finite recurrence scalar (a preconditioner or operator that produced NaN/Inf)?
+        Did the last pressure solve break down on a value that is not finite (a right-hand side, preconditioner or operator that holds NaN/Inf)?
 
-        The driver then zeroes the correction and continues -- so the projection was handed NOTHING for that step and the run is invalid. Until 2026-09-04 the only trace was one line on stdout ('preconditioner produced non-finite z') while last_pressure_iterations() reported 0, i.e. a perfectly healthy-looking solve (measured: examples/pore-scale-imbibition, a 3.1-cell throat). Set set_pressure_strict(True) to raise instead.
+        The driver then zeroes the correction and continues -- so the projection was handed NOTHING for that step and the run is invalid. Set set_pressure_strict(True) to raise instead.
         """
 
     def last_step_timers(self) -> dict:
@@ -2216,7 +2216,7 @@ class SolverColocatedDiagnostics:
     @property
     def num_momentum_stalled_solves(self) -> int:
         """
-        How many momentum solves (one per velocity component and Picard iteration) since construction were ended by the solver's round-off / stagnation guard -- the residual no longer decreased between two checks -- while it was still above the asked tolerance (set_velocity_residual_tolerance) and above the round-off of its own terms. Such a velocity does not solve the momentum equation. The first one raises a RuntimeWarning from step(), on every rank (Python's default filters print it on rank 0 only). A solve that used up its sweeps or V-cycles is not counted here but in num_momentum_capped_solves. Reads only: the results are the same with and without the count. Identical on every rank.
+        How many momentum solves (one per velocity component and Picard iteration) since construction were ended by the solver's round-off / stagnation guard -- the residual no longer decreased between two checks -- while it was still above the asked tolerance (set_velocity_residual_tolerance) and above the round-off of its own terms. Such a velocity does not solve the momentum equation. The first one raises a RuntimeWarning from step(), on every rank (Python's default filters print it on rank 0 only). A solve that used up its sweeps or V-cycles is not counted here but in num_momentum_capped_solves. Reads only: the results are the same with and without the count. A solve that met a NaN or an infinity counts here too, with a warning of its own. Identical on every rank.
         """
 
     @property
@@ -3103,7 +3103,7 @@ class SolverColocated:
 
     def set_solid(self, sdf: Annotated[NDArray[numpy.float64], dict(order='F')], cutcell_pressure: bool = False) -> None:
         """
-        Set the solid SDF as a Fortran-order (nx,ny,nz) float64 array sampled at cell_centers() (negative inside the solid, positive in fluid, in the solver's length unit). cutcell_pressure=True enables the open-face-weighted cut-cell pressure operator (proper no-slip); it composes with domain BCs, so this is the single call for a no-slip immersed body in an inflow/outflow domain. The multigrid coarse operators are always the rediscretized per-level cut-cell operators (the former `pressure_coarse=` mode selector is gone).
+        Set the solid SDF as a Fortran-order (nx,ny,nz) float64 array sampled at cell_centers() (negative inside the solid, positive in fluid, in the solver's length unit). cutcell_pressure=True enables the open-face-weighted cut-cell pressure operator (proper no-slip); it composes with domain BCs, so this is the single call for a no-slip immersed body in an inflow/outflow domain. With False no projection runs, and VoF and a scalar without cutcell=True raise in step(). The multigrid coarse operators are always the rediscretized per-level cut-cell operators.
         """
 
     def set_state(self, u: Annotated[NDArray[numpy.float64], dict(order='F')], v: Annotated[NDArray[numpy.float64], dict(order='F')], w: Annotated[NDArray[numpy.float64], dict(order='F')]) -> None:
@@ -3216,9 +3216,9 @@ class SolverColocated:
 
     def add_scalar(self, name: str, diffusivity: float = 0.0, scheme: str = 'koren', iters: int | None = None, cutcell: bool = False) -> None:
         """
-        Register a transported scalar (temperature/concentration/...): constant diffusivity (length^2/time, in the solver's physical units -- cells^2 per time unit without an extent), advection scheme 'fou' (first-order upwind), 'koren' (Koren TVD, the default) or 'sou' (second-order upwind), and RB-GS diffusion sweeps (iters, default 50). The scalar is a registered field (get_field/set_field/diagnostics.field_view). Requires geometry (set_solid/set_pressure_geometry) for the openness-weighted operators. Without cutcell=True, beside a solid in a moving fluid, the ghost projection (the default scheme of SolverColocated in a periodic box) is refused: step() raises ValueError. Use set_collocated_scheme('gauge-exact') or Solver.
+        Register a transported scalar (temperature/concentration/...): constant diffusivity (length^2/time, in the solver's physical units -- cells^2 per time unit without an extent), advection scheme 'fou' (first-order upwind), 'koren' (Koren TVD, the default) or 'sou' (second-order upwind), and RB-GS diffusion sweeps (iters, default 50). The scalar is a registered field (get_field/set_field/diagnostics.field_view). Without cutcell=True it needs set_solid(..., cutcell_pressure=True) or set_pressure_geometry (else step() raises RuntimeError), and beside a solid in a moving fluid the ghost projection (the default scheme of SolverColocated in a periodic box) is refused with a ValueError: use set_collocated_scheme('gauge-exact') or Solver.
 
-        cutcell=True selects the cut-cell discretization (doc/scalar_ibm_design.md): kappa (fluid fraction) storage, the scalar's own apertures, wall conditions per body (set_scalar_wall, default insulating), sources (set_scalar_source), BiCGStab to a residual tolerance (set_scalar_residual_tolerance; iters must then be None), a steady solve (solve_scalar_steady) and per-body wall fluxes (scalar_wall_flux). Cells that are not fluid unknowns hold 0. Advection is not yet part of the cut-cell operator.
+        cutcell=True selects the cut-cell discretization (doc/scalar_ibm_design.md): kappa (fluid fraction) storage, the scalar's own apertures, wall conditions per body (set_scalar_wall, default insulating), sources (set_scalar_source), BiCGStab to a residual tolerance (set_scalar_residual_tolerance; iters must then be None), a steady solve (solve_scalar_steady) and per-body wall fluxes (scalar_wall_flux). Cells that are not fluid unknowns hold 0.
         """
 
     @overload
@@ -3290,7 +3290,7 @@ class SolverColocated:
 
     def advance_scalars(self) -> None:
         """
-        Advance all registered scalars one dt with the current velocity (also done by step()). Raises until a time step was given (set_dt), and, beside a solid, after a change from the scheme 'ghost' to another one until the next step().
+        Advance all registered scalars one dt with the current velocity (also done by step()). Raises until a time step was given (set_dt), and, beside a solid, after a change from the scheme 'ghost' to another one until the next step(). SolverColocated raises in a moving fluid from a new geometry (rebuild_geometry too) until the next step().
         """
 
     def enable_vof(self) -> None:
@@ -3975,7 +3975,6 @@ class _AndersonAccelerator:
     def disable(self) -> None:
         """Stop accelerating for good; step() is then a plain step."""
 
-
 class _AndersonAcceleratorColocated:
     """
     Anderson accelerator of a steady march (doc/steady_acceleration.md): type-II Anderson on the march state (velocity + P, plus the collocated face field under projected-face advection), velocity-only metric. Created by s.diagnostics.anderson_accelerator(); the public driver is peclet.flow.march_to_steady. step(accelerate) is ONE call of the solver's step() (preceded by the lazy mix when accelerate and a mix is pending); between calls the solver always holds a genuine step output.
@@ -4037,4 +4036,3 @@ class _AndersonAcceleratorColocated:
 
     def disable(self) -> None:
         """Stop accelerating for good; step() is then a plain step."""
-

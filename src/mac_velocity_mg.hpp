@@ -34,6 +34,7 @@
 #include "mac_ibm.hpp"            // ibmRbgsStencilColor (pin smoother), MConst
 #include "mac_velocity_mg_cut_cell.hpp"
 #include "mac_velocity_mg_stop.hpp"
+#include "max_norm.hpp"
 #include "periodic_ghosts.hpp"
 #include "policy.hpp"
 #include "staggered_advection.hpp"  // fou_operator_aniso (upwind-convective coarse op)
@@ -89,9 +90,7 @@ inline void residualVarPinMax(CCConst x, CCConst b, FPC AC, FPC AW, FPC AE, FPC 
         }
         if (holdAxis >= 0 && (holdAxis == 0 ? lx : (holdAxis == 1 ? ly : lz)) == holdIdx)
           r = 0.0;
-        const double ar = Kokkos::fabs(r);
-        if (ar > m)
-          m = ar;
+        raiseMax(m, Kokkos::fabs(r));
         const double ad = Kokkos::fabs(b(i) - r);
         if (ad > d)
           d = ad;
@@ -325,6 +324,17 @@ inline double maxAbsInner(CCConst a, C3 e, int g) {
         const double d = Kokkos::fabs(a(i));
         if (d > acc)
           acc = d;
+      },
+      Kokkos::Max<double>(m));
+  return m;
+}
+// max |r| of a residual over the inner cells, infinite if one of them is not a number.
+inline double maxResidualInner(CCConst r, C3 e, int g) {
+  double m = 0.0;
+  ccReduce3(
+      "peclet::flow::vmg_max_residual", C3{g, g, g}, C3{e.x - g, e.y - g, e.z - g},
+      KOKKOS_LAMBDA(int x, int y, int z, double& acc) {
+        raiseMax(acc, Kokkos::fabs(r((long)x + (long)y * e.x + (long)z * (long)e.x * e.y)));
       },
       Kokkos::Max<double>(m));
   return m;
@@ -960,7 +970,7 @@ class VelocityMG {
     // the held normal face (-side) is imposed, not solved: not part of the convergence measure
     if (bcMode_ && heldComp_ >= 0 && holdsLowFace(heldComp_) && touches(l0, 2 * heldComp_))
       zeroPlane(l0.res, l0.ext, heldComp_, G);
-    return solveMax(maxAbsInner(CCConst(l0.res), l0.ext, G), comm);
+    return solveMax(maxResidualInner(CCConst(l0.res), l0.ext, G), comm);
   }
   // solve A x = b (b,x on the level-0 G=2 block): up to nvc V-cycles. Solution left in x.
   // Two optional stops (global max under MPI):

@@ -230,10 +230,11 @@ inline void bindDiagnosticsSolverOptions(C& cls) {
   cls.def(
       "set_pressure_strict", [](D& diag, bool on) { return diag.s->setPressureStrict(on); },
       nb::arg("on"),
-      "Raise instead of report when the pressure preconditioner returns a non-finite "
-      "correction. DEFAULT False: the shipped behaviour caps the solve, prints one line, and "
-      "raises the pressure_solve_failed() flag, so a check can catch it without changing "
-      "control flow. True turns the same event into an exception.");
+      "Raise instead of report when the pressure solve meets a value that is not finite, in its "
+      "right-hand side, its operator or its preconditioner. DEFAULT False: the shipped behaviour "
+      "caps the solve, warns once per solver (RuntimeWarning), and raises the "
+      "pressure_solve_failed() flag, so a check can catch it without changing control flow. True "
+      "turns the same event into an exception.");
   cls.def_prop_ro(
       "pressure_strict", [](D& diag) { return diag.s->pressureStrict(); },
       "Whether a non-finite pressure preconditioner output raises (see "
@@ -409,7 +410,8 @@ inline void bindDiagnosticsPressure(C& cls) {
   cls.def(
       "last_momentum_residual", [](D& diag) { return diag.s->lastMomentumResidual(); },
       "max over components of max|r|/max|b| at exit of the last step's momentum solves "
-      "(residual mode only; -1 otherwise). At the cap of the 'chebyshev' solve: before its last "
+      "(residual mode only; -1 otherwise), infinite if one met a NaN or an infinity. At the cap of "
+      "the 'chebyshev' solve: before its last "
       "update.");
   cls.def(
       "set_deferred_correction", [](D& diag, bool on) { return diag.s->setDeferredCorrection(on); },
@@ -610,22 +612,22 @@ inline void bindDiagnosticsPressure(C& cls) {
       },
       nb::arg("on"), nb::arg("matrix_order") = 2, nb::arg("rhs_order") = 2,
       "QUARANTINED 2026-08-18 (verification only, unsupported): superseded by the gauge-exact "
-      "collocated scheme, which matches its accuracy at 5-6x lower cost. Kept as the "
-      "independent second discretization behind the cross-IBM physics gate. Enabling it on the "
-      "collocated grid silently selects the plain face map, since it owns the operators the "
-      "gauge-exact scheme replaces. EXPERIMENTAL directional ghost-cell projection (second "
-      "staggered IBM): point-based FD "
-      "divergence with wall-anchored directional closures instead of the openness-weighted "
-      "cut-cell projection; solved by MG-preconditioned BiCGStab. Call BEFORE set_solid (a "
-      "later call raises; on=False is accepted then, and step() must follow before a scalar or a "
-      "volume fraction is advanced on its own). "
-      "Closure orders (1=linear, 2=quadratic): (matrix_order, rhs_order) = (2,2) full "
-      "quadratic 13-point matrix; (1,1) linear 7-point; (1,2) mixed/deferred — 2nd-order "
-      "steady constraint on a 7-point matrix. Collocated: the same closures/matrix on the "
-      "face-averaged field, plus a directional (one-sided 2nd-order) cell gradient for the "
-      "-grad(P) predictor and cell correction; requires face_interp 0. v1: single-rank, "
-      "periodic + IBM, stationary walls (a moving scene instance raises ValueError, in either "
-      "order); incompatible with porous/variable-rho/domain-BC/Chebyshev.");
+      "collocated scheme, which matches its accuracy at 5-6x lower cost. Kept as the independent "
+      "second discretization behind the cross-IBM physics gate. Enabling it on the collocated "
+      "grid silently selects the plain face map, since it owns the operators the gauge-exact "
+      "scheme replaces. EXPERIMENTAL directional ghost-cell projection (second staggered IBM): "
+      "point-based FD divergence with wall-anchored directional closures instead of the "
+      "openness-weighted cut-cell projection; solved by MG-preconditioned BiCGStab. Call BEFORE "
+      "set_solid (a later call raises; on=False is accepted then, and step() must follow before a "
+      "scalar or a volume fraction is advanced on its own). Beside a solid in a moving fluid "
+      "step() raises ValueError with VoF or a scalar: their fluxes do not hold the closure terms. "
+      "Closure orders (1=linear, 2=quadratic): (matrix_order, rhs_order) = (2,2) full quadratic "
+      "13-point matrix; (1,1) linear 7-point; (1,2) mixed/deferred — 2nd-order steady constraint "
+      "on a 7-point matrix. Collocated: the same closures/matrix on the face-averaged field, plus "
+      "a directional (one-sided 2nd-order) cell gradient for the -grad(P) predictor and cell "
+      "correction; requires face_interp 0. v1: single-rank, periodic + IBM, stationary walls (a "
+      "moving scene instance raises ValueError, in either order); incompatible with "
+      "porous/variable-rho/domain-BC/Chebyshev.");
   cls.def(
       "pressure_mg_level_ratios", [](D& diag) { return diag.s->pressureMgLevelRatios(); },
       "The pressure multigrid's per-level coarsening ratio, one (rx, ry, rz) per level "
@@ -725,16 +727,13 @@ inline void bindDiagnosticsPressure(C& cls) {
       "above max(10, 1e-8 / rtol) the solve counts in num_pressure_unconverged_solves. "
       "Unit-free. Not updated "
       "by Chebyshev or ghost-projection (BiCGStab) solves; 0 before the first CG solve and "
-      "after one with a zero right-hand side.");
+      "after one with a zero right-hand side; infinite after one that was not finite.");
   cls.def(
       "pressure_solve_failed", [](D& diag) { return diag.s->pressureSolveFailed(); },
-      "Did the last pressure solve break down on a non-finite recurrence scalar (a "
-      "preconditioner or operator that produced NaN/Inf)?\n\n"
+      "Did the last pressure solve break down on a value that is not finite (a right-hand side, "
+      "preconditioner or operator that holds NaN/Inf)?\n\n"
       "The driver then zeroes the correction and continues -- so the projection was handed "
-      "NOTHING for that step and the run is invalid. Until 2026-09-04 the only trace was one "
-      "line on stdout ('preconditioner produced non-finite z') while "
-      "last_pressure_iterations() reported 0, i.e. a perfectly healthy-looking solve "
-      "(measured: examples/pore-scale-imbibition, a 3.1-cell throat). Set "
+      "NOTHING for that step and the run is invalid. Set "
       "set_pressure_strict(True) to raise instead.");
   cls.def(
       "last_step_timers",
@@ -767,12 +766,12 @@ inline void bindDiagnosticsMomentum(C& cls) {
       "How many momentum solves (one per velocity component and Picard iteration) since "
       "construction were ended by the solver's round-off / stagnation guard -- the residual no "
       "longer decreased between two checks -- while it was still above the asked tolerance "
-      "(set_velocity_residual_tolerance) and above the round-off of its own terms. Such a velocity "
-      "does not solve the momentum equation. The first one raises a RuntimeWarning from step(), "
-      "on every rank (Python's default filters print it on rank 0 only). A "
-      "solve that used up its sweeps or V-cycles is not counted here but in "
-      "num_momentum_capped_solves. Reads only: the results are the same with and without the "
-      "count. Identical on every rank.");
+      "(set_velocity_residual_tolerance) and above the round-off of its own terms. Such a "
+      "velocity does not solve the momentum equation. The first one raises a RuntimeWarning from "
+      "step(), on every rank (Python's default filters print it on rank 0 only). A solve that "
+      "used up its sweeps or V-cycles is not counted here but in num_momentum_capped_solves. "
+      "Reads only: the results are the same with and without the count. A solve that met a NaN or "
+      "an infinity counts here too, with a warning of its own. Identical on every rank.");
   cls.def_prop_ro(
       "num_momentum_capped_solves", [](D& diag) { return diag.s->numMomentumCappedSolves(); },
       "How many momentum solves (one per velocity component and Picard iteration) since "
