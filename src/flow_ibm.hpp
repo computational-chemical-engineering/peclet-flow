@@ -705,6 +705,7 @@ class Solver {
   //   (1,2) MIXED/deferred: 2nd-order steady constraint with a 7-point near-symmetric matrix —
   //         the operator mismatch converges through the time stepping (measured rate ~0.4).
   void setGhostProjection(bool on, int matrixOrder = 2, int rhsOrder = 2);
+  void requireGhostProjectionScope() const;  // throws where it cannot be switched on
 
 
   // Analytic-SDF capability: EXACT wall-crossing fractions overriding the linear-interp theta in

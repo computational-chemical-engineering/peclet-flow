@@ -704,9 +704,27 @@ void Solver<Grid>::setPressureFcg(bool on, int maxit, double rtol) {
 }
 
 template <class Grid>
-void Solver<Grid>::setGhostProjection(bool on, int matrixOrder, int rhsOrder) {
-  if (on && hasMovingInstance())
+void Solver<Grid>::requireGhostProjectionScope() const {
+  if (hasMovingInstance())
     throw std::invalid_argument(std::string("set_ghost_projection") + kGhostMotion);
+  if (geometryBuilt_)
+    throw std::runtime_error(
+        "set_ghost_projection / set_collocated_scheme('ghost'): call BEFORE set_solid -- the "
+        "ghost overlay is built with the geometry");
+  if (porous_ || varRho_ || hasBc_ || useChebyshev_)
+    throw std::runtime_error(
+        "set_ghost_projection: incompatible with porous/variable-rho/domain-BC/Chebyshev (v1)");
+  if (distributed_ && (hasExactCross_ || hasOpenOverride_))
+    throw std::runtime_error(
+        "set_ghost_projection: exact-crossings/openness-override are single-rank only");
+}
+
+template <class Grid>
+void Solver<Grid>::setGhostProjection(bool on, int matrixOrder, int rhsOrder) {
+  if (matrixOrder < 1 || matrixOrder > 2 || rhsOrder < 1 || rhsOrder > 2)
+    throw std::runtime_error("set_ghost_projection: matrix_order/rhs_order must be 1 or 2");
+  if (on)
+    requireGhostProjectionScope();
   if constexpr (Grid::collocated) {
     // Collocated ghost mode: the SAME phi matrix/closures on the 1/2-1/2 face-averaged field
     // (the face correction uf -= grad(phi) is the identical substitution), plus the directional
@@ -718,18 +736,6 @@ void Solver<Grid>::setGhostProjection(bool on, int matrixOrder, int rhsOrder) {
                         // scheme replaces, so it selects the plain face map itself rather than
                         // throwing on the (now default) gauge-exact scheme.
   }
-  if (on && geometryBuilt_)
-    throw std::runtime_error(
-        "set_ghost_projection / set_collocated_scheme('ghost'): call BEFORE set_solid -- the "
-        "ghost overlay is built with the geometry");
-  if (on && (porous_ || varRho_ || hasBc_ || useChebyshev_))
-    throw std::runtime_error(
-        "set_ghost_projection: incompatible with porous/variable-rho/domain-BC/Chebyshev (v1)");
-  if (matrixOrder < 1 || matrixOrder > 2 || rhsOrder < 1 || rhsOrder > 2)
-    throw std::runtime_error("set_ghost_projection: matrix_order/rhs_order must be 1 or 2");
-  if (on && distributed_ && (hasExactCross_ || hasOpenOverride_))
-    throw std::runtime_error(
-        "set_ghost_projection: exact-crossings/openness-override are single-rank only");
   if (!on)
     dropGhostProjection();
   ghostProjection_ = on;

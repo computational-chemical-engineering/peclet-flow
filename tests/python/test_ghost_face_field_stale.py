@@ -10,7 +10,8 @@ A steady flow past a sphere under the ghost projection, then another scheme:
   and change no field;
 - they still do after set_velocity, set_state, set_field('u'), rebuild_geometry and a failed switch back;
 - after one step() the uniform scalar stays 1 to 1e-11;
-- a fluid at rest and a flow under a scheme chosen from the start are not refused.
+- a fluid at rest and a flow under a scheme chosen from the start are not refused;
+- a refused switch back to 'ghost' (set_solid was called) leaves 'gauge-exact' in force; it used to select 'plain'.
 
 Run: OMP_NUM_THREADS=2 PYTHONPATH=<build> [mpirun -np 2] python tests/python/test_ghost_face_field_stale.py
 Exit 0 pass, 1 fail, 77 skipped (no module).
@@ -179,6 +180,21 @@ def allowed():
     report(off(s) < 1e-11, f"a new set_solid: 1 moves by {off(s):.1e}")
 
 
+def refused_switch():
+    runs = []
+    for ask in (False, True):
+        s = flow(pf.SolverColocated, "gauge-exact", steps=3)
+        if ask:
+            try:
+                s.set_collocated_scheme("ghost")
+                report(False, "'ghost' was accepted after set_solid")
+            except RuntimeError:
+                pass
+        s.step()
+        runs.append(np.stack([*velocity(s), np.asarray(s.get_p())]))
+    report(np.array_equal(*runs), f"a refused 'ghost' changes the next step by {np.abs(runs[0] - runs[1]).max():.1e}")
+
+
 def with_vof(s):
     s.enable_vof()
     s.set_vof(local(FLUID))
@@ -208,6 +224,7 @@ def volume_fraction():
 if __name__ == "__main__":
     scalars()
     allowed()
+    refused_switch()
     volume_fraction()
     if not COMM or COMM.rank == 0:
         print("PASS" if not FAILED else f"FAIL: {len(FAILED)}")
