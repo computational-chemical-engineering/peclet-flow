@@ -1300,6 +1300,10 @@ class Solver {
   void buildVelocityOverlays(bool resetU);
 
 
+  // The face velocities go with a velocity that was set to zero.
+  void dropFaceField();
+
+
 
   /// Repair a cell-centred geometry field's ghost band on every rank-owned NON-PERIODIC domain
   /// face, which the periodic/halo fill filled from the opposite side of the domain: type 4

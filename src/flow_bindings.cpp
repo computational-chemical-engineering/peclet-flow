@@ -168,6 +168,8 @@ static void bind_solver(nb::module_& m, const char* name, const char* diag_name)
   fb::bindSolverReadback<Grid>(cls);
   fb::bindSolverControls<Grid>(cls);
   fb::bindSolverGeometry<Grid>(cls);
+  fb::bindSolverMotion<Grid>(cls);
+  fb::bindSolverLoads<Grid>(cls);
   fb::bindSolverStepping<Grid>(cls);
   fb::bindSolverState<Grid>(cls);
   fb::bindSolverScalar<Grid>(cls);

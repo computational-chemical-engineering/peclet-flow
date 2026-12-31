@@ -12,8 +12,7 @@
 
 namespace peclet::flow::bindings {
 
-/// `Solver` (and its collocated twin): domain BCs, pressure geometry, scenes, instances,
-/// hydrodynamic loads and the solid.
+/// `Solver` (and its collocated twin): domain BCs, pressure geometry and scenes.
 template <class Grid, class C>
 inline void bindSolverGeometry(C& cls) {
   using S = BoundSolver<Grid>;
@@ -96,6 +95,12 @@ inline void bindSolverGeometry(C& cls) {
           "false again if no scene has been given yet. set_solid_from_scene and the "
           "scene-derived per-body hydrodynamic force/motion bookkeeping all require this to be "
           "True first.");
+}
+
+/// `Solver` (and its collocated twin): velocity and place of the scene instances.
+template <class Grid, class C>
+inline void bindSolverMotion(C& cls) {
+  using S = BoundSolver<Grid>;
   cls.def(
       "set_instance_motion",
       [](S& s, int i, std::array<double, 3> lin, std::array<double, 3> ang,
@@ -154,6 +159,12 @@ inline void bindSolverGeometry(C& cls) {
       "noise. Cells uncovered by the motion inherit zero, not an extrapolated fluid value. The "
       "wall velocities are those of set_instance_motion; none is derived from the change of the "
       "transforms, so without that call the walls are at rest.");
+}
+
+/// `Solver` (and its collocated twin): hydrodynamic loads and the solid.
+template <class Grid, class C>
+inline void bindSolverLoads(C& cls) {
+  using S = BoundSolver<Grid>;
   cls.def(
       "hydro_force_torque_reaction",
       [](S& s) {
