@@ -126,44 +126,50 @@ def uniform_along_z():
                 report(ok, text)
 
 
-def vortex(cls, dt, split=False):
+def vortex(cls, dt):
     """Velocity of one Fourier mode along x between walls at rest, no pressure at the start."""
     shape = (12, 12, 4)
-    c = Case(cls, shape, dt, 0.1, split)
+    c = Case(cls, shape, dt, 0.1, RANKS > 1)
     s = c.solver
     s.set_advection(False)
     s.set_domain_bc("-y", "wall")
     s.set_domain_bc("+y", "wall")
     s.set_pressure_geometry(c.local(np.full(shape, 100.0)))
 
-    def stream(x, y):
-        return np.sin(np.pi * y / shape[1]) ** 2 * np.cos(2 * np.pi * x / shape[0])
+    def stream(x, y):  # large, for the tolerance is absolute and the vortex decays
+        return 1e4 * np.sin(np.pi * y / shape[1]) ** 2 * np.cos(2 * np.pi * x / shape[0])
 
     x, y, _ = np.meshgrid(*(np.arange(n, dtype=float) for n in shape), indexing="ij")
     h = 0.0 if cls is pf.Solver else 0.5
     s.set_field("u", c.local(stream(x + h, y + 1) - stream(x + h, y)))
     s.set_field("v", c.local(stream(x, y + h) - stream(x + 1, y + h)))
-    s.diagnostics.set_outer_iterations(100)
-    s.diagnostics.set_outer_tolerance(1e-15)
+    s.diagnostics.set_outer_tolerance(1e-11)
     return c
 
 
-def decay_rate(cls, dt, split):
-    c = vortex(cls, dt, split)
-    last = u = None
-    for _ in range(int(400 / dt) + 3):
-        last = u
-        c.solver.step()
-        u = c.velocity()
-    ratio = (last * u).sum() / (last * last).sum()
-    return (1 / ratio - 1) / dt
+def decay_rates(cls, time_steps):
+    """The rate of the slowest mode, from the last of two converged steps with each time step."""
+    c = vortex(cls, time_steps[0])
+    s = c.solver
+    s.diagnostics.set_outer_iterations(20)
+    for _ in range(6):  # the other modes decay
+        s.step()
+    s.diagnostics.set_outer_iterations(100)
+    rates = []
+    for dt in time_steps:
+        s.set_dt(dt)
+        s.step()
+        last = c.velocity()
+        s.step()
+        rates.append(((last * last).sum() / (last * c.velocity()).sum() - 1) / dt)
+    return rates
 
 
 def fully_implicit():
-    # collocated: 2e-7; 3e-5 if only the ghost cells of the pressure beyond the walls are of the iteration before. It
-    # runs all 100 iterations of every step, so two time steps only: 15 minutes with three on two ranks of a GPU.
-    for cls, bar, steps in ((pf.Solver, 1e-7, (5.0, 20.0, 80.0)), (pf.SolverColocated, 1e-6, (20.0, 80.0))):
-        rates = [decay_rate(cls, dt, RANKS > 1) for dt in steps]
+    # Collocated: 2e-7 (100 iterations reach the implicit step to that, not to round-off), and 3e-3 if only the ghost
+    # cells of the pressure beyond the walls are of the iteration before.
+    for cls, bar, steps in ((pf.Solver, 1e-7, (80.0, 20.0, 5.0)), (pf.SolverColocated, 1e-6, (80.0, 20.0))):
+        rates = decay_rates(cls, steps)
         spread = np.ptp(rates) / rates[0]
         report(rates[0] > 0 and abs(spread) < bar, f"{cls.__name__}, decay rate at dt {steps}: "
                + ", ".join(f"{r:.10f}" for r in rates) + f", spread {spread:.1e}")
@@ -254,7 +260,7 @@ def used_up():
     """Iterations that end above the tolerance warn, once per solver; those that end below it, or without one, do not."""
     for cls in (pf.Solver, pf.SolverColocated):
         for outer, tolerance, expected in ((3, 1e-5, [1, 0]), (3, 0.0, [0, 0]), (3, 1e6, [0, 0])):
-            s = vortex(cls, 5.0, RANKS > 1).solver
+            s = vortex(cls, 5.0).solver
             s.diagnostics.set_outer_iterations(outer)
             s.diagnostics.set_outer_tolerance(tolerance)
             seen = on_every_rank(warned(s, "used up its outer iterations"))
