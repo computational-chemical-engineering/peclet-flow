@@ -720,6 +720,19 @@ void Solver<Grid>::requireGhostProjectionScope() const {
 }
 
 template <class Grid>
+void Solver<Grid>::requireGhostOperator(const char* who) const {
+  if (!ghostProjection_ || !cutcellPressure_ || !(porous_ || varRho_ || useChebyshev_))
+    return;
+  const char* what = porous_   ? "the porous continuity (set_porous_continuity)"
+                     : varRho_ ? "variable density"
+                               : "the Chebyshev pressure solve (set_pressure_chebyshev)";
+  throw std::runtime_error(std::string(who) + ": the ghost projection does not support " + what +
+                           ". Call " +
+                           (Grid::collocated ? "set_collocated_scheme('gauge-exact')"
+                                             : "diagnostics.set_ghost_projection(False)"));
+}
+
+template <class Grid>
 void Solver<Grid>::setGhostProjection(bool on, int matrixOrder, int rhsOrder) {
   if (matrixOrder < 1 || matrixOrder > 2 || rhsOrder < 1 || rhsOrder > 2)
     throw std::runtime_error("set_ghost_projection: matrix_order/rhs_order must be 1 or 2");

@@ -151,7 +151,8 @@ void Solver<Grid>::stepPrechecks() {
   vofStepPrecheck();
   superficialVelocityPrecheck();  // its scope, before the first mutator (same reason)
   embedStokesPrecheck();
-  ghostScalarPrecheck();
+  requireGhostOperator("step");
+  ghostTransportPrecheck();
   if (vofMomEnabled_)  // it advects with the face velocities of the step before
     refuseGhostFaceField("step",
                          "Call step() before enable_vof_momentum (or set_solid again, which sets "
@@ -1395,6 +1396,7 @@ void Solver<Grid>::filterCellField(CCField f, int axis) {
 template <class Grid>
 void Solver<Grid>::project() {
   requireTimeStep("project");
+  requireGhostOperator("project");
   projectAssembleDivergence();
   if (!coeffBuiltThisStep_)  // the balanced-force stage (B1) already built them this step
     projectBuildCoefficients();
@@ -1439,9 +1441,6 @@ void Solver<Grid>::projectAssembleDivergence() {
       // except at EXPLICIT slivers — faithfully modelled in the a-priori study).
       if (gpNRows_ < 0)
         throw std::runtime_error("ghost projection: call set_solid after set_ghost_projection");
-      if (porous_ || varRho_ || useChebyshev_)
-        throw std::runtime_error(
-            "ghost projection: porous/variable-rho/Chebyshev unsupported (v1)");
       divergOpen(CCConst(uf_), CCConst(vf_), CCConst(wf_), CCConst(oxb_), CCConst(oyb_),
                  CCConst(ozb_), div_, e_, G);
       gpDivergDelta(div_, CCConst(uf_), CCConst(vf_), CCConst(wf_), gpOv_, gpNRows_,
@@ -1464,9 +1463,6 @@ void Solver<Grid>::projectAssembleDivergence() {
       // serves the RHS here and the diagnostic in maxOpenDivergence (diagnostic == residual).
       if (gpNRows_ < 0)
         throw std::runtime_error("ghost projection: call set_solid after set_ghost_projection");
-      if (porous_ || varRho_ || useChebyshev_)
-        throw std::runtime_error(
-            "ghost projection: porous/variable-rho/Chebyshev unsupported (v1)");
       divergOpen(CCConst(C[0].u), CCConst(C[1].u), CCConst(C[2].u), CCConst(oxb_), CCConst(oyb_),
                  CCConst(ozb_), div_, e_, G);
       gpDivergDelta(div_, CCConst(C[0].u), CCConst(C[1].u), CCConst(C[2].u), gpOv_, gpNRows_,

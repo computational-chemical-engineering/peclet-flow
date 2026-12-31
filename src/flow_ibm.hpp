@@ -706,6 +706,8 @@ class Solver {
   //         the operator mismatch converges through the time stepping (measured rate ~0.4).
   void setGhostProjection(bool on, int matrixOrder = 2, int rhsOrder = 2);
   void requireGhostProjectionScope() const;  // throws where it cannot be switched on
+  // step() and project(): a mode that projection does not support was selected after it.
+  void requireGhostOperator(const char* who) const;
 
 
   // Analytic-SDF capability: EXACT wall-crossing fractions overriding the linear-interp theta in
@@ -3226,8 +3228,15 @@ class Solver {
   // the flux of a scalar without `cutcell` does not hold: beside a solid a uniform scalar would not
   // stay uniform. step() and advanceScalars() throw std::invalid_argument then, unless the fluid
   // is at rest; step() does so before it changes a field.
+  // The same holds for the liquid flux of VoF (refuseGhostVof).
+  bool ghostFaceFluxOpen() const;  // that projection is in force beside a solid
+  bool hasPlainScalar() const;     // a scalar without `cutcell`
   bool ghostScalarUnsupported() const;
-  void ghostScalarPrecheck() const;
+  double stepMotion() const;  // of this rank; 0 if nothing moves or drives the fluid
+  // max|u| of this rank over the cells and the faces: rebuild_geometry keeps the cells only.
+  double faceMotion() const;
+  void ghostTransportPrecheck();
+  void refuseGhostVof(const char* who, double motion);
   // `motion`: 0 on every rank if and only if nothing moves or drives the fluid.
   void refuseGhostScalar(const char* who, double motion) const;
 

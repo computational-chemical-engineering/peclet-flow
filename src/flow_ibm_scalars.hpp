@@ -62,9 +62,12 @@ void Solver<Grid>::setScalarBc(const std::string& name, int face, int type, doub
 }
 
 template <class Grid>
-bool Solver<Grid>::ghostScalarUnsupported() const {
-  if (!ghostProjection_ || !cutcellPressure_ || !hasSolid_)
-    return false;
+bool Solver<Grid>::ghostFaceFluxOpen() const {
+  return ghostProjection_ && cutcellPressure_ && hasSolid_;
+}
+
+template <class Grid>
+bool Solver<Grid>::hasPlainScalar() const {
   for (const auto& sc : scalars_)
     if (!sc.cutcell)
       return true;
@@ -72,16 +75,46 @@ bool Solver<Grid>::ghostScalarUnsupported() const {
 }
 
 template <class Grid>
-void Solver<Grid>::ghostScalarPrecheck() const {
-  if (!ghostScalarUnsupported())
-    return;
+bool Solver<Grid>::ghostScalarUnsupported() const {
+  return ghostFaceFluxOpen() && hasPlainScalar();
+}
+
+template <class Grid>
+double Solver<Grid>::stepMotion() const {
   // What the step starts from (velocity, pressure) and what drives it.
-  const bool driven =
-      hasCellForce_ || superficialAxis_ >= 0 || f_[0] != 0.0 || f_[1] != 0.0 || f_[2] != 0.0;
+  const bool forced = hasCellForce_ || csfActive() || f_[0] != 0.0 || f_[1] != 0.0 || f_[2] != 0.0;
+  const bool driven = forced || superficialAxis_ >= 0 || pcEnabled_ || pcHasUser_;
   double motion = std::max(driven ? 1.0 : 0.0, maxAbsInner(CCConst(P_), e_, G));
   for (int c = 0; c < 3; ++c)
     motion = std::max(motion, maxAbsInner(CCConst(C[c].u), e_, G));
-  refuseGhostScalar("step", motion);
+  return motion;
+}
+
+template <class Grid>
+void Solver<Grid>::ghostTransportPrecheck() {
+  const bool vof = vofEnabled_ && ghostFaceFluxOpen(), scalar = ghostScalarUnsupported();
+  if (!vof && !scalar)
+    return;
+  const double motion = stepMotion();
+  if (vof)
+    refuseGhostVof("step", motion);
+  if (scalar)
+    refuseGhostScalar("step", motion);
+}
+
+template <class Grid>
+void Solver<Grid>::refuseGhostVof(const char* who, double motion) {
+  if (!vofEnabled_ || !ghostFaceFluxOpen())
+    return;
+  requireVofGeometry(who);  // SolverColocated has no VoF beside a solid with any scheme
+  if (maxOverRanks(motion) == 0.0)
+    return;
+  throw std::invalid_argument(
+      std::string(who) +
+      ": the ghost projection (diagnostics.set_ghost_projection) does not support VoF beside a "
+      "solid in a moving fluid: its face velocities are free of divergence only together with its "
+      "closure terms, which the liquid flux does not hold. Call "
+      "diagnostics.set_ghost_projection(False), then step()");
 }
 
 template <class Grid>
@@ -99,16 +132,21 @@ void Solver<Grid>::refuseGhostScalar(const char* who, double motion) const {
 }
 
 template <class Grid>
-void Solver<Grid>::refuseGhostFaceField(const char* who, const char* project) const {
-  if (!ghostFaceField_ || ghostProjection_)
-    return;
-  double motion = 0.0;  // the cells too: rebuild_geometry keeps those and drops the faces
+double Solver<Grid>::faceMotion() const {
+  double motion = 0.0;
   for (int c = 0; c < 3; ++c) {
     motion = std::max(motion, maxAbsInner(CCConst(C[c].u), e_, G));
     if constexpr (Grid::collocated)
       motion = std::max(motion, maxAbsInner(advFaceView(c), e_, G));
   }
-  if (maxOverRanks(motion) == 0.0)
+  return motion;
+}
+
+template <class Grid>
+void Solver<Grid>::refuseGhostFaceField(const char* who, const char* project) const {
+  if (!ghostFaceField_ || ghostProjection_)
+    return;
+  if (maxOverRanks(faceMotion()) == 0.0)
     return;
   throw std::invalid_argument(
       std::string(who) +

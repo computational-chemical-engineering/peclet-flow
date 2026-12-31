@@ -35,6 +35,7 @@ void Solver<Grid>::advectVofKinematic(double dtPhysArg) {
   requireVofGeometry("advect_vof");
   requireFaceBlocks("advect_vof", false);
   refuseGhostFaceField("advect_vof");
+  refuseGhostVof("advect_vof", faceMotion());
   // ISSUES sweep item 5: on the collocated grid the advecting field is the MAC FACE field, and
   // a face field that was never built is all zeros — which the divergence guard below happily
   // certifies as solenoidal, so the whole advection became a silent no-op. `set_state` /
@@ -266,6 +267,8 @@ template <class Grid>
 void Solver<Grid>::advectVof() {
   if (!vofEnabled_)
     return;
+  if (ghostFaceFluxOpen())  // step() has checked this already, before it changed a field
+    refuseGhostVof("step", faceMotion());
   // Rung W2: with the block container on, the colour is the BLOCKS' state and the registered
   // "C" is the union derived from it — so the step's colour stage is the block advection, in
   // exactly this slot and for exactly the same reason (the face field has just been projected).

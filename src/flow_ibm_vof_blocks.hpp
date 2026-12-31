@@ -228,8 +228,10 @@ template <class Grid>
 void Solver<Grid>::advectVofBlocksInternal(double dt, bool requireSolenoidal) {
   if (!vofBlocks_)
     throw std::runtime_error("advect_vof_blocks: call enable_vof_blocks first");
-  if (requireSolenoidal)
+  if (requireSolenoidal) {
     refuseGhostFaceField("advect_vof_blocks");
+    refuseGhostVof("advect_vof_blocks", faceMotion());
+  }
   const double div = requireSolenoidal ? maxOpenDivergenceInternal() : 0.0;  // index-unit gate
   if (!(div <= 1e-10)) {
     char msg[320];

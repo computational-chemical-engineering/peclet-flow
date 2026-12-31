@@ -85,7 +85,8 @@ Design record: `doc/history/vof_workorders_v34.md` (rungs V3, V4); collocated fo
 
 With `set_solid(sdf, cutcell_pressure=True)` the color is transported through the solid: geometric
 fluxes weighted by the face openness, the update in fluid-volume units (`Σ ε C` conserved). The
-staircase operator (`cutcell_pressure=False`) has no openness and is not supported. VoF momentum
+staircase operator (`cutcell_pressure=False`) has no openness and is not supported. Nor is
+`diagnostics.set_ghost_projection(True)`: beside a solid in a moving fluid `step()` raises. VoF momentum
 runs its cut-cell flux path there. Design record: `doc/history/vof_workorders_v5.md` (V5a).
 
 ## 6. Wetting: static and dynamic contact angle, wall slip
