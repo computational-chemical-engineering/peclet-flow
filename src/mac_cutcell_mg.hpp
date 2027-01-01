@@ -229,34 +229,14 @@ KOKKOS_INLINE_FUNCTION void cutcellResidualCell(const RV& r, const XV& x, const 
 }
 inline void residualCutcell(CCField r, CCConst x, CCConst b, FPC AC, FPC AW, FPC AE, FPC AS, FPC AN,
                             FPC AB, FPC AT, C3 e, int g) {
-  ccFor3(
-      "peclet::flow::cc_residual", C3{g, g, g}, C3{e.x - g, e.y - g, e.z - g},
-      KOKKOS_LAMBDA(int lx, int ly, int lz) {
-        const long sx = 1, sy = e.x, sz = (long)e.x * e.y;
-        const long i = (long)lx + (long)ly * sy + (long)lz * sz;
-        cutcellResidualCell(r, x, b, AC, AW, AE, AS, AN, AB, AT, i, i + sx, i - sx, i + sy, i - sy,
-                            i + sz, i - sz);
+  ccInnerPass(
+      "peclet::flow::cc_residual", e, g, BothColors{}, KOKKOS_LAMBDA(long i, const CcNbrs& w) {
+        cutcellResidualCell(r, x, b, AC, AW, AE, AS, AN, AB, AT, i, w.xp, w.xm, w.yp, w.ym, w.zp,
+                            w.zm);
       });
 }
 
-// Residual over a box [rlo,rhi) minus a skip box [slo,shi) — the halo-overlapped form of
-// residualCutcell (interior first while the exchange is in flight, then the boundary shell).
-inline void residualCutcellBox(CCField r, CCConst x, CCConst b, FPC AC, FPC AW, FPC AE, FPC AS,
-                               FPC AN, FPC AB, FPC AT, C3 e, C3 rlo, C3 rhi, C3 slo, C3 shi) {
-  if (rhi.x <= rlo.x || rhi.y <= rlo.y || rhi.z <= rlo.z)
-    return;
-  ccFor3(
-      "peclet::flow::cc_residual_box", rlo, rhi, KOKKOS_LAMBDA(int lx, int ly, int lz) {
-        if (lx >= slo.x && lx < shi.x && ly >= slo.y && ly < shi.y && lz >= slo.z && lz < shi.z)
-          return;  // inside the skip box (already done by the interior pass)
-        const long sx = 1, sy = e.x, sz = (long)e.x * e.y;
-        const long i = (long)lx + (long)ly * sy + (long)lz * sz;
-        cutcellResidualCell(r, x, b, AC, AW, AE, AS, AN, AB, AT, i, i + sx, i - sx, i + sy, i - sy,
-                            i + sz, i - sz);
-      });
-}
-
-// Face-form siblings of residualCutcell / residualCutcellBox (A2, see mac_pressure_operator.hpp).
+// Face-form siblings of residualCutcell (A2, see mac_pressure_operator.hpp).
 inline void residualCutcellFace(CCField r, CCConst x, CCConst b, FPC AC, FPC AFX, FPC AFY, FPC AFZ,
                                 C3 e, int g) {
   const long sx = 1, sy = e.x, sz = (long)e.x * e.y;
