@@ -137,11 +137,11 @@ inline void mgRestoreFacePlane(CCField dst, CCConst src, C3 e, int g, int a, int
 // only by the redundant ring rows of a distributed CA (g=2) level's smoother, and it is exact
 // whenever the coefficient is constant along the outlet (every constant-density case, and every
 // ratio-1 case, so the byte-identity and MPI gates are unaffected).
-inline void mgCoarsenFacePlane(CCField oc, CCConst of, C3 cext, C3 fext, int gc, int gf, C3 cinner,
-                               C3 ratio, int a, int s) {
+inline void mgCoarsenFacePlane(CCField oc, CCConst of, C3 cext, C3 fext, int gc, int gf, C3 ratio,
+                               int a, int s) {
   CCExec space;
   int cd[3] = {cext.x, cext.y, cext.z}, fd[3] = {fext.x, fext.y, fext.z};
-  int ci[3] = {cinner.x, cinner.y, cinner.z}, rt[3] = {ratio.x, ratio.y, ratio.z};
+  int rt[3] = {ratio.x, ratio.y, ratio.z};
   long cst[3] = {1, (long)cext.x, (long)cext.x * cext.y};
   long fst[3] = {1, (long)fext.x, (long)fext.x * fext.y};
   const int b = (a + 1) % 3, c = (a + 2) % 3;
@@ -167,7 +167,6 @@ inline void mgCoarsenFacePlane(CCField oc, CCConst of, C3 cext, C3 fext, int gc,
           }
         oc((long)p0 * csb + (long)p1 * csc + (long)cbf * csa) = sum * inv;
       });
-  (void)ci;
 }
 
 // residual r = b - A x for the float operator (mg_residual_var_k port). A0 cell body (§5.2).

@@ -1248,8 +1248,7 @@ class CutcellMG {
           if (fo == nullptr) {
             mgRestoreFacePlane(oa[a], CCConst(bcPlane_[a]), lv.ext, lv.g, a, 1);
           } else {
-            mgCoarsenFacePlane(oa[a], CCConst(fo[a]), lv.ext, fext, lv.g, fg, lv.inner, fratio, a,
-                               1);
+            mgCoarsenFacePlane(oa[a], CCConst(fo[a]), lv.ext, fext, lv.g, fg, fratio, a, 1);
           }
         }
       }
