@@ -125,7 +125,8 @@ void Solver<Grid>::requireScalarOpenness(const char* who) const {
       std::string(who) +
       ": a scalar is registered, but the open fraction of the cell faces is not known, and without "
       "it nothing is transported, not even by diffusion. Call set_solid(..., "
-      "cutcell_pressure=True), or set_pressure_geometry in a box without a solid");
+      "cutcell_pressure=True), or set_pressure_geometry in a box without a solid; for a field that is "
+      "only stored, such as a temperature for the viscosity, use add_field instead of add_scalar");
 }
 
 template <class Grid>

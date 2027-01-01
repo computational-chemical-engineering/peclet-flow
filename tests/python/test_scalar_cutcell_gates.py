@@ -1973,7 +1973,8 @@ def gate_api():
     s.set_mu(1.0)
     s.set_dt(0.1)
     X, Y, Z = grid(s)
-    s.set_solid(np.asfortranarray(np.sqrt((X - 0.5) ** 2 + (Y - 0.5) ** 2 + (Z - 0.5) ** 2) - 0.2))
+    # cut cells: the plain scalar below needs the openness, without it advance_scalars() refuses
+    s.set_solid(np.asfortranarray(np.sqrt((X - 0.5) ** 2 + (Y - 0.5) ** 2 + (Z - 0.5) ** 2) - 0.2), True)
     raises(ValueError, lambda: s.add_scalar("bad", 1.0, cutcell=True, iters=5),
            "add_scalar(cutcell=True, iters=5) is a ValueError")
     s.add_scalar("legacy", 1.0)
@@ -2133,7 +2134,7 @@ def gate_api():
     s.set_mu(1.0)
     s.set_dt(0.1)
     X, Y, Z = grid(s)
-    s.set_solid(np.asfortranarray(np.sqrt((X - 0.5) ** 2 + (Y - 0.5) ** 2 + (Z - 0.5) ** 2) - 0.2))
+    s.set_solid(np.asfortranarray(np.sqrt((X - 0.5) ** 2 + (Y - 0.5) ** 2 + (Z - 0.5) ** 2) - 0.2), True)
     s.add_scalar("legacy", 1.0)
     s.add_scalar("c", 1.0, cutcell=True)
     raises(ValueError, lambda: s.set_scalar_solid("legacy", 1.0), "set_scalar_solid on a legacy scalar")
