@@ -1,7 +1,8 @@
 // D -- the FP32 V-cycle preconditioner's kernels (doc/vof_projection_cost_design.md §4.4.3,
-// §4.4.4 items 1-4). Included by mac_cutcell_mg.hpp after VReal, ccWrapNbrs, ccWrapRowPeeled and
-// the FP64 transfer kernels; CutcellMG drives them (precondVcycleFp32). The FP64 bodies are not
-// touched: every FP32 body is new and is used only on an eligible solve (§4.4.1).
+// §4.4.4 items 1-4). Included by mac_cutcell_mg.hpp after the level kernels (VReal, ccWrapNbrs,
+// ccWrapRowPeeled, the FP64 transfers), which it also includes itself; CutcellMG drives them
+// (precondVcycleFp32). The FP64 bodies are not touched: every FP32 body is new and is used only on
+// an eligible solve (§4.4.1).
 //
 // Storage per level: the FP32 face weights WX, WY, WZ (w_f = fl32(t_f) > 0, each face stored once
 // and read by both of its cells) and the FP32 iterates xf, rhsf, resf. The diagonal is never
@@ -9,6 +10,12 @@
 // arithmetic is the flux/correction form, so x = c * 1 gives r = 0 exactly (§4.2 P1, P5). Every
 // literal in an FP32 body carries `f`; no double variable enters an FP32 body.
 #pragma once
+
+#include <Kokkos_Core.hpp>
+#include <type_traits>
+
+#include "mac_cutcell.hpp"
+#include "mg_level_kernels.hpp"  // VReal, ccWrapNbrs, ccWrapRowPeeled, ccWrapForPeeled
 
 namespace peclet::flow {
 

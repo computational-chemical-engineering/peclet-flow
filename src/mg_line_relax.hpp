@@ -31,6 +31,14 @@
 // over the b-rows (each row's colour columns in a loop), serial behind hostRunSerial.
 #pragma once
 
+#include <Kokkos_Core.hpp>
+#include <limits>
+#include <type_traits>
+
+#include "mac_cutcell.hpp"
+#include "mac_pressure_operator.hpp"  // cutcellApplyFaceCell
+#include "mg_fp32_vcycle.hpp"         // fp32Flux, fp32Diag
+
 namespace peclet::flow {
 
 // The inner (a, b) axes of a column along s (a < b, x-y-z order).
