@@ -239,20 +239,8 @@ inline void buildConstAniso(FPV AC, FPV AW, FPV AE, FPV AS, FPV AN, FPV AB, FPV 
       });
 }
 
-// One launch over the plane of a block (extent e) normal to `axis`, both tangential axes in full,
-// ghosts included: body(base, sa) gets the flat index of the plane's cell at index 0 along the
-// axis and the stride along it. The plane kernels of this hierarchy (boundary fold, boundary
-// ghost, zeroed plane, periodic wrap) differ only in that body.
-template <class Body>
-inline void vmgPlaneFor(const char* name, C3 e, int axis, Body body) {
-  const int dims[3] = {e.x, e.y, e.z};
-  const long st[3] = {1, e.x, (long)e.x * e.y};
-  const int b = (axis + 1) % 3, c = (axis + 2) % 3;
-  const long sa = st[axis], sb = st[b], sc = st[c];
-  Kokkos::parallel_for(
-      name, MDRange2<CCExec>(CCExec(), {0, 0}, {dims[b], dims[c]}),
-      KOKKOS_LAMBDA(int p0, int p1) { body((long)p0 * sb + (long)p1 * sc, sa); });
-}
+// The plane kernels of this hierarchy (boundary fold, boundary ghost, zeroed plane, periodic wrap)
+// launch through ccPlaneFor (mac_cutcell.hpp) and differ only in its body.
 
 // No-slip face-fold for the const-coeff MG operator (mg_diffusion_bc_fold_k): at a Dirichlet wall
 // the tangential ghost is 2*u_wall - u_inner -> +beta moves onto the boundary-adjacent inner cell's
@@ -261,7 +249,7 @@ inline void vmgPlaneFor(const char* name, C3 e, int axis, Body body) {
 inline void boundaryFold(FPV AC, C3 e, int g, int a, int s, double beta) {
   const int na = (a == 0) ? e.x : (a == 1) ? e.y : e.z;
   const int bic = (s == 0) ? g : (na - g - 1);  // boundary-adjacent inner cell along a
-  vmgPlaneFor(
+  ccPlaneFor(
       "peclet::flow::vmg_bc_fold", e, a, KOKKOS_LAMBDA(long base, long sa) {
         const long i = base + (long)bic * sa;
         AC(i) = (MReal)((double)AC(i) + beta);
@@ -273,7 +261,7 @@ inline void boundaryFold(FPV AC, C3 e, int g, int a, int s, double beta) {
 // inner (zero-gradient). Plane (a,s).
 inline void fillBcGhost(CCField x, C3 e, int g, int a, int s, int dirichlet) {
   const int na = (a == 0) ? e.x : (a == 1) ? e.y : e.z;
-  vmgPlaneFor(
+  ccPlaneFor(
       "peclet::flow::vmg_fill_bc_ghost", e, a, KOKKOS_LAMBDA(long base, long sa) {
         if (s == 0) {
           const double v = dirichlet ? 0.0 : x(base + (long)g * sa);
@@ -290,7 +278,7 @@ inline void fillBcGhost(CCField x, C3 e, int g, int a, int s, int dirichlet) {
 // zero a field on the plane at index `idx` along `axis` (held-Dirichlet boundary-face residual
 // exclude).
 inline void zeroPlane(CCField m, C3 e, int axis, int idx) {
-  vmgPlaneFor(
+  ccPlaneFor(
       "peclet::flow::vmg_zero_plane", e, axis,
       KOKKOS_LAMBDA(long base, long sa) { m(base + (long)idx * sa) = 0.0; });
 }
@@ -1133,7 +1121,7 @@ class VelocityMG {
   }
   void fillAxis(Level& lv, CCField f, int axis) {
     const int N = (axis == 0) ? lv.inner.x : (axis == 1) ? lv.inner.y : lv.inner.z;
-    vmgPlaneFor(
+    ccPlaneFor(
         "peclet::flow::vmg_pfill", lv.ext, axis,
         KOKKOS_LAMBDA(long base, long sa) { wrapGhostLine(f, base, sa, N, G); });
   }
