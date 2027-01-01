@@ -26,7 +26,12 @@ namespace peclet::flow {
 // rewritten expression can contract into a different FMA chain on the device (design note R1).
 // The neighbour INDICES of the field being smoothed or applied are arguments (xp = i + sx,
 // xm = i - sx, ...), so a caller can hand a periodically wrapped index instead of a ghost one; the
-// coefficients are always read at their own (unwrapped) indices.
+// coefficients are always read at their own (unwrapped) indices. A pass (ccInnerPass, ccBoxPass,
+// ccInnerWrapPass in mac_cutcell.hpp) hands its cell callback the six as one CcNbrs, and the
+// callback unpacks w.xp ... w.zm into these positions: the bodies keep the positional form because
+// their other callers build the indices themselves -- the scalar multigrid (scalar_mg.hpp, its own
+// neighbour struct and plain i +- s), the line relaxation (mg_line_relax.hpp) and a benchmark
+// (tests/kokkos/bench_rbgs.cpp, peeled rows at i +- 1).
 
 // --- The seven-band form (the scalar transport and the standalone kernel tests) -------------
 
