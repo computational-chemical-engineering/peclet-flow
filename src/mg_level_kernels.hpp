@@ -177,10 +177,7 @@ KOKKOS_INLINE_FUNCTION void cutcellResidualCell(const RV& r, const XV& x, const 
                                                 const OpV& AS, const OpV& AN, const OpV& AB,
                                                 const OpV& AT, long i, long xp, long xm, long yp,
                                                 long ym, long zp, long zm) {
-  const double Ax = (double)AC(i) * x(i) + (double)AE(i) * x(xp) + (double)AW(i) * x(xm) +
-                    (double)AN(i) * x(yp) + (double)AS(i) * x(ym) + (double)AT(i) * x(zp) +
-                    (double)AB(i) * x(zm);
-  r(i) = b(i) - Ax;
+  r(i) = b(i) - cutcellApplyCell(x, AC, AW, AE, AS, AN, AB, AT, i, xp, xm, yp, ym, zp, zm);
 }
 inline void residualCutcell(CCField r, CCConst x, CCConst b, FPC AC, FPC AW, FPC AE, FPC AS, FPC AN,
                             FPC AB, FPC AT, C3 e, int g) {

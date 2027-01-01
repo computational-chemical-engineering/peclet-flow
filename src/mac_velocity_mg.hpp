@@ -43,7 +43,7 @@
 namespace peclet::flow {
 
 // pin-aware variable-coefficient residual (mg_residual_var_k): r = 0 at pinned (classified-solid)
-// cells, else b - A x with the float operator accumulated in double.
+// cells, else b - A x with the seven-band (A x)_i of the pressure levels (cutcellApplyCell).
 inline void residualVarPin(CCField r, CCConst x, CCConst b, FPC AC, FPC AW, FPC AE, FPC AS, FPC AN,
                            FPC AB, FPC AT, CCConst pin, C3 e, int g) {
   const bool hasPin = (pin.extent(0) != 0);
@@ -56,17 +56,14 @@ inline void residualVarPin(CCField r, CCConst x, CCConst b, FPC AC, FPC AW, FPC 
           r(i) = 0.0;
           return;
         }
-        const double Ax = (double)AC(i) * x(i) + (double)AE(i) * x(i + sx) +
-                          (double)AW(i) * x(i - sx) + (double)AN(i) * x(i + sy) +
-                          (double)AS(i) * x(i - sy) + (double)AT(i) * x(i + sz) +
-                          (double)AB(i) * x(i - sz);
-        r(i) = b(i) - Ax;
+        r(i) = b(i) - cutcellApplyCell(x, AC, AW, AE, AS, AN, AB, AT, i, i + sx, i - sx, i + sy,
+                                       i - sy, i + sz, i - sz);
       });
 }
 
 // F-1 (doc/vof_projection_cost_design.md §7, applied where the stop residual actually lives:
 // Solver::velSweepLoop's stencil functor): max|r| and max|b - r| over the inner cells with
-// residualVarPin's VERBATIM cell body, r taken as 0 on the held normal-Dirichlet plane (index
+// residualVarPin's cell body, r taken as 0 on the held normal-Dirichlet plane (index
 // `holdIdx` along `holdAxis`, exactly the inner cells zeroPlane zeroes; holdAxis < 0 = none). No
 // write of r. Max is order-free: bitwise to residualVarPin + zeroPlane + maxAbsDiffInner(b, r) +
 // maxAbsInner(r) on every backend; `bmax` = max|b| (maxAbsInner(b), the stop scale's |b|).
@@ -83,11 +80,8 @@ inline void residualVarPinMax(CCConst x, CCConst b, FPC AC, FPC AW, FPC AE, FPC 
         if (hasPin && pin(i) > 0.5) {
           r = 0.0;
         } else {
-          const double Ax = (double)AC(i) * x(i) + (double)AE(i) * x(i + sx) +
-                            (double)AW(i) * x(i - sx) + (double)AN(i) * x(i + sy) +
-                            (double)AS(i) * x(i - sy) + (double)AT(i) * x(i + sz) +
-                            (double)AB(i) * x(i - sz);
-          r = b(i) - Ax;
+          r = b(i) - cutcellApplyCell(x, AC, AW, AE, AS, AN, AB, AT, i, i + sx, i - sx, i + sy,
+                                      i - sy, i + sz, i - sz);
         }
         if (holdAxis >= 0 && (holdAxis == 0 ? lx : (holdAxis == 1 ? ly : lz)) == holdIdx)
           r = 0.0;
