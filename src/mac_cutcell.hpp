@@ -551,7 +551,7 @@ KOKKOS_INLINE_FUNCTION CcNbrs ccMaskNbrs(int lx, int ly, int lz, C3 n, int g, lo
 // The host row of a masked box pass (ccBoxShellRuns' `run` body): the cells lx = lx0, lx0 + step,
 // ... < x1 of row (ly, lz). The y/z neighbour offsets once per row; with x masked, the row's
 // x-face cells peeled (ccMaskNbrs), the rest at i +- 1 (ccWrapRowPeeled's structure). Same cells,
-// same body, same operands as ccMaskNbrs per cell. `cell(i, xp, xm, yp, ym, zp, zm)`.
+// same body, same operands as ccMaskNbrs per cell. `cell(i, w)`, w = the neighbour indices.
 template <class Cell>
 KOKKOS_INLINE_FUNCTION void ccMaskRow(int ly, int lz, int lx0, int x1, int step, C3 e, C3 n, int g,
                                       int m, const Cell& cell) {
@@ -565,8 +565,7 @@ KOKKOS_INLINE_FUNCTION void ccMaskRow(int ly, int lz, int lx0, int x1, int step,
   const long dzp = ((m & 4) && lz == g + n.z - 1) ? -(long)(n.z - 1) * sz : sz;
   auto scalar = [&](int lx) {
     const long i = (long)lx + base;
-    const CcNbrs w = ccMaskNbrs(lx, ly, lz, n, g, i, sy, sz, m);
-    cell(i, w.xp, w.xm, w.yp, w.ym, w.zp, w.zm);
+    cell(i, ccMaskNbrs(lx, ly, lz, n, g, i, sy, sz, m));
   };
   const int lxLast = g + n.x - 1;
   int lo = lx0, hi = lx0 + ((x1 - 1 - lx0) / step) * step;  // inclusive
@@ -580,7 +579,7 @@ KOKKOS_INLINE_FUNCTION void ccMaskRow(int ly, int lz, int lx0, int x1, int step,
   PECLET_FLOW_OMP_SIMD  // independent cells (ccFor3's contract)
       for (int lx = lo; lx <= hi; lx += step) {
     const long i = (long)lx + base;
-    cell(i, i + 1, i - 1, i + dyp, i + dym, i + dzp, i + dzm);
+    cell(i, CcNbrs{i + 1, i - 1, i + dyp, i + dym, i + dzp, i + dzm});
   }
   if (peelLast)
     scalar(lxLast);

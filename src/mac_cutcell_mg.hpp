@@ -278,11 +278,10 @@ inline void residualCutcellBoxFace(CCField r, CCConst x, CCConst b, FPC AC, FPC 
     if constexpr (std::is_same_v<typename CCExec::memory_space, Kokkos::HostSpace>) {
       auto run = [=](int ly, int lz, int x0, int x1) {
         const long sx = 1, sy = e.x, sz = (long)e.x * e.y;
-        ccMaskRow(ly, lz, x0, x1, 1, e, n, g, wrapMask,
-                  [&](long i, long xp, long xm, long yp, long ym, long zp, long zm) {
-                    cutcellResidualFaceCell(r, x, b, AC, AFX, AFY, AFZ, i, sx, sy, sz, xp, xm, yp,
-                                            ym, zp, zm);
-                  });
+        ccMaskRow(ly, lz, x0, x1, 1, e, n, g, wrapMask, [&](long i, const CcNbrs& w) {
+          cutcellResidualFaceCell(r, x, b, AC, AFX, AFY, AFZ, i, sx, sy, sz, w.xp, w.xm, w.yp, w.ym,
+                                  w.zp, w.zm);
+        });
       };
       ccBoxShellRuns("peclet::flow::cc_residual_box", rlo, rhi, slo, shi, run);
       return;
