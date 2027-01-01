@@ -23,6 +23,7 @@
 #ifndef PECLET_FLOW_MAC_VELOCITY_MG_HPP
 #define PECLET_FLOW_MAC_VELOCITY_MG_HPP
 
+#include <array>
 #include <functional>
 #include <Kokkos_Core.hpp>
 #include <string>
@@ -419,6 +420,14 @@ class VelocityMG {
     return r;
   }
 
+  // The operator weight of level `c` per axis, b_a = nu_dt * w_a / cfac_a^2 (C1 above): every
+  // coarse operator and boundary fold of this hierarchy takes its off-diagonals from here.
+  std::array<double, 3> levelBeta(const Level& c, double nu_dt) const {
+    return {nu_dt * w_[0] / (double)(c.cfac.x * c.cfac.x),
+            nu_dt * w_[1] / (double)(c.cfac.y * c.cfac.y),
+            nu_dt * w_[2] / (double)(c.cfac.z * c.cfac.z)};
+  }
+
   // The smallest coarsest level: an axis is halved only while at least `points` points remain on
   // the global grid and `block` points in every block.
   struct CoarsestSize {
@@ -649,11 +658,9 @@ class VelocityMG {
       restrictAvg(c.theta, CCConst(fin.theta), c.ext, fin.ext, G, G, c.inner,
                   fin.ratio);  // coarse theta = avg
       thresholdMask(c.pin, CCConst(c.theta), thresh);
-      const double bx = nu_dt * w_[0] / (double)(c.cfac.x * c.cfac.x),
-                   by = nu_dt * w_[1] / (double)(c.cfac.y * c.cfac.y),
-                   bz = nu_dt * w_[2] / (double)(c.cfac.z * c.cfac.z);
+      const std::array<double, 3> b = levelBeta(c, nu_dt);
       buildVelocityStaircase(c.AC, c.AW, c.AE, c.AS, c.AN, c.AB, c.AT, CCConst(c.theta), c.ext, G,
-                             bx, by, bz, thresh, idiag);
+                             b[0], b[1], b[2], thresh, idiag);
     }
   }
 
@@ -711,9 +718,8 @@ class VelocityMG {
     Kokkos::deep_copy(f.resMask, resmask0);
     for (int L = 1; L < nActive_; ++L) {
       Level& c = lv_[L];
-      const HelmholtzRow open{nu_dt * w_[0] / (double)(c.cfac.x * c.cfac.x),
-                              nu_dt * w_[1] / (double)(c.cfac.y * c.cfac.y),
-                              nu_dt * w_[2] / (double)(c.cfac.z * c.cfac.z), idiag};
+      const std::array<double, 3> b = levelBeta(c, nu_dt);
+      const HelmholtzRow open{b[0], b[1], b[2], idiag};
       buildCutCellRows(CutCellRows{c.AC, c.AW, c.AE, c.AS, c.AN, c.AB, c.AT, c.pin},
                        CCConst(c.sd[comp]), c.ext, G, open);
     }
@@ -737,11 +743,9 @@ class VelocityMG {
     if (upwind)
       for (int L = 1; L < (int)lv_.size(); ++L) {
         Level& c = lv_[L];
-        const double bx = nu_dt * w_[0] / (double)(c.cfac.x * c.cfac.x),
-                     by = nu_dt * w_[1] / (double)(c.cfac.y * c.cfac.y),
-                     bz = nu_dt * w_[2] / (double)(c.cfac.z * c.cfac.z);
+        const std::array<double, 3> b = levelBeta(c, nu_dt);
         buildAdvCoarse(c.AC, c.AW, c.AE, c.AS, c.AN, c.AB, c.AT, CCConst(c.advU), CCConst(c.advV),
-                       CCConst(c.advW), comp, c.ext, G, bx, by, bz, fouw, 1.0 / c.cfac.x,
+                       CCConst(c.advW), comp, c.ext, G, b[0], b[1], b[2], fouw, 1.0 / c.cfac.x,
                        1.0 / c.cfac.y, 1.0 / c.cfac.z, idiag);
         pinSolidRows(c.AC, c.AW, c.AE, c.AS, c.AN, c.AB, c.AT, CCConst(c.theta), c.ext, G, thresh);
       }
@@ -767,9 +771,7 @@ class VelocityMG {
   // does not solve its row.
   bool holdsLowFace(int comp) const { return bc_[2 * comp] != 0; }
   void foldDomainFaces(Level& c, int comp, double nu_dt) {
-    const double b[3] = {nu_dt * w_[0] / (double)(c.cfac.x * c.cfac.x),
-                         nu_dt * w_[1] / (double)(c.cfac.y * c.cfac.y),
-                         nu_dt * w_[2] / (double)(c.cfac.z * c.cfac.z)};
+    const std::array<double, 3> b = levelBeta(c, nu_dt);
     for (int ff = 0; ff < 6; ++ff) {
       const int a = ff / 2;
       double dval;
@@ -814,13 +816,11 @@ class VelocityMG {
     useResMask_ = false;  // upwind path: pure variable-coeff MG (no pin/exclude)
     for (int L = 1; L < (int)lv_.size(); ++L) {
       Level& c = lv_[L];
-      const double bx = nu_dt * w_[0] / (double)(c.cfac.x * c.cfac.x),
-                   by = nu_dt * w_[1] / (double)(c.cfac.y * c.cfac.y),
-                   bz = nu_dt * w_[2] / (double)(c.cfac.z * c.cfac.z);
+      const std::array<double, 3> b = levelBeta(c, nu_dt);
       const double sx = 1.0 / (double)c.cfac.x, sy = 1.0 / (double)c.cfac.y,
                    sz = 1.0 / (double)c.cfac.z;
       buildAdvCoarse(c.AC, c.AW, c.AE, c.AS, c.AN, c.AB, c.AT, CCConst(c.advU), CCConst(c.advV),
-                     CCConst(c.advW), comp, c.ext, G, bx, by, bz, fouw, sx, sy, sz, idiag);
+                     CCConst(c.advW), comp, c.ext, G, b[0], b[1], b[2], fouw, sx, sy, sz, idiag);
     }
   }
 
@@ -900,13 +900,11 @@ class VelocityMG {
     }
     for (int L = 0; L < (int)lv_.size(); ++L) {
       Level& c = lv_[L];
-      const double bx = nu_dt * w_[0] / (double)(c.cfac.x * c.cfac.x),
-                   by = nu_dt * w_[1] / (double)(c.cfac.y * c.cfac.y),
-                   bz = nu_dt * w_[2] / (double)(c.cfac.z * c.cfac.z);
-      buildConstAniso(c.AC, c.AW, c.AE, c.AS, c.AN, c.AB, c.AT, c.ext, bx, by, bz, idiag);
+      const std::array<double, 3> b = levelBeta(c, nu_dt);
+      buildConstAniso(c.AC, c.AW, c.AE, c.AS, c.AN, c.AB, c.AT, c.ext, b[0], b[1], b[2], idiag);
       for (int f = 0; f < 6; ++f) {
         const int a = f / 2, s = f % 2;
-        const double ba = (a == 0) ? bx : (a == 1) ? by : bz;
+        const double ba = b[a];
         double dval;
         if (bc_[f] == 3)
           dval = -ba;  // outflow zero-gradient: every component
