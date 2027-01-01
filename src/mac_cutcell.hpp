@@ -394,7 +394,8 @@ inline void ccForRows3(const char* name, C3 lo, C3 hi, F f) {
 // One launch over the plane of a block (extent e) normal to `axis`, both tangential axes in full,
 // ghosts included: body(base, sa) gets the flat index of the plane's cell at index 0 along the
 // axis and the stride along it. For the plane kernels that address their cells from that base
-// alone (the velocity multigrid's boundary fold, ghost, zeroed and wrap planes).
+// alone (the velocity multigrid's boundary fold, ghost, zeroed and wrap planes; the pressure's
+// outflow-face coefficient).
 template <class Body>
 inline void ccPlaneFor(const char* name, C3 e, int axis, Body body) {
   const int dims[3] = {e.x, e.y, e.z};

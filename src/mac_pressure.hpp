@@ -190,17 +190,11 @@ inline void projectCorrectVarHarm(CCField u, CCField v, CCField w, CCConst phi, 
 // what the bridge in IbmSolver::project guarantees.
 inline void buildRhoCoeffOutflowFace(CCField ca, CCConst oa, CCConst rho, double rho0, C3 e, int g,
                                      int a, bool harmonic) {
-  CCExec space;
-  int dims[3] = {e.x, e.y, e.z};
-  long st[3] = {1, (long)e.x, (long)e.x * e.y};
-  const int b = (a + 1) % 3, c = (a + 2) % 3;
-  const long sa = st[a], sb = st[b], sc = st[c];
+  const int dims[3] = {e.x, e.y, e.z};
   const int bf = dims[a] - g;
-  using MD = MDRange2<CCExec>;
-  Kokkos::parallel_for(
-      "peclet::flow::rho_coeff_outflow", MD(space, {0, 0}, {dims[b], dims[c]}),
-      KOKKOS_LAMBDA(int p0, int p1) {
-        const long i = (long)p0 * sb + (long)p1 * sc + (long)bf * sa;
+  ccPlaneFor(
+      "peclet::flow::rho_coeff_outflow", e, a, KOKKOS_LAMBDA(long base, long sa) {
+        const long i = base + (long)bf * sa;
         const double ra = rho(i), rb = rho(i - sa);
         const double rf = harmonic ? (2.0 * ra * rb / (ra + rb)) : (0.5 * (ra + rb));
         // SCALING_ISSUES #3: `oa(i)` is this face's cut-cell aperture, which every OTHER face of
