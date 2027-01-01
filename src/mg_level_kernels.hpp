@@ -2,11 +2,13 @@
 /// @brief flow — the level kernels of the cut-cell pressure multigrid (CutcellMG).
 ///
 /// What the hierarchy stores and the kernels it launches level by level, outside the solver
-/// class: the operator storage precision (MReal, VReal); the coarsening of the face openness and
-/// of the outflow-face coefficient planes; the residual r = b - A x (seven-band, face, box,
-/// wrapped); the A3 single-rank periodic-wrap passes; average restriction and trilinear /
-/// constant prolongation; the FP32 face-operator build. The operator itself (build, smoother,
-/// matvec) is in mac_pressure_operator.hpp. Runs on any Kokkos backend.
+/// class: the operator storage precision (VReal, and MReal with its views FPV/FPC, which are
+/// flow-wide: the IBM momentum stencils, the CFD-DEM drag and the ghost projection store through
+/// them too); the coarsening of the face openness and of the outflow-face coefficient planes; the
+/// residual r = b - A x (seven-band, face, box, wrapped); the A3 single-rank periodic-wrap passes;
+/// average restriction and trilinear / constant prolongation; the FP32 face-operator build. The
+/// operator itself (build, smoother, matvec) is in mac_pressure_operator.hpp. Runs on any Kokkos
+/// backend.
 #ifndef PECLET_FLOW_MG_LEVEL_KERNELS_HPP
 #define PECLET_FLOW_MG_LEVEL_KERNELS_HPP
 
