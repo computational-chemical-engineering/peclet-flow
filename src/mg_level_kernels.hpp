@@ -169,15 +169,8 @@ inline void mgCoarsenFacePlane(CCField oc, CCConst of, C3 cext, C3 fext, int gc,
       });
 }
 
-// residual r = b - A x for the float operator (mg_residual_var_k port). A0 cell body (§5.2).
-template <class RV, class XV, class BV, class OpV>
-KOKKOS_INLINE_FUNCTION void cutcellResidualCell(const RV& r, const XV& x, const BV& b,
-                                                const OpV& AC, const OpV& AW, const OpV& AE,
-                                                const OpV& AS, const OpV& AN, const OpV& AB,
-                                                const OpV& AT, long i, long xp, long xm, long yp,
-                                                long ym, long zp, long zm) {
-  r(i) = b(i) - cutcellApplyCell(x, AC, AW, AE, AS, AN, AB, AT, i, xp, xm, yp, ym, zp, zm);
-}
+// residual r = b - A x for the float operator (mg_residual_var_k port); its cell body,
+// cutcellResidualCell, lives beside the matvec's in mac_pressure_operator.hpp.
 inline void residualCutcell(CCField r, CCConst x, CCConst b, FPC AC, FPC AW, FPC AE, FPC AS, FPC AN,
                             FPC AB, FPC AT, C3 e, int g) {
   ccInnerPass(

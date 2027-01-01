@@ -73,6 +73,15 @@ KOKKOS_INLINE_FUNCTION double cutcellApplyCell(const XV& x, const OpV& AC, const
   return AC(i) * x(i) + AE(i) * x(xp) + AW(i) * x(xm) + AN(i) * x(yp) + AS(i) * x(ym) +
          AT(i) * x(zp) + AB(i) * x(zm);
 }
+// r = b - A x (residualCutcell, the multigrid levels' residual; mg_residual_var_k port).
+template <class RV, class XV, class BV, class OpV>
+KOKKOS_INLINE_FUNCTION void cutcellResidualCell(const RV& r, const XV& x, const BV& b,
+                                                const OpV& AC, const OpV& AW, const OpV& AE,
+                                                const OpV& AS, const OpV& AN, const OpV& AB,
+                                                const OpV& AT, long i, long xp, long xm, long yp,
+                                                long ym, long zp, long zm) {
+  r(i) = b(i) - cutcellApplyCell(x, AC, AW, AE, AS, AN, AB, AT, i, xp, xm, yp, ym, zp, zm);
+}
 
 template <class OpV>
 inline void buildCutcellOp(OpV AC, OpV AW, OpV AE, OpV AS, OpV AN, OpV AB, OpV AT, CCConst ox,
