@@ -764,27 +764,42 @@ class VelocityMG {
     if (holdsLowFace(comp) && touches(f, 2 * comp))
       zeroPlane(f.resMask, f.ext, comp, G);
     for (int L = 1; L < n; ++L)
-      foldDomainFaces(lv_[L], comp, nu_dt);
+      foldDomainFaces(lv_[L], comp, nu_dt, /*foldSlip=*/false);
   }
   // Is the low face of component comp's own axis a domain face? It lands at index G, inside the
   // block, and the BC hook imposes it for every type (an outflow copies the next face): level 0
   // does not solve its row.
   bool holdsLowFace(int comp) const { return bc_[2 * comp] != 0; }
-  void foldDomainFaces(Level& c, int comp, double nu_dt) {
+  // The domain-face folds of level `c` for component `comp`: the change of the boundary-adjacent
+  // row's diagonal that stands for the face's ghost, on the rank that owns the face.
+  //   outflow, every component: -b_a (zero gradient);
+  //   wall or inflow, tangential component: +b_a (ghost 2 u_wall - u_inner, see boundaryFold);
+  //   free-slip, tangential component, only with `foldSlip` (level 0 of setDomainBcOp): -b_a;
+  //   none: periodic, the normal component at a wall / inflow / free-slip face, a coarse slip face.
+  // Why a slip face folds on level 0 only: on the coarse levels the exact Neumann row (-b_a, ghost
+  // 0) is what the fine operator has, but with rho/dt -> 0 it leaves the coarse tangential
+  // operator nearly singular (slip on two opposite faces removes its Dirichlet anchor in that
+  // direction), and the V-cycle's few-sweep coarse solves then return noise instead of a
+  // correction. Measured, sphere in an inflow/outflow channel at nu dt/h^2 = 1e3, residual after 32
+  // V-cycles: -b_a on every level 1.2e-3 (+-z slip) and a stagnation at 0.89 (all four faces
+  // slip); coarse fold dropped 2.5e-7 and 3.3e-4 (walls: 7.5e-8). The coarse levels therefore keep
+  // the Dirichlet-at-ghost-centre surrogate, which is exactly what the normal component at any
+  // Dirichlet face already uses; the fixed point is set by level 0 alone.
+  void foldDomainFaces(Level& c, int comp, double nu_dt, bool foldSlip) {
     const std::array<double, 3> b = levelBeta(c, nu_dt);
-    for (int ff = 0; ff < 6; ++ff) {
-      const int a = ff / 2;
+    for (int f = 0; f < 6; ++f) {
+      const int a = f / 2;
       double dval;
-      if (bc_[ff] == 3)
+      if (bc_[f] == 3)
         dval = -b[a];
-      else if ((bc_[ff] == 1 || bc_[ff] == 2) && a != comp)
+      else if ((bc_[f] == 1 || bc_[f] == 2) && a != comp)
         dval = b[a];
+      else if (bc_[f] == 4 && a != comp && foldSlip)
+        dval = -b[a];
       else
-        continue;  // periodic, the normal comp at a wall / free-slip face, or a FREE-SLIP
-                   // tangential face -- see the note in setDomainBcOp: the coarse levels keep
-                   // the Dirichlet-at-ghost surrogate there, deliberately
-      if (touches(c, ff))
-        boundaryFold(c.AC, c.ext, G, a, ff % 2, dval);
+        continue;
+      if (touches(c, f))
+        boundaryFold(c.AC, c.ext, G, a, f % 2, dval);
     }
   }
 
@@ -902,33 +917,7 @@ class VelocityMG {
       Level& c = lv_[L];
       const std::array<double, 3> b = levelBeta(c, nu_dt);
       buildConstAniso(c.AC, c.AW, c.AE, c.AS, c.AN, c.AB, c.AT, c.ext, b[0], b[1], b[2], idiag);
-      for (int f = 0; f < 6; ++f) {
-        const int a = f / 2, s = f % 2;
-        const double ba = b[a];
-        double dval;
-        if (bc_[f] == 3)
-          dval = -ba;  // outflow zero-gradient: every component
-        else if ((bc_[f] == 1 || bc_[f] == 2) && a != comp)
-          dval = ba;  // wall/inflow: tangential fold
-        else if (bc_[f] == 4 && a != comp && L == 0)
-          dval = -ba;  // free-slip: zero-gradient tangential fold -- LEVEL 0 ONLY. On the
-                       // coarse levels the exact Neumann row (-ba, ghost 0) is what the fine
-                       // operator has, but with rho/dt -> 0 it leaves the coarse tangential
-                       // operator nearly singular (slip on two opposite faces removes its
-                       // Dirichlet anchor in that direction), and the V-cycle's few-sweep
-                       // coarse solves then return noise instead of a correction. Measured,
-                       // sphere in an inflow/outflow channel at nu dt/h^2 = 1e3, residual
-                       // after 32 V-cycles: -ba on every level 1.2e-3 (+-z slip) and a
-                       // stagnation at 0.89 (all four faces slip); coarse fold dropped 2.5e-7
-                       // and 3.3e-4 (walls: 7.5e-8). The coarse levels therefore keep the
-                       // Dirichlet-at-ghost-centre surrogate, which is exactly what the
-                       // normal component at any Dirichlet face already uses; the fixed point
-                       // is set by level 0 alone.
-        else
-          continue;  // periodic, the normal comp at a wall / free-slip face, or a coarse slip face
-        if (touches(c, f))
-          boundaryFold(c.AC, c.ext, G, a, s, dval);
-      }
+      foldDomainFaces(c, comp, nu_dt, /*foldSlip=*/L == 0);
     }
   }
 
