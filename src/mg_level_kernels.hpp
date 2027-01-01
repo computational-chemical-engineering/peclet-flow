@@ -421,6 +421,23 @@ inline void restrictAvgZeroX(CCField coarse, CCField coarseX, CCConst fine, C3 c
                 (long)(icz + gc) * (long)cext.x * cext.y) = 0.0;
       });
 }
+inline void prolongAdd(CCField fine, CCConst coarse, C3 fext, C3 cext, int gf, int gc, C3 finner,
+                       C3 ratio) {
+  ccFor3(
+      "peclet::flow::prolong", C3{0, 0, 0}, C3{finner.x, finner.y, finner.z},
+      KOKKOS_LAMBDA(int ifx, int ify, int ifz) {
+        prolongAddCell(fine, coarse, fext, cext, gf, gc, ratio, ifx, ify, ifz);
+      });
+}
+// A3.3 item 1: prolongAdd's piecewise-constant form (the symmetric pressure V-cycle).
+inline void prolongConstAdd(CCField fine, CCConst coarse, C3 fext, C3 cext, int gf, int gc,
+                            C3 finner, C3 ratio) {
+  ccFor3(
+      "peclet::flow::prolong_const", C3{0, 0, 0}, C3{finner.x, finner.y, finner.z},
+      KOKKOS_LAMBDA(int ifx, int ify, int ifz) {
+        prolongConstAddCell(fine, coarse, fext, cext, gf, gc, ratio, ifx, ify, ifz);
+      });
+}
 // D (doc/vof_projection_cost_design.md §4.4.2): the FP32 V-cycle's face weights
 // WX = fl32(t_x), t_x = ox * gfx (POSITIVE; likewise y, z) over [0, ext), from the operands of
 // cutcellBuildFaceOpCell. `fp64` selects what the same kernel also writes of the FP64 operator:
@@ -466,23 +483,6 @@ inline void buildCutcellOpFaceFp32(OpV AC, OpV AFX, OpV AFY, OpV AFZ, WV WX, WV 
         const bool okb = tb == 0.0 || (tb >= 1e-30 && tb <= 1e30);
         if (!(okw && oks && okb))
           Kokkos::atomic_max(bad, 1);
-      });
-}
-inline void prolongAdd(CCField fine, CCConst coarse, C3 fext, C3 cext, int gf, int gc, C3 finner,
-                       C3 ratio) {
-  ccFor3(
-      "peclet::flow::prolong", C3{0, 0, 0}, C3{finner.x, finner.y, finner.z},
-      KOKKOS_LAMBDA(int ifx, int ify, int ifz) {
-        prolongAddCell(fine, coarse, fext, cext, gf, gc, ratio, ifx, ify, ifz);
-      });
-}
-// A3.3 item 1: prolongAdd's piecewise-constant form (the symmetric pressure V-cycle).
-inline void prolongConstAdd(CCField fine, CCConst coarse, C3 fext, C3 cext, int gf, int gc,
-                            C3 finner, C3 ratio) {
-  ccFor3(
-      "peclet::flow::prolong_const", C3{0, 0, 0}, C3{finner.x, finner.y, finner.z},
-      KOKKOS_LAMBDA(int ifx, int ify, int ifz) {
-        prolongConstAddCell(fine, coarse, fext, cext, gf, gc, ratio, ifx, ify, ifz);
       });
 }
 
