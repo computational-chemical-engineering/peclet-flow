@@ -268,59 +268,18 @@ inline void residualCutcellFace(CCField r, CCConst x, CCConst b, FPC AC, FPC AFX
                                 i - sy, i + sz, i - sz);
       });
 }
+// Box form for the distributed overlap (ccBoxPass): rows in [rlo,rhi) skipping [slo,shi), x read
+// across the rank-local periodic axes of `wrapMask`. Reads x and b, writes r (no aliasing).
+// WARNING: g defaults to 1; with wrapMask != 0 on a g=2 level the caller must pass g = 2.
 inline void residualCutcellBoxFace(CCField r, CCConst x, CCConst b, FPC AC, FPC AFX, FPC AFY,
                                    FPC AFZ, C3 e, C3 rlo, C3 rhi, C3 slo, C3 shi, int wrapMask = 0,
                                    int g = 1) {
-  if (rhi.x <= rlo.x || rhi.y <= rlo.y || rhi.z <= rlo.z)
-    return;
-  if (wrapMask != 0) {  // K3 (doc/vof_distributed_host_comm_design.md §5.2): in-kernel wrap reads
-    const C3 n{e.x - 2 * g, e.y - 2 * g, e.z - 2 * g};
-    if constexpr (std::is_same_v<typename CCExec::memory_space, Kokkos::HostSpace>) {
-      auto run = [=](int ly, int lz, int x0, int x1) {
-        const long sx = 1, sy = e.x, sz = (long)e.x * e.y;
-        ccMaskRow(ly, lz, x0, x1, 1, e, n, g, wrapMask, [&](long i, const CcNbrs& w) {
-          cutcellResidualFaceCell(r, x, b, AC, AFX, AFY, AFZ, i, sx, sy, sz, w.xp, w.xm, w.yp, w.ym,
-                                  w.zp, w.zm);
-        });
-      };
-      ccBoxShellRuns("peclet::flow::cc_residual_box", rlo, rhi, slo, shi, run);
-      return;
-    }
-    ccFor3(
-        "peclet::flow::cc_residual_box", rlo, rhi, KOKKOS_LAMBDA(int lx, int ly, int lz) {
-          if (lx >= slo.x && lx < shi.x && ly >= slo.y && ly < shi.y && lz >= slo.z && lz < shi.z)
-            return;
-          const long sx = 1, sy = e.x, sz = (long)e.x * e.y;
-          const long i = (long)lx + (long)ly * sy + (long)lz * sz;
-          const CcNbrs w = ccMaskNbrs(lx, ly, lz, n, g, i, sy, sz, wrapMask);
-          cutcellResidualFaceCell(r, x, b, AC, AFX, AFY, AFZ, i, sx, sy, sz, w.xp, w.xm, w.yp, w.ym,
-                                  w.zp, w.zm);
-        });
-    return;
-  }
-  if constexpr (std::is_same_v<typename CCExec::memory_space, Kokkos::HostSpace>) {
-    // H-7 (doc/vof_step_performance_design.md §14.3): shell-only shell launch, skip-test-free
-    // interior launch (ccBoxShellRuns). Same cells, same body.
-    auto run = [=](int ly, int lz, int x0, int x1) {
-      const long sx = 1, sy = e.x, sz = (long)e.x * e.y;
-      PECLET_FLOW_OMP_SIMD
-      for (int lx = x0; lx < x1; ++lx) {
-        const long i = (long)lx + (long)ly * sy + (long)lz * sz;
-        cutcellResidualFaceCell(r, x, b, AC, AFX, AFY, AFZ, i, sx, sy, sz, i + sx, i - sx, i + sy,
-                                i - sy, i + sz, i - sz);
-      }
-    };
-    ccBoxShellRuns("peclet::flow::cc_residual_box", rlo, rhi, slo, shi, run);
-    return;
-  }
-  ccFor3(
-      "peclet::flow::cc_residual_box", rlo, rhi, KOKKOS_LAMBDA(int lx, int ly, int lz) {
-        if (lx >= slo.x && lx < shi.x && ly >= slo.y && ly < shi.y && lz >= slo.z && lz < shi.z)
-          return;  // inside the skip box (already done by the interior pass)
-        const long sx = 1, sy = e.x, sz = (long)e.x * e.y;
-        const long i = (long)lx + (long)ly * sy + (long)lz * sz;
-        cutcellResidualFaceCell(r, x, b, AC, AFX, AFY, AFZ, i, sx, sy, sz, i + sx, i - sx, i + sy,
-                                i - sy, i + sz, i - sz);
+  const long sx = 1, sy = e.x, sz = (long)e.x * e.y;
+  ccBoxPass(
+      "peclet::flow::cc_residual_box", e, rlo, rhi, slo, shi, wrapMask, g, BothColors{},
+      KOKKOS_LAMBDA(long i, const CcNbrs& w) {
+        cutcellResidualFaceCell(r, x, b, AC, AFX, AFY, AFZ, i, sx, sy, sz, w.xp, w.xm, w.yp, w.ym,
+                                w.zp, w.zm);
       });
 }
 

@@ -12,7 +12,6 @@
 #define PECLET_FLOW_MAC_PRESSURE_OPERATOR_HPP
 
 #include <Kokkos_Core.hpp>
-#include <type_traits>
 
 #include "mac_cutcell.hpp"
 #include "policy.hpp"
@@ -94,78 +93,6 @@ inline void buildCutcellOp(OpV AC, OpV AW, OpV AE, OpV AS, OpV AN, OpV AB, OpV A
         const long i = (long)lx + (long)ly * sy + (long)lz * sz;
         cutcellBuildOpCell(AC, AW, AE, AS, AN, AB, AT, ox, oy, oz, i, sx, sy, sz, gfx, gfy, gfz);
       });
-}
-
-// --- The launch of a stencil pass (ccBoxPass, ccInnerPass) -----------------------------------
-// Every smoother below and the box matvecs launch through it: cutcellSmoothColor,
-// cutcellSmoothColorFace, cutcellSmoothColorBoxFace, applyCutcellOpBoxFace, applyCutcellOpExactBox.
-// The full-level matvecs applyCutcellOp, applyCutcellOpFace and applyCutcellOpExact do NOT: they
-// still launch ccFor3 with the neighbour indices i +- s written inline.
-// A pass visits the box [rlo, rhi) minus the skip box [slo, shi) (slo == shi skips nothing), either
-// every cell (`BothColors`: a matvec) or one colour of the global red-black ordering (`OneColor`:
-// a Gauss-Seidel sweep; og = the level's global origin). The distributed overlap splits a pass
-// into an INTERIOR launch (cells whose 7-point stencil reads no ghost cell, run while the halo
-// exchange is in flight) and a boundary-SHELL launch (after it lands). `cell(i, w)` is the per-cell
-// body, handed w, the neighbour indices of the field operand (CcNbrs): i +- s, or with
-// `wrapMask` != 0 (K3, doc/vof_distributed_host_comm_design.md §5.2) the index across the level's
-// rank-local periodic axes, read in-kernel (ccMaskNbrs; g = the level's ghost width); the
-// coefficients are read at their own indices either way. Host: the H-7 row runs of ccBoxShellRuns
-// (§14.3: shell-only shell launch, skip-test-free interior launch, serial below the cutoff), each
-// x-run from the colour's parity, `omp simd`; device: one MDRange over the box, skip and colour
-// tested per cell. The cells of a pass are independent (elementwise, or one colour: a colour never
-// reads its own colour), so every launch form and visiting order gives the same bits, and a cell
-// visited twice recomputes the identical value.
-struct BothColors {
-  static constexpr int step = 1;
-  KOKKOS_INLINE_FUNCTION int first(int x0, int, int) const { return x0; }
-  KOKKOS_INLINE_FUNCTION bool has(int, int, int) const { return true; }
-};
-struct OneColor {
-  static constexpr int step = 2;
-  C3 og;
-  int color;
-  // The first x >= x0 of row (ly, lz) that has this colour.
-  KOKKOS_INLINE_FUNCTION int first(int x0, int ly, int lz) const {
-    const int P = (color + og.x + og.y + ly + og.z + lz) & 1;
-    return x0 + ((P ^ (x0 & 1)) & 1);
-  }
-  KOKKOS_INLINE_FUNCTION bool has(int lx, int ly, int lz) const {
-    return ((og.x + lx + og.y + ly + og.z + lz) & 1) == color;
-  }
-};
-template <class Colors, class Cell>
-inline void ccBoxPass(const char* name, C3 e, C3 rlo, C3 rhi, C3 slo, C3 shi, int wrapMask, int g,
-                      Colors colors, Cell cell) {
-  if (rhi.x <= rlo.x || rhi.y <= rlo.y || rhi.z <= rlo.z)
-    return;
-  const C3 n{e.x - 2 * g, e.y - 2 * g, e.z - 2 * g};
-  if constexpr (std::is_same_v<typename CCExec::memory_space, Kokkos::HostSpace>) {
-    auto run = [=](int ly, int lz, int x0, int x1) {
-      ccMaskRow(ly, lz, colors.first(x0, ly, lz), x1, Colors::step, e, n, g, wrapMask, cell);
-    };
-    ccBoxShellRuns(name, rlo, rhi, slo, shi, run);
-  } else {
-    const bool skip = slo.x < shi.x && slo.y < shi.y && slo.z < shi.z;
-    using MD = MDRange3<CCExec>;
-    Kokkos::parallel_for(
-        name, MD(CCExec(), {rlo.x, rlo.y, rlo.z}, {rhi.x, rhi.y, rhi.z}),
-        KOKKOS_LAMBDA(int lx, int ly, int lz) {
-          if (skip && lx >= slo.x && lx < shi.x && ly >= slo.y && ly < shi.y && lz >= slo.z &&
-              lz < shi.z)
-            return;  // inside the skip box (swept by the interior launch)
-          if (!colors.has(lx, ly, lz))
-            return;
-          const long sy = e.x, sz = (long)e.x * e.y;
-          const long i = (long)lx + (long)ly * sy + (long)lz * sz;
-          cell(i, ccMaskNbrs(lx, ly, lz, n, g, i, sy, sz, wrapMask));
-        });
-  }
-}
-// The pass over the inner cells [g, e-g) of a level: no skip box, no wrap.
-template <class Colors, class Cell>
-inline void ccInnerPass(const char* name, C3 e, int g, Colors colors, Cell cell) {
-  const C3 lo{g, g, g};
-  ccBoxPass(name, e, lo, C3{e.x - g, e.y - g, e.z - g}, lo, lo, 0, g, colors, cell);
 }
 
 // --- A2: the FACE form of the pressure operator (doc/vof_step_performance_design.md §4.2, §5.3) --
