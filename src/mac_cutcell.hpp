@@ -654,6 +654,13 @@ inline void ccInnerPass(const char* name, C3 e, int g, Colors colors, Cell cell)
   const C3 lo{g, g, g};
   ccBoxPass(name, e, lo, C3{e.x - g, e.y - g, e.z - g}, lo, lo, 0, g, colors, cell);
 }
+// The same pass reading every axis across the single-rank periodic wrap (wrap mask 7; A3 of
+// mac_cutcell_mg.hpp): ccMaskNbrs gives ccWrapNbrs' neighbours, ccMaskRow peels the row ends.
+template <class Colors, class Cell>
+inline void ccInnerWrapPass(const char* name, C3 e, int g, Colors colors, Cell cell) {
+  const C3 lo{g, g, g};
+  ccBoxPass(name, e, lo, C3{e.x - g, e.y - g, e.z - g}, lo, lo, 7, g, colors, cell);
+}
 
 // Reduction sibling of ccFor3. On a host backend it is the PENCIL reduction of B2
 // (doc/vof_step_performance_design.md §5.8, a recorded order): a RangePolicy over the (y, z) rows

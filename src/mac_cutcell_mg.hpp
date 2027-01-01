@@ -259,13 +259,11 @@ inline void residualCutcellBox(CCField r, CCConst x, CCConst b, FPC AC, FPC AW, 
 // Face-form siblings of residualCutcell / residualCutcellBox (A2, see mac_pressure_operator.hpp).
 inline void residualCutcellFace(CCField r, CCConst x, CCConst b, FPC AC, FPC AFX, FPC AFY, FPC AFZ,
                                 C3 e, int g) {
-  ccFor3(
-      "peclet::flow::cc_residual", C3{g, g, g}, C3{e.x - g, e.y - g, e.z - g},
-      KOKKOS_LAMBDA(int lx, int ly, int lz) {
-        const long sx = 1, sy = e.x, sz = (long)e.x * e.y;
-        const long i = (long)lx + (long)ly * sy + (long)lz * sz;
-        cutcellResidualFaceCell(r, x, b, AC, AFX, AFY, AFZ, i, sx, sy, sz, i + sx, i - sx, i + sy,
-                                i - sy, i + sz, i - sz);
+  const long sx = 1, sy = e.x, sz = (long)e.x * e.y;
+  ccInnerPass(
+      "peclet::flow::cc_residual", e, g, BothColors{}, KOKKOS_LAMBDA(long i, const CcNbrs& w) {
+        cutcellResidualFaceCell(r, x, b, AC, AFX, AFY, AFZ, i, sx, sy, sz, w.xp, w.xm, w.yp, w.ym,
+                                w.zp, w.zm);
       });
 }
 // Box form for the distributed overlap (ccBoxPass): rows in [rlo,rhi) skipping [slo,shi), x read
@@ -350,7 +348,8 @@ KOKKOS_INLINE_FUNCTION void ccWrapRowPeeled(int ly, int lz, C3 e, C3 n, int g, i
     scalar(lxLast);
 }
 // Every inner cell of a wrap kernel on a host backend, row-peeled (ccFor3's host structure: the
-// (y, z) row partition, the serial cutoff).
+// (y, z) row partition, the serial cutoff). ccWrapRowPeeled and this launch remain for the FP32
+// passes of mg_fp32_vcycle.hpp; the FP64 passes below launch through ccInnerPass.
 template <class Cell>
 inline void ccWrapForPeeled(const char* name, C3 e, C3 n, int g, const Cell& cell) {
   CCExec space;
@@ -367,99 +366,41 @@ inline void ccWrapForPeeled(const char* name, C3 e, C3 n, int g, const Cell& cel
   }
   Kokkos::parallel_for(name, Kokkos::RangePolicy<CCExec>(space, 0, rows), row);
 }
-// cutcellSmoothColorFace with wrapped neighbour reads (n = the level's inner dims, all even).
+// The A3 passes (ccInnerWrapPass). n = the level's inner dims, e - 2g (the pass derives them from e
+// and g); for the smoother every one of them even.
 inline void cutcellSmoothColorFaceWrap(CCField phi, CCConst b, FPC AC, FPC AFX, FPC AFY, FPC AFZ,
-                                       C3 e, C3 n, C3 og, int g, int color) {
-  CCExec space;
-  if constexpr (std::is_same_v<typename CCExec::memory_space, Kokkos::HostSpace>) {
-    const int nyi = e.y - 2 * g, nzi = e.z - 2 * g;
-    const long cells = (long)nyi * nzi * (e.x - 2 * g);
-    auto pencil = KOKKOS_LAMBDA(long t) {
-      const int ly = g + (int)(t % nyi), lz = g + (int)(t / nyi);
-      const long sx = 1, sy = e.x, sz = (long)e.x * e.y;
-      const int P = (color + og.x + og.y + ly + og.z + lz) & 1;
-      // S: the row ends peeled (same-colour cells are independent: ccFor3's contract)
-      ccWrapRowPeeled(ly, lz, e, n, g, g + ((P ^ (g & 1)) & 1), 2,
-                      [&](long i, long xp, long xm, long yp, long ym, long zp, long zm) {
-                        cutcellSmoothFaceCell(phi, b, AC, AFX, AFY, AFZ, i, sx, sy, sz, xp, xm, yp,
-                                              ym, zp, zm);
-                      });
-    };
-    if (hostRunSerial(cells)) {  // coarse MG level: the fork/join costs more than the sweep
-      const HostSerialRegion serialRegion("peclet::flow::cc_smooth@serial");  // WO-T
-      for (long t = 0; t < (long)nyi * nzi; ++t)
-        pencil(t);
-      return;
-    }
-    Kokkos::parallel_for("peclet::flow::cc_smooth",
-                         Kokkos::RangePolicy<CCExec>(space, 0, (long)nyi * nzi), pencil);
-    return;
-  }
-  using MD = MDRange3<CCExec>;
-  Kokkos::parallel_for(
-      "peclet::flow::cc_smooth", MD(space, {g, g, g}, {e.x - g, e.y - g, e.z - g}),
-      KOKKOS_LAMBDA(int lx, int ly, int lz) {
-        if (((og.x + lx + og.y + ly + og.z + lz) & 1) != color)
-          return;
-        const long sx = 1, sy = e.x, sz = (long)e.x * e.y;
-        const long i = (long)lx + (long)ly * sy + (long)lz * sz;
-        const CcNbrs w = ccWrapNbrs(lx, ly, lz, n, g, i, sy, sz);
+                                       C3 e, [[maybe_unused]] C3 n, C3 og, int g, int color) {
+  const long sx = 1, sy = e.x, sz = (long)e.x * e.y;
+  ccInnerWrapPass(
+      "peclet::flow::cc_smooth", e, g, OneColor{og, color}, KOKKOS_LAMBDA(long i, const CcNbrs& w) {
         cutcellSmoothFaceCell(phi, b, AC, AFX, AFY, AFZ, i, sx, sy, sz, w.xp, w.xm, w.yp, w.ym,
                               w.zp, w.zm);
       });
 }
-// residualCutcellFace with wrapped reads of x.
 inline void residualCutcellFaceWrap(CCField r, CCConst x, CCConst b, FPC AC, FPC AFX, FPC AFY,
-                                    FPC AFZ, C3 e, C3 n, int g) {
-  if constexpr (std::is_same_v<typename CCExec::memory_space, Kokkos::HostSpace>) {  // S
-    const long sx = 1, sy = e.x, sz = (long)e.x * e.y;
-    ccWrapForPeeled("peclet::flow::cc_residual", e, n, g,
-                    [=](long i, long xp, long xm, long yp, long ym, long zp, long zm) {
-                      cutcellResidualFaceCell(r, x, b, AC, AFX, AFY, AFZ, i, sx, sy, sz, xp, xm, yp,
-                                              ym, zp, zm);
-                    });
-    return;
-  }
-  ccFor3(
-      "peclet::flow::cc_residual", C3{g, g, g}, C3{e.x - g, e.y - g, e.z - g},
-      KOKKOS_LAMBDA(int lx, int ly, int lz) {
-        const long sx = 1, sy = e.x, sz = (long)e.x * e.y;
-        const long i = (long)lx + (long)ly * sy + (long)lz * sz;
-        const CcNbrs w = ccWrapNbrs(lx, ly, lz, n, g, i, sy, sz);
+                                    FPC AFZ, C3 e, [[maybe_unused]] C3 n, int g) {
+  const long sx = 1, sy = e.x, sz = (long)e.x * e.y;
+  ccInnerWrapPass(
+      "peclet::flow::cc_residual", e, g, BothColors{}, KOKKOS_LAMBDA(long i, const CcNbrs& w) {
         cutcellResidualFaceCell(r, x, b, AC, AFX, AFY, AFZ, i, sx, sy, sz, w.xp, w.xm, w.yp, w.ym,
                                 w.zp, w.zm);
       });
 }
-// applyCutcellOpFace / applyCutcellOpExact with wrapped reads of x (the level-0 Krylov matvec).
 inline void applyCutcellOpFaceWrap(CCField y, CCConst x, FPC AC, FPC AFX, FPC AFY, FPC AFZ, C3 e,
-                                   C3 n, int g) {
-  ccFor3(
-      "peclet::flow::cc_apply", C3{g, g, g}, C3{e.x - g, e.y - g, e.z - g},
-      KOKKOS_LAMBDA(int lx, int ly, int lz) {
-        const long sx = 1, sy = e.x, sz = (long)e.x * e.y;
-        const long i = (long)lx + (long)ly * sy + (long)lz * sz;
-        const CcNbrs w = ccWrapNbrs(lx, ly, lz, n, g, i, sy, sz);
+                                   [[maybe_unused]] C3 n, int g) {
+  const long sx = 1, sy = e.x, sz = (long)e.x * e.y;
+  ccInnerWrapPass(
+      "peclet::flow::cc_apply", e, g, BothColors{}, KOKKOS_LAMBDA(long i, const CcNbrs& w) {
         y(i) = cutcellApplyFaceCell(x, AC, AFX, AFY, AFZ, i, sx, sy, sz, w.xp, w.xm, w.yp, w.ym,
                                     w.zp, w.zm);
       });
 }
 inline void applyCutcellOpExactWrap(CCField y, CCConst x, CCConst ox, CCConst oy, CCConst oz, C3 e,
-                                    C3 n, int g, double gfx, double gfy, double gfz) {
-  if constexpr (std::is_same_v<typename CCExec::memory_space, Kokkos::HostSpace>) {  // S
-    const long sx = 1, sy = e.x, sz = (long)e.x * e.y;
-    ccWrapForPeeled("peclet::flow::cc_apply_exact", e, n, g,
-                    [=](long i, long xp, long xm, long yp, long ym, long zp, long zm) {
-                      y(i) = cutcellApplyExactCell(x, ox, oy, oz, i, sx, sy, sz, xp, xm, yp, ym, zp,
-                                                   zm, gfx, gfy, gfz);
-                    });
-    return;
-  }
-  ccFor3(
-      "peclet::flow::cc_apply_exact", C3{g, g, g}, C3{e.x - g, e.y - g, e.z - g},
-      KOKKOS_LAMBDA(int lx, int ly, int lz) {
-        const long sx = 1, sy = e.x, sz = (long)e.x * e.y;
-        const long i = (long)lx + (long)ly * sy + (long)lz * sz;
-        const CcNbrs w = ccWrapNbrs(lx, ly, lz, n, g, i, sy, sz);
+                                    [[maybe_unused]] C3 n, int g, double gfx, double gfy,
+                                    double gfz) {
+  const long sx = 1, sy = e.x, sz = (long)e.x * e.y;
+  ccInnerWrapPass(
+      "peclet::flow::cc_apply_exact", e, g, BothColors{}, KOKKOS_LAMBDA(long i, const CcNbrs& w) {
         y(i) = cutcellApplyExactCell(x, ox, oy, oz, i, sx, sy, sz, w.xp, w.xm, w.yp, w.ym, w.zp,
                                      w.zm, gfx, gfy, gfz);
       });
