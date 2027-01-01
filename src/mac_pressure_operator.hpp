@@ -210,13 +210,11 @@ inline void cutcellSmoothColorBoxFace(CCField phi, CCConst b, OpV AC, OpV AFX, O
 template <class OpV>
 inline void applyCutcellOpFace(CCField y, CCConst x, OpV AC, OpV AFX, OpV AFY, OpV AFZ, C3 e,
                                int g) {
-  ccFor3(
-      "peclet::flow::cc_apply", C3{g, g, g}, C3{e.x - g, e.y - g, e.z - g},
-      KOKKOS_LAMBDA(int lx, int ly, int lz) {
-        const long sx = 1, sy = e.x, sz = (long)e.x * e.y;
-        const long i = (long)lx + (long)ly * sy + (long)lz * sz;
-        y(i) = cutcellApplyFaceCell(x, AC, AFX, AFY, AFZ, i, sx, sy, sz, i + sx, i - sx, i + sy,
-                                    i - sy, i + sz, i - sz);
+  const long sx = 1, sy = e.x, sz = (long)e.x * e.y;
+  ccInnerPass(
+      "peclet::flow::cc_apply", e, g, BothColors{}, KOKKOS_LAMBDA(long i, const CcNbrs& w) {
+        y(i) = cutcellApplyFaceCell(x, AC, AFX, AFY, AFZ, i, sx, sy, sz, w.xp, w.xm, w.yp, w.ym,
+                                    w.zp, w.zm);
       });
 }
 // Box-restricted matvec for the distributed overlap: rows in [rlo,rhi) skipping [slo,shi), x read
@@ -251,13 +249,10 @@ inline void cutcellSmoothColor(CCField phi, CCConst b, OpV AC, OpV AW, OpV AE, O
 template <class OpV>
 inline void applyCutcellOp(CCField y, CCConst x, OpV AC, OpV AW, OpV AE, OpV AS, OpV AN, OpV AB,
                            OpV AT, C3 e, int g) {
-  ccFor3(
-      "peclet::flow::cc_apply", C3{g, g, g}, C3{e.x - g, e.y - g, e.z - g},
-      KOKKOS_LAMBDA(int lx, int ly, int lz) {
-        const long sx = 1, sy = e.x, sz = (long)e.x * e.y;
-        const long i = (long)lx + (long)ly * sy + (long)lz * sz;
-        y(i) = cutcellApplyCell(x, AC, AW, AE, AS, AN, AB, AT, i, i + sx, i - sx, i + sy, i - sy,
-                                i + sz, i - sz);
+  ccInnerPass(
+      "peclet::flow::cc_apply", e, g, BothColors{}, KOKKOS_LAMBDA(long i, const CcNbrs& w) {
+        y(i) =
+            cutcellApplyCell(x, AC, AW, AE, AS, AN, AB, AT, i, w.xp, w.xm, w.yp, w.ym, w.zp, w.zm);
       });
 }
 
@@ -286,13 +281,11 @@ inline void applyCutcellOp(CCField y, CCConst x, OpV AC, OpV AW, OpV AE, OpV AS,
 // The hierarchy below level 0 is untouched — it is the preconditioner and may stay float.
 inline void applyCutcellOpExact(CCField y, CCConst x, CCConst ox, CCConst oy, CCConst oz, C3 e,
                                 int g, double gfx, double gfy, double gfz) {
-  ccFor3(
-      "peclet::flow::cc_apply_exact", C3{g, g, g}, C3{e.x - g, e.y - g, e.z - g},
-      KOKKOS_LAMBDA(int lx, int ly, int lz) {
-        const long sx = 1, sy = e.x, sz = (long)e.x * e.y;
-        const long i = (long)lx + (long)ly * sy + (long)lz * sz;
-        y(i) = cutcellApplyExactCell(x, ox, oy, oz, i, sx, sy, sz, i + sx, i - sx, i + sy, i - sy,
-                                     i + sz, i - sz, gfx, gfy, gfz);
+  const long sx = 1, sy = e.x, sz = (long)e.x * e.y;
+  ccInnerPass(
+      "peclet::flow::cc_apply_exact", e, g, BothColors{}, KOKKOS_LAMBDA(long i, const CcNbrs& w) {
+        y(i) = cutcellApplyExactCell(x, ox, oy, oz, i, sx, sy, sz, w.xp, w.xm, w.yp, w.ym, w.zp,
+                                     w.zm, gfx, gfy, gfz);
       });
 }
 
