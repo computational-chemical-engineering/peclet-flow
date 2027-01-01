@@ -3,9 +3,10 @@
 ///
 /// Kokkos port of the variable-coefficient pressure operator (mg_build_op_k / mg_smooth_var_k from
 /// mac_multigrid.cuh): the open-face-weighted Poisson operator A = -div(open grad) built from the
-/// staggered face openness, in its seven-band and its face (A2) storage, its red-black Gauss-Seidel
-/// smoother (solid cells AC~0 decoupled), the matvec, and the exact flux-form level-0 matvec, each
-/// in its full and its box (distributed-overlap) launch. gf = 1/h^2 per axis (1 in grid units).
+/// staggered face openness, in three forms, each with its per-cell bodies, build, red-black
+/// Gauss-Seidel smoother (solid cells AC~0 decoupled) and matvec together: the seven-band storage,
+/// the face (A2) storage with its box (distributed-overlap) launches, and the exact flux form
+/// (the level-0 matvec, full and box). gf = 1/h^2 per axis (1 in grid units).
 /// These are the multigrid's kernels (CutcellMG, the scalar MG, the line relaxation); the
 /// projection that solves with the operator is in mac_pressure.hpp. Runs on any Kokkos backend.
 #ifndef PECLET_FLOW_MAC_PRESSURE_OPERATOR_HPP
@@ -26,6 +27,8 @@ namespace peclet::flow {
 // The neighbour INDICES of the field being smoothed or applied are arguments (xp = i + sx,
 // xm = i - sx, ...), so a caller can hand a periodically wrapped index instead of a ghost one; the
 // coefficients are always read at their own (unwrapped) indices.
+
+// --- The seven-band form (the scalar transport and the standalone kernel tests) -------------
 
 // A = -div(open grad): AC = sum of the 6 face terms (openness*gf), off-diagonal across each face =
 // -term. ox[i] is the -x face openness of cell i (== +x face of cell i-1). (mg_build_op_k port.)
@@ -70,17 +73,6 @@ KOKKOS_INLINE_FUNCTION double cutcellApplyCell(const XV& x, const OpV& AC, const
   return AC(i) * x(i) + AE(i) * x(xp) + AW(i) * x(xm) + AN(i) * x(yp) + AS(i) * x(ym) +
          AT(i) * x(zp) + AB(i) * x(zm);
 }
-// (A x)_i in the exact flux form from the double face openness (applyCutcellOpExact).
-template <class XV, class OV>
-KOKKOS_INLINE_FUNCTION double cutcellApplyExactCell(const XV& x, const OV& ox, const OV& oy,
-                                                    const OV& oz, long i, long sx, long sy, long sz,
-                                                    long xp, long xm, long yp, long ym, long zp,
-                                                    long zm, double gfx, double gfy, double gfz) {
-  const double xi = x(i);
-  return ox(i) * gfx * (xi - x(xm)) + ox(i + sx) * gfx * (xi - x(xp)) + oy(i) * gfy * (xi - x(ym)) +
-         oy(i + sy) * gfy * (xi - x(yp)) + oz(i) * gfz * (xi - x(zm)) +
-         oz(i + sz) * gfz * (xi - x(zp));
-}
 
 template <class OpV>
 inline void buildCutcellOp(OpV AC, OpV AW, OpV AE, OpV AS, OpV AN, OpV AB, OpV AT, CCConst ox,
@@ -92,6 +84,30 @@ inline void buildCutcellOp(OpV AC, OpV AW, OpV AE, OpV AS, OpV AN, OpV AB, OpV A
         const long sx = 1, sy = e.x, sz = (long)e.x * e.y;
         const long i = (long)lx + (long)ly * sy + (long)lz * sz;
         cutcellBuildOpCell(AC, AW, AE, AS, AN, AB, AT, ox, oy, oz, i, sx, sy, sz, gfx, gfy, gfz);
+      });
+}
+
+// One red/black sweep of the variable operator: phi=(b - offdiag)/AC; AC~0 (fully solid) cells
+// decoupled. b carries the negated divergence so the system is A phi = -div(u*) (matches the
+// validated const-coeff sign).
+template <class OpV>
+inline void cutcellSmoothColor(CCField phi, CCConst b, OpV AC, OpV AW, OpV AE, OpV AS, OpV AN,
+                               OpV AB, OpV AT, C3 e, C3 og, int g, int color) {
+  ccInnerPass(
+      "peclet::flow::cc_smooth", e, g, OneColor{og, color}, KOKKOS_LAMBDA(long i, const CcNbrs& w) {
+        cutcellSmoothCell(phi, b, AC, AW, AE, AS, AN, AB, AT, i, w.xp, w.xm, w.yp, w.ym, w.zp,
+                          w.zm);
+      });
+}
+
+// y = A x for the cut-cell operator over inner cells (matvec for PCG; mg_apply_var_k port).
+template <class OpV>
+inline void applyCutcellOp(CCField y, CCConst x, OpV AC, OpV AW, OpV AE, OpV AS, OpV AN, OpV AB,
+                           OpV AT, C3 e, int g) {
+  ccInnerPass(
+      "peclet::flow::cc_apply", e, g, BothColors{}, KOKKOS_LAMBDA(long i, const CcNbrs& w) {
+        y(i) =
+            cutcellApplyCell(x, AC, AW, AE, AS, AN, AB, AT, i, w.xp, w.xm, w.yp, w.ym, w.zp, w.zm);
       });
 }
 
@@ -109,7 +125,7 @@ inline void buildCutcellOp(OpV AC, OpV AW, OpV AE, OpV AS, OpV AN, OpV AB, OpV A
 // 8.8e-15 (u, relative) in 50 steps; host builds do not contract and were bitwise either way
 // (doc/vof_step_performance_design.md §4.2 note, WO-3). AC is built by the identical expression.
 // 32 instead of 56 bytes of operator per cell (double), and three arrays per level instead of six.
-// The seven-band kernels (buildCutcellOp above, cutcellSmoothColor and applyCutcellOp below) stay
+// The seven-band kernels (buildCutcellOp, cutcellSmoothColor and applyCutcellOp above) stay
 // for the scalar transport (smoother and matvec) and the standalone kernel tests.
 //
 // AFX/AFY/AFZ are written over the FULL extent [0, ext) -- every index a band consumer ever reads,
@@ -232,30 +248,6 @@ inline void applyCutcellOpBoxFace(CCField y, CCConst x, OpV AC, OpV AFX, OpV AFY
       });
 }
 
-// One red/black sweep of the variable operator: phi=(b - offdiag)/AC; AC~0 (fully solid) cells
-// decoupled. b carries the negated divergence so the system is A phi = -div(u*) (matches the
-// validated const-coeff sign).
-template <class OpV>
-inline void cutcellSmoothColor(CCField phi, CCConst b, OpV AC, OpV AW, OpV AE, OpV AS, OpV AN,
-                               OpV AB, OpV AT, C3 e, C3 og, int g, int color) {
-  ccInnerPass(
-      "peclet::flow::cc_smooth", e, g, OneColor{og, color}, KOKKOS_LAMBDA(long i, const CcNbrs& w) {
-        cutcellSmoothCell(phi, b, AC, AW, AE, AS, AN, AB, AT, i, w.xp, w.xm, w.yp, w.ym, w.zp,
-                          w.zm);
-      });
-}
-
-// y = A x for the cut-cell operator over inner cells (matvec for PCG; mg_apply_var_k port).
-template <class OpV>
-inline void applyCutcellOp(CCField y, CCConst x, OpV AC, OpV AW, OpV AE, OpV AS, OpV AN, OpV AB,
-                           OpV AT, C3 e, int g) {
-  ccInnerPass(
-      "peclet::flow::cc_apply", e, g, BothColors{}, KOKKOS_LAMBDA(long i, const CcNbrs& w) {
-        y(i) =
-            cutcellApplyCell(x, AC, AW, AE, AS, AN, AB, AT, i, w.xp, w.xm, w.yp, w.ym, w.zp, w.zm);
-      });
-}
-
 // --- Exact (matrix-free, double) level-0 apply — the defect-correction residual/matvec ---------
 //
 // P1 of the suite-wide defect-correction campaign (docs/DEFECT_CORRECTION_PLAN.md). The band form
@@ -279,6 +271,17 @@ inline void applyCutcellOp(CCField y, CCConst x, OpV AC, OpV AW, OpV AE, OpV AS,
 // AC*x_i + sum(-t_f*x_nbr) == sum_f t_f (x_i - x_nbr).
 //
 // The hierarchy below level 0 is untouched — it is the preconditioner and may stay float.
+// (A x)_i in the exact flux form from the double face openness (applyCutcellOpExact).
+template <class XV, class OV>
+KOKKOS_INLINE_FUNCTION double cutcellApplyExactCell(const XV& x, const OV& ox, const OV& oy,
+                                                    const OV& oz, long i, long sx, long sy, long sz,
+                                                    long xp, long xm, long yp, long ym, long zp,
+                                                    long zm, double gfx, double gfy, double gfz) {
+  const double xi = x(i);
+  return ox(i) * gfx * (xi - x(xm)) + ox(i + sx) * gfx * (xi - x(xp)) + oy(i) * gfy * (xi - x(ym)) +
+         oy(i + sy) * gfy * (xi - x(yp)) + oz(i) * gfz * (xi - x(zm)) +
+         oz(i + sz) * gfz * (xi - x(zp));
+}
 inline void applyCutcellOpExact(CCField y, CCConst x, CCConst ox, CCConst oy, CCConst oz, C3 e,
                                 int g, double gfx, double gfy, double gfz) {
   const long sx = 1, sy = e.x, sz = (long)e.x * e.y;
