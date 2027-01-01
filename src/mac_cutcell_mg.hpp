@@ -115,6 +115,12 @@ inline constexpr bool kAnchoredFollowsGrid = false;
 
 class CutcellMG {
  public:
+  // One public block, then one private block at the end. Public: the API (construction, boundary
+  // conditions and openness, the solves, the configuration setters and read-outs, the planning
+  // queries, the *ForTest hooks) and every member that launches a device kernel -- nvcc's
+  // extended-lambda rule forbids a KOKKOS_LAMBDA in a private or protected member function. The
+  // few data members up here (the A6 Krylov slots, the fused-exit scratch) sit beside their users.
+  // Private: the rest of the state and the host-only MPI reduction helpers.
 #ifdef PECLET_FLOW_MPI
   struct Telescope;  // defined after Level
 #endif
@@ -2839,11 +2845,6 @@ class CutcellMG {
     return it;
   }
 
- public:  // (public for nvcc extended-lambda rule)
-          // Per-level V-cycle wall time (PECLET_FLOW_MG_DEBUG>=3; HOST backends only — no device
-          // fence, so on CUDA the numbers are launch times, not kernel times). Answers "how much of
-          // the solve is spent on the small coarse levels", i.e. whether coarse-level launch
-          // overhead is worth chasing.
 #ifdef PECLET_FLOW_MPI
 
   // Telescope data movement (host-staged; the stage is a coarse level, i.e. small), through the
@@ -6566,254 +6567,6 @@ class CutcellMG {
     allreduceCount_ = 0;
   }
 
- private:
-  enum AllOp { kSum, kMax };
-#ifdef PECLET_FLOW_MPI
-  using MPI_Comm_or_void = MPI_Comm;
-  static MPI_Comm nullptr_comm() { return MPI_COMM_NULL; }
-#else
-  using MPI_Comm_or_void = void*;
-  static void* nullptr_comm() { return nullptr; }
-#endif
-  // Global reduction over ranks (no-op single-rank / non-distributed -> byte-identical to the local
-  // reduce).
-  double allreduce(double v, AllOp op, MPI_Comm_or_void c = nullptr_comm()) {
-#ifdef PECLET_FLOW_MPI
-    if (distributed_) {
-      const auto t0 = std::chrono::steady_clock::now();
-      double g = 0;
-      MPI_Allreduce(&v, &g, 1, MPI_DOUBLE, op == kSum ? MPI_SUM : MPI_MAX,
-                    c == nullptr_comm() ? comm_ : c);
-      allreduceTime_ +=
-          std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
-      ++allreduceCount_;
-      return g;
-    }
-#endif
-    (void)op;
-    return v;
-  }
-  // One MPI_Allreduce of a {sum, count} pair — elementwise MPI_SUM on a 2-vector is bit-identical
-  // to two separate allreduces, at half the latency hits.
-  void allreduceSum2(double& a, double& b, MPI_Comm_or_void c = nullptr_comm()) {
-#ifdef PECLET_FLOW_MPI
-    if (distributed_) {
-      const auto t0 = std::chrono::steady_clock::now();
-      double v[2] = {a, b}, g[2] = {0.0, 0.0};
-      MPI_Allreduce(v, g, 2, MPI_DOUBLE, MPI_SUM, c == nullptr_comm() ? comm_ : c);
-      allreduceTime_ +=
-          std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
-      ++allreduceCount_;
-      a = g[0];
-      b = g[1];
-    }
-#endif
-  }
-  static constexpr AllOp MPI_SUM_ = kSum, MPI_MAX_ = kMax;
-
-  std::vector<Level> lv_;
-  CCField work_[8];  // workVector's slots (0-3 the eigenvalue estimate, 4-7 the Chebyshev driver)
-  // D3 (§5.13): the last v_max / v_min power iterates of a ColdKeep/Warm estimate, persistent
-  // across solves (never zeroed), valid while eigWarm_ (dropped by init/initMpi).
-  CCField eigVmax_, eigVmin_;
-  bool eigWarm_ = false;
-  bool chebGuardTripped_ = false;  // see chebyshevGuardTripped()
-  // The physical metric (setMetric), doc/anisotropic_metric.md §5: h_a' = h_a/hRef and the flag
-  // that engages the aspect-ratio coarsening rule.  (1,1,1)/false is the isotropic lattice, on
-  // which mgChooseRatio reproduces today's level table exactly.
-  double hp_[3] = {1.0, 1.0, 1.0};
-  bool aniso_ = false;
-  int pre_ = 2, post_ = 2, bottom_ = 4;
-  int bc_[6] = {0, 0, 0, 0, 0, 0};
-  bool hasBC_ = false, removeMean_ = true, hasOutflow_ = false;
-  // WO-R2 item 1. OFF by default and then every path is byte-identical to before it existed: the
-  // outflow face keeps the literal 1.0 the raw-openness operator wants. The varRho pressure build
-  // (IbmSolver::project) turns it on for its own setOpenness call, because the field it hands over
-  // is the COEFFICIENT open_f*rho0/rho_f and the 1.0 would overwrite the boundary rows of it.
-  bool outflowCoeff_ = false;
-  CCField bcPlane_[3];  // level-0 high-side outflow coefficient plane, per axis (saveOutflowPlanes)
-  // Default "fine" (measured winner of the at-scale ablation, Snellius H100 8+16 GPUs: 5.5%
-  // faster than "all" with identical iteration counts; single-rank the reductions are free either
-  // way). setMeanRemovalScope(true) restores the legacy every-level scope.
-  bool meanRemovalAll_ = false;
-  bool distributed_ = false;
-  bool stencilHaloOff_ = false;            // K3 test hook (debugSetStencilHaloOff)
-  bool overlaySolve_ = false;              // A3: the current solve has an overlay (OverlayScope)
-  int dbgBrkWhich_ = 0, dbgBrkIter_ = -1;  // setDebugBreakdown (test hook)
-  int dbgSolve_ = 0;  // solve counter for the env-gated convergence trace (mgDebugLevel() >= 2)
-  long eigenEstimates_ = 0;     // estimateEigenvalues calls since construction (numEigenEstimates)
-  double dbgEigScale_ = 1.0;    // debugSetEigenScale (test hook)
-  int dbgBicgBreakdowns_ = 0;   // solveBiCGStab breakdown exits (1-5), for its debug trace only
-  int dbgBicgStagnations_ = 0;  // solveBiCGStab compatibility-floor exits, for its debug trace only
-  // ISSUES sweep item 6: did the LAST Krylov solve give up on a non-finite recurrence
-  // scalar (a preconditioner or operator that produced NaN/Inf)? Reset at the head of
-  // every solve. See `lastSolveFailed()`.
-  bool solveFailed_ = false;
-  // The device bottom (§5.7, §5.14, §13): the FCG vectors, the kernel's info slot, the component
-  // labels (condition 6, cached per hierarchy), and whether a device solve ran since its flag was
-  // last read.
-  CCField bottomR_, bottomP_, bottomZ_, bottomZp_, bottomAp_;
-  Kokkos::View<int*, CCMem> bottomInfo_;  // [0] = inner iterations of the last device solve
-  bool bottomConnKnown_ = false, bottomConnected_ = false;  // condition 6 (B1b), per hierarchy
-  int bottomNComp_ = 0;                                     // the bottom's fluid components
-  Kokkos::View<int*, CCMem> bottomComp_, bottomLabTmp_;  // component ids (-1 solid), label scratch
-  Kokkos::View<long*, CCMem> bottomCompCnt_;             // cells per component
-  CCField bottomCompMean_;                               // the kernel's per-component means
-  bool bottomFlagPending_ = false;  // a device solve ran since the device flag was last read
-  int bottomSolver_ = 0;            // kBottomAuto / kBottomDirect / kBottomAlgebraic
-  // §13, the direct preconditioner: the bottom storage exists (single rank, <= 8192 cells, device
-  // or forced by a hook), the plane ordering, the FP32 factor, the per-component augmentation, the
-  // factor's staleness (set by setOpenness), the two kernels' team sizes, the first attempt's
-  // pivot floor (kBottomPivotTol; the U5 hook raises it).
-  bool bottomStore_ = false;
-  // §14 H-6: the host global bottom (buildGlobalBottomLevel), whether it is the direct bottom's
-  // level, this rank's inner global ids (gb_'s private map) and every bottom rank's in gather
-  // order.
-  Level gb_;
-  bool gbActive_ = false;
-  std::vector<int> gbLocal_, gbGid_;
-  // per bottom rank (bt.comm order): inner cell counts and displacements, x1 (gids, rhs) and x3
-  // (the interleaved openness), fixed per hierarchy.
-  std::vector<int> gbCnt1_, gbDsp1_, gbCnt3_, gbDsp3_;
-  // Review note 1 (directBottomIneligibleAll): the bottom's global dims (gdim; agglomerateBottom's
-  // ratio-derived extent) and label code, agreed over comm_ once per hierarchy.
-  bool dirAgreedKnown_ = false;
-  int dirAgreedCode_ = 1;
-  C3 dirAgreedGdim_{}, dirAgreedExt_{};
-  BottomPlanes dirPlanes_;
-  BottomDirect<float> dir_;  // PRECISION-EXEMPT: the FP32 direct factor under an FP64 FCG (§13)
-  Kokkos::View<int*, CCMem> dirKc_;
-  Kokkos::View<double*, CCMem> dirAug_;
-  bool facStale_ = true;
-  int dirTeam_ = 0, dirFacTeam_ = 0;
-  std::optional<CCExec> side_;       // X: the factor's side instance (partition_space, lazily)
-  mutable bool facPending_ = false;  // X: a side factor was launched and not yet joined
-  long prefactorLaunches_ = 0;       // X: side factors launched (diagnostics)
-  double dirPivotTol_ = kBottomPivotTol;
-  double stopRef_ = -1.0;                      // see setStopReference
-  double cgStopRef_ = 0.0, cgStopRtol_ = 0.0;  // Q18: the last PCG/FCG attempt's rref and rtol
-  bool zeroGuess_ = false;                     // see setZeroInitialGuess
-  CCField guessV1_;                            // E: phi^n (setProjectedGuess)
-  int guessHist_ = 0;                          // E: 0 none, 1 span{phi^n}, 2 span{phi^n, phi^{n-1}}
-  double guessC1_ = 0.0, guessC2_ = 0.0;       // E: the last guess's coefficients (trace)
-  CCField guessX0_, guessTA_, guessTB_;        // E trace buffers (PECLET_FLOW_MG_DEBUG >= 2 only)
-  std::vector<double> lvTime_;                 // per-level V-cycle wall time (mgDebugLevel() >= 3)
-  int lvCycles_ = 0;
-  // Zero-gradient (Neumann) coarse ghost before the prolongation on wall/inflow faces — the WO-H
-  // symmetry repair (see applyNeumannGhost). ON by default; `setCoarseGhost(false)` restores the
-  // pre-2026-08-30 periodic-wrap ghost purely as a MEASUREMENT ABLATION (it reinstates the
-  // asymmetry that stalls MG-PCG on every 3-D wall-bounded grid — never a production setting).
-  // Inert on periodic/IBM problems (hasBC_ == false), where the fix is a no-op either way.
-  bool bcGhost_ = true;
-  // The aspect-ratio coarsening threshold `theta` of doc/anisotropic_metric.md §5.1
-  // (`setAspectThreshold`; only ever consulted on an ANISOTROPIC metric). 1e9 restores full
-  // coarsening (the §8.5 item (c) ablation), 1.4142 is the sqrt(2) variant §5.2 weighs against 2.0.
-  double aspectTheta_ = 2.0;
-  bool lineRelax_ =
-      true;  // A2.4: the line smoother on triggered smoothed levels (setLineRelaxation)
-  bool symVcycle_ = true;  // A3: P = c R^T + the palindromic bottom (setSymmetricVcycle)
-  // Communication-avoiding smoothing (see the kCa* enum): kCaDefault (host both, device off). Only
-  // kCaMg is read here; the momentum half lives in IbmSolver.
-  int caMode_ = kCaDefault;
-  // ISSUES sweep item 6. `setStrictPressure(true)` turns a non-finite preconditioner output into a
-  // throw instead of a printed line + a zero correction. Off by default: the shipped behaviour is
-  // to report the cap through `last_pressure_iterations()` and raise the `pressure_solve_failed()`
-  // flag, so a rule-3b check catches it without changing control flow.
-  bool strictPressure_ = false;
-  // P1 of the defect-correction campaign — the exact (matrix-free, double, flux-form) level-0
-  // operator apply in the residual and the Krylov matvec. See mac_cutcell.hpp.
-  bool exactResidual_ = false;
-  // D (§4.4.6): the V-cycle precision mode. kVcycleAuto = the default since WO-F (USER
-  // 2026-10-19; doc/vof_projection_distributed_design.md §9): FP32 where eligible on a device
-  // backend, single rank and distributed, FP64 restart on failure; host 'auto' = FP64.
-  // kVcycleFp64 / kVcycleFp32 forced. opBuilt_: setOpenness has built the operator of the current
-  // hierarchy.
-  int vprec_ = kVcycleAuto;
-  bool opBuilt_ = false;
-  // Finding 5: the per-level face-range flags of the FP32 weights (device) and their read-back.
-  Kokkos::View<int*, CCMem> wBad_;
-  int fp32Last_ = -1;  // D-dist (§5.2): computeFp32Last, whenever lv_ is built
-  mutable Kokkos::View<int*, Kokkos::SharedHostPinnedSpace> wBadHost_;  // S2: pinned
-  mutable bool wBadStale_ = false;
-  // D5 (§4.4.7): the non-bottom levels' FP64 V-cycle data do not hold the current operator (the
-  // last build deferred them, or the setter released them); ensureFp64 rebuilds them.
-  bool fp64Stale_ = false;
-  bool lastVcycleFp32_ = false;
-  // R (doc/vof_projection_distributed_design.md §4): the FP64 restart of a non-converged FP32
-  // attempt under 'auto'. fp32Latched_: a restart latched 'auto' to FP64 (mode state, like vprec_:
-  // it survives init, initMpi and geometry rebuilds; setVcyclePrecision clears it).
-  // lastSolveConverged_: the last attempt met its stop test or started with r0 == 0.
-  // attemptMaxit_: the iteration limit the last attempt ran with (the kind-2 fault lowers it).
-  bool fp32Latched_ = false;
-  bool lastSolveConverged_ = false;
-  int attemptMaxit_ = 0;
-  int vcycleRestarts_ = 0;
-  int lastDiscardedIters_ = 0;
-  // debugSetFp32Fault (test hook): kind 0 off, 1 NaN exit scale on the at-th FP32 V-cycle of an
-  // attempt, 2 an FP32 attempt runs at most `at` iterations; fp32FaultCount_ counts the V-cycles.
-  int fp32FaultKind_ = 0, fp32FaultAt_ = 0, fp32FaultCount_ = 0;
-  bool healthTrace_ = false;       // §4.4.5 test hook (setHealthTrace)
-  std::vector<double> healthLog_;  // the last single-rank PCG / FCG solve's health ratios
-  // The `agglomerateBottom()` auto criterion: agglomerate once the coarsest GLOBAL grid exceeds
-  // this many cells on any axis (`setAgglomerationExtent`).
-  int agglomExtent_ = 4;
-  double allreduceTime_ = 0.0;
-  long allreduceCount_ = 0;
-  // --- decomposition-agnostic algebraic bottom solve (GraphAMG) ---
-  // The geometric coarse hierarchy needs a cleanly-coarsening (equal-weight) ORB. Under a WEIGHTED
-  // decomposition the coarse levels misalign, so the multilevel path is unavailable and only pure
-  // RB-GS (nLevels==1) works. With this enabled, the coarsest level is solved by an AGGLOMERATED
-  // algebraic multigrid: the operator + rhs of the coarsest level are gathered to rank 0, solved by
-  // a mesh-agnostic smoothed-aggregation AMG (core::solver::GraphAMG, exact by construction on any
-  // decomposition), and the solution scattered back. With nLevels==1 this makes the whole pressure
-  // solve mesh-independent AND decomposition-agnostic.
-  int agglomMode_ = 0;  // 0 smoothed bottom (default), -1 auto (see agglomerateBottom), 1 always
-  // Coarse-level telescoping (see Telescope). DEFAULT ON since 2026-09-02 (the FoxBerry ladder);
-  // `setTelescope(false)` restores the in-place-only hierarchy, which is byte-identical to before
-  // telescoping existed. teleForce_ > 0 forces a telescope at that level even when in-place
-  // coarsening is legal (tests: compare the two hierarchies on one problem).
-  bool telescope_ = true;
-  int teleForce_ = -1;
-  bool teleActive_ = true;  // false on a rank that idles below a telescope point
-  // Economic trigger (MueLu's "min rows per proc", PETSc's reduction factor): once a level's
-  // smallest block extent drops below this, merge -- and merge far enough that the merged blocks
-  // clear it -- even if in-place coarsening is still legal. A 1x3x3 block on 1024 ranks is a
-  // halo exchange with nine cells of work behind it. 0 disables (merge only when blocked).
-  int teleMinExtent_ = 4;
-  // Repartition stages (setRepartition): bound the block a telescope stage may hand a rank by the
-  // largest level-0 block, repartitioning the level onto a proportional ORB on fewer ranks where a
-  // sibling merge would exceed it. OFF by default (sibling merges only, byte-identical to S4); the
-  // Solver switches it on for a weighted level-0 decomposition.
-  bool repartition_ = false;
-  int gnxF_ = 0, gnyF_ = 0, gnzF_ = 0;  // GLOBAL fine dims (== local single-rank)
-  // Fine-level 1/h^2 per axis, as handed to setOpenness. Only the exact (matrix-free) level-0
-  // apply reads them; the bands carry gf already folded in.
-  double gfx_ = 1.0, gfy_ = 1.0, gfz_ = 1.0;
-  mutable std::shared_ptr<peclet::core::solver::GraphAMG>
-      amg_;  // built once from the bottom operator
-  mutable peclet::core::solver::HostCsrOp
-      amgA_;  // rank 0: the assembled global bottom operator (CG matvec)
-  mutable std::vector<int> amgOwnerCount_;  // rank 0: #bottom cells each rank owns (gather layout)
-  mutable std::vector<int>
-      amgGlobalOfLocal_;        // this rank's bottom inner cells -> global bottom index
-  mutable int amgGlobalN_ = 0;  // total bottom global cells (rank 0)
-  // PECLET_FLOW_AGMG_DEBUG instrumentation (see agmgDebug()): per-gid solid marker + call counter.
-  mutable std::vector<std::uint8_t> amgSolid_;
-  mutable std::vector<int> amgComp_;  // fluid component id per gid (-1 = solid identity row)
-  mutable int amgNComp_ = 0;          // number of fluid components (null-space dimension)
-  mutable long agmgCalls_ = 0;
-  static int agmgDebug() {
-    static const int v = [] {
-      const char* e = std::getenv("PECLET_FLOW_AGMG_DEBUG");
-      return e ? std::atoi(e) : 0;
-    }();
-    return v;
-  }
-#ifdef PECLET_FLOW_MPI
-  MPI_Comm comm_ = MPI_COMM_NULL;
-#endif
-
- public:
   // Enable the agglomerated GraphAMG bottom solve (decomposition-agnostic multigrid coarse solve).
   // Rebuilds lazily on the next solve. Safe single-rank (local assemble + serial AMG).
   void setAgglomerationMode(int mode) { agglomMode_ = mode; }  // -1 auto, 0 never, 1 always
@@ -7149,6 +6902,254 @@ class CutcellMG {
   }
 
  private:
+  enum AllOp { kSum, kMax };
+#ifdef PECLET_FLOW_MPI
+  using MPI_Comm_or_void = MPI_Comm;
+  static MPI_Comm nullptr_comm() { return MPI_COMM_NULL; }
+#else
+  using MPI_Comm_or_void = void*;
+  static void* nullptr_comm() { return nullptr; }
+#endif
+  // Global reduction over ranks (no-op single-rank / non-distributed -> byte-identical to the local
+  // reduce).
+  double allreduce(double v, AllOp op, MPI_Comm_or_void c = nullptr_comm()) {
+#ifdef PECLET_FLOW_MPI
+    if (distributed_) {
+      const auto t0 = std::chrono::steady_clock::now();
+      double g = 0;
+      MPI_Allreduce(&v, &g, 1, MPI_DOUBLE, op == kSum ? MPI_SUM : MPI_MAX,
+                    c == nullptr_comm() ? comm_ : c);
+      allreduceTime_ +=
+          std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
+      ++allreduceCount_;
+      return g;
+    }
+#endif
+    (void)op;
+    return v;
+  }
+  // One MPI_Allreduce of a {sum, count} pair — elementwise MPI_SUM on a 2-vector is bit-identical
+  // to two separate allreduces, at half the latency hits.
+  void allreduceSum2(double& a, double& b, MPI_Comm_or_void c = nullptr_comm()) {
+#ifdef PECLET_FLOW_MPI
+    if (distributed_) {
+      const auto t0 = std::chrono::steady_clock::now();
+      double v[2] = {a, b}, g[2] = {0.0, 0.0};
+      MPI_Allreduce(v, g, 2, MPI_DOUBLE, MPI_SUM, c == nullptr_comm() ? comm_ : c);
+      allreduceTime_ +=
+          std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
+      ++allreduceCount_;
+      a = g[0];
+      b = g[1];
+    }
+#endif
+  }
+  static constexpr AllOp MPI_SUM_ = kSum, MPI_MAX_ = kMax;
+
+  std::vector<Level> lv_;
+  CCField work_[8];  // workVector's slots (0-3 the eigenvalue estimate, 4-7 the Chebyshev driver)
+  // D3 (§5.13): the last v_max / v_min power iterates of a ColdKeep/Warm estimate, persistent
+  // across solves (never zeroed), valid while eigWarm_ (dropped by init/initMpi).
+  CCField eigVmax_, eigVmin_;
+  bool eigWarm_ = false;
+  bool chebGuardTripped_ = false;  // see chebyshevGuardTripped()
+  // The physical metric (setMetric), doc/anisotropic_metric.md §5: h_a' = h_a/hRef and the flag
+  // that engages the aspect-ratio coarsening rule.  (1,1,1)/false is the isotropic lattice, on
+  // which mgChooseRatio reproduces today's level table exactly.
+  double hp_[3] = {1.0, 1.0, 1.0};
+  bool aniso_ = false;
+  int pre_ = 2, post_ = 2, bottom_ = 4;
+  int bc_[6] = {0, 0, 0, 0, 0, 0};
+  bool hasBC_ = false, removeMean_ = true, hasOutflow_ = false;
+  // WO-R2 item 1. OFF by default and then every path is byte-identical to before it existed: the
+  // outflow face keeps the literal 1.0 the raw-openness operator wants. The varRho pressure build
+  // (IbmSolver::project) turns it on for its own setOpenness call, because the field it hands over
+  // is the COEFFICIENT open_f*rho0/rho_f and the 1.0 would overwrite the boundary rows of it.
+  bool outflowCoeff_ = false;
+  CCField bcPlane_[3];  // level-0 high-side outflow coefficient plane, per axis (saveOutflowPlanes)
+  // Default "fine" (measured winner of the at-scale ablation, Snellius H100 8+16 GPUs: 5.5%
+  // faster than "all" with identical iteration counts; single-rank the reductions are free either
+  // way). setMeanRemovalScope(true) restores the legacy every-level scope.
+  bool meanRemovalAll_ = false;
+  bool distributed_ = false;
+  bool stencilHaloOff_ = false;            // K3 test hook (debugSetStencilHaloOff)
+  bool overlaySolve_ = false;              // A3: the current solve has an overlay (OverlayScope)
+  int dbgBrkWhich_ = 0, dbgBrkIter_ = -1;  // setDebugBreakdown (test hook)
+  int dbgSolve_ = 0;  // solve counter for the env-gated convergence trace (mgDebugLevel() >= 2)
+  long eigenEstimates_ = 0;     // estimateEigenvalues calls since construction (numEigenEstimates)
+  double dbgEigScale_ = 1.0;    // debugSetEigenScale (test hook)
+  int dbgBicgBreakdowns_ = 0;   // solveBiCGStab breakdown exits (1-5), for its debug trace only
+  int dbgBicgStagnations_ = 0;  // solveBiCGStab compatibility-floor exits, for its debug trace only
+  // ISSUES sweep item 6: did the LAST Krylov solve give up on a non-finite recurrence
+  // scalar (a preconditioner or operator that produced NaN/Inf)? Reset at the head of
+  // every solve. See `lastSolveFailed()`.
+  bool solveFailed_ = false;
+  // The device bottom (§5.7, §5.14, §13): the FCG vectors, the kernel's info slot, the component
+  // labels (condition 6, cached per hierarchy), and whether a device solve ran since its flag was
+  // last read.
+  CCField bottomR_, bottomP_, bottomZ_, bottomZp_, bottomAp_;
+  Kokkos::View<int*, CCMem> bottomInfo_;  // [0] = inner iterations of the last device solve
+  bool bottomConnKnown_ = false, bottomConnected_ = false;  // condition 6 (B1b), per hierarchy
+  int bottomNComp_ = 0;                                     // the bottom's fluid components
+  Kokkos::View<int*, CCMem> bottomComp_, bottomLabTmp_;  // component ids (-1 solid), label scratch
+  Kokkos::View<long*, CCMem> bottomCompCnt_;             // cells per component
+  CCField bottomCompMean_;                               // the kernel's per-component means
+  bool bottomFlagPending_ = false;  // a device solve ran since the device flag was last read
+  int bottomSolver_ = 0;            // kBottomAuto / kBottomDirect / kBottomAlgebraic
+  // §13, the direct preconditioner: the bottom storage exists (single rank, <= 8192 cells, device
+  // or forced by a hook), the plane ordering, the FP32 factor, the per-component augmentation, the
+  // factor's staleness (set by setOpenness), the two kernels' team sizes, the first attempt's
+  // pivot floor (kBottomPivotTol; the U5 hook raises it).
+  bool bottomStore_ = false;
+  // §14 H-6: the host global bottom (buildGlobalBottomLevel), whether it is the direct bottom's
+  // level, this rank's inner global ids (gb_'s private map) and every bottom rank's in gather
+  // order.
+  Level gb_;
+  bool gbActive_ = false;
+  std::vector<int> gbLocal_, gbGid_;
+  // per bottom rank (bt.comm order): inner cell counts and displacements, x1 (gids, rhs) and x3
+  // (the interleaved openness), fixed per hierarchy.
+  std::vector<int> gbCnt1_, gbDsp1_, gbCnt3_, gbDsp3_;
+  // Review note 1 (directBottomIneligibleAll): the bottom's global dims (gdim; agglomerateBottom's
+  // ratio-derived extent) and label code, agreed over comm_ once per hierarchy.
+  bool dirAgreedKnown_ = false;
+  int dirAgreedCode_ = 1;
+  C3 dirAgreedGdim_{}, dirAgreedExt_{};
+  BottomPlanes dirPlanes_;
+  BottomDirect<float> dir_;  // PRECISION-EXEMPT: the FP32 direct factor under an FP64 FCG (§13)
+  Kokkos::View<int*, CCMem> dirKc_;
+  Kokkos::View<double*, CCMem> dirAug_;
+  bool facStale_ = true;
+  int dirTeam_ = 0, dirFacTeam_ = 0;
+  std::optional<CCExec> side_;       // X: the factor's side instance (partition_space, lazily)
+  mutable bool facPending_ = false;  // X: a side factor was launched and not yet joined
+  long prefactorLaunches_ = 0;       // X: side factors launched (diagnostics)
+  double dirPivotTol_ = kBottomPivotTol;
+  double stopRef_ = -1.0;                      // see setStopReference
+  double cgStopRef_ = 0.0, cgStopRtol_ = 0.0;  // Q18: the last PCG/FCG attempt's rref and rtol
+  bool zeroGuess_ = false;                     // see setZeroInitialGuess
+  CCField guessV1_;                            // E: phi^n (setProjectedGuess)
+  int guessHist_ = 0;                          // E: 0 none, 1 span{phi^n}, 2 span{phi^n, phi^{n-1}}
+  double guessC1_ = 0.0, guessC2_ = 0.0;       // E: the last guess's coefficients (trace)
+  CCField guessX0_, guessTA_, guessTB_;        // E trace buffers (PECLET_FLOW_MG_DEBUG >= 2 only)
+  // Per-level V-cycle wall time (PECLET_FLOW_MG_DEBUG>=3; HOST backends only — no device fence,
+  // so on CUDA the numbers are launch times, not kernel times). Answers "how much of the solve is
+  // spent on the small coarse levels", i.e. whether coarse-level launch overhead is worth chasing.
+  std::vector<double> lvTime_;
+  int lvCycles_ = 0;
+  // Zero-gradient (Neumann) coarse ghost before the prolongation on wall/inflow faces — the WO-H
+  // symmetry repair (see applyNeumannGhost). ON by default; `setCoarseGhost(false)` restores the
+  // pre-2026-08-30 periodic-wrap ghost purely as a MEASUREMENT ABLATION (it reinstates the
+  // asymmetry that stalls MG-PCG on every 3-D wall-bounded grid — never a production setting).
+  // Inert on periodic/IBM problems (hasBC_ == false), where the fix is a no-op either way.
+  bool bcGhost_ = true;
+  // The aspect-ratio coarsening threshold `theta` of doc/anisotropic_metric.md §5.1
+  // (`setAspectThreshold`; only ever consulted on an ANISOTROPIC metric). 1e9 restores full
+  // coarsening (the §8.5 item (c) ablation), 1.4142 is the sqrt(2) variant §5.2 weighs against 2.0.
+  double aspectTheta_ = 2.0;
+  bool lineRelax_ =
+      true;  // A2.4: the line smoother on triggered smoothed levels (setLineRelaxation)
+  bool symVcycle_ = true;  // A3: P = c R^T + the palindromic bottom (setSymmetricVcycle)
+  // Communication-avoiding smoothing (see the kCa* enum): kCaDefault (host both, device off). Only
+  // kCaMg is read here; the momentum half lives in IbmSolver.
+  int caMode_ = kCaDefault;
+  // ISSUES sweep item 6. `setStrictPressure(true)` turns a non-finite preconditioner output into a
+  // throw instead of a printed line + a zero correction. Off by default: the shipped behaviour is
+  // to report the cap through `last_pressure_iterations()` and raise the `pressure_solve_failed()`
+  // flag, so a rule-3b check catches it without changing control flow.
+  bool strictPressure_ = false;
+  // P1 of the defect-correction campaign — the exact (matrix-free, double, flux-form) level-0
+  // operator apply in the residual and the Krylov matvec. See mac_cutcell.hpp.
+  bool exactResidual_ = false;
+  // D (§4.4.6): the V-cycle precision mode. kVcycleAuto = the default since WO-F (USER
+  // 2026-10-19; doc/vof_projection_distributed_design.md §9): FP32 where eligible on a device
+  // backend, single rank and distributed, FP64 restart on failure; host 'auto' = FP64.
+  // kVcycleFp64 / kVcycleFp32 forced. opBuilt_: setOpenness has built the operator of the current
+  // hierarchy.
+  int vprec_ = kVcycleAuto;
+  bool opBuilt_ = false;
+  // Finding 5: the per-level face-range flags of the FP32 weights (device) and their read-back.
+  Kokkos::View<int*, CCMem> wBad_;
+  int fp32Last_ = -1;  // D-dist (§5.2): computeFp32Last, whenever lv_ is built
+  mutable Kokkos::View<int*, Kokkos::SharedHostPinnedSpace> wBadHost_;  // S2: pinned
+  mutable bool wBadStale_ = false;
+  // D5 (§4.4.7): the non-bottom levels' FP64 V-cycle data do not hold the current operator (the
+  // last build deferred them, or the setter released them); ensureFp64 rebuilds them.
+  bool fp64Stale_ = false;
+  bool lastVcycleFp32_ = false;
+  // R (doc/vof_projection_distributed_design.md §4): the FP64 restart of a non-converged FP32
+  // attempt under 'auto'. fp32Latched_: a restart latched 'auto' to FP64 (mode state, like vprec_:
+  // it survives init, initMpi and geometry rebuilds; setVcyclePrecision clears it).
+  // lastSolveConverged_: the last attempt met its stop test or started with r0 == 0.
+  // attemptMaxit_: the iteration limit the last attempt ran with (the kind-2 fault lowers it).
+  bool fp32Latched_ = false;
+  bool lastSolveConverged_ = false;
+  int attemptMaxit_ = 0;
+  int vcycleRestarts_ = 0;
+  int lastDiscardedIters_ = 0;
+  // debugSetFp32Fault (test hook): kind 0 off, 1 NaN exit scale on the at-th FP32 V-cycle of an
+  // attempt, 2 an FP32 attempt runs at most `at` iterations; fp32FaultCount_ counts the V-cycles.
+  int fp32FaultKind_ = 0, fp32FaultAt_ = 0, fp32FaultCount_ = 0;
+  bool healthTrace_ = false;       // §4.4.5 test hook (setHealthTrace)
+  std::vector<double> healthLog_;  // the last single-rank PCG / FCG solve's health ratios
+  // The `agglomerateBottom()` auto criterion: agglomerate once the coarsest GLOBAL grid exceeds
+  // this many cells on any axis (`setAgglomerationExtent`).
+  int agglomExtent_ = 4;
+  double allreduceTime_ = 0.0;
+  long allreduceCount_ = 0;
+  // --- decomposition-agnostic algebraic bottom solve (GraphAMG) ---
+  // The geometric coarse hierarchy needs a cleanly-coarsening (equal-weight) ORB. Under a WEIGHTED
+  // decomposition the coarse levels misalign, so the multilevel path is unavailable and only pure
+  // RB-GS (nLevels==1) works. With this enabled, the coarsest level is solved by an AGGLOMERATED
+  // algebraic multigrid: the operator + rhs of the coarsest level are gathered to rank 0, solved by
+  // a mesh-agnostic smoothed-aggregation AMG (core::solver::GraphAMG, exact by construction on any
+  // decomposition), and the solution scattered back. With nLevels==1 this makes the whole pressure
+  // solve mesh-independent AND decomposition-agnostic.
+  int agglomMode_ = 0;  // 0 smoothed bottom (default), -1 auto (see agglomerateBottom), 1 always
+  // Coarse-level telescoping (see Telescope). DEFAULT ON since 2026-09-02 (the FoxBerry ladder);
+  // `setTelescope(false)` restores the in-place-only hierarchy, which is byte-identical to before
+  // telescoping existed. teleForce_ > 0 forces a telescope at that level even when in-place
+  // coarsening is legal (tests: compare the two hierarchies on one problem).
+  bool telescope_ = true;
+  int teleForce_ = -1;
+  bool teleActive_ = true;  // false on a rank that idles below a telescope point
+  // Economic trigger (MueLu's "min rows per proc", PETSc's reduction factor): once a level's
+  // smallest block extent drops below this, merge -- and merge far enough that the merged blocks
+  // clear it -- even if in-place coarsening is still legal. A 1x3x3 block on 1024 ranks is a
+  // halo exchange with nine cells of work behind it. 0 disables (merge only when blocked).
+  int teleMinExtent_ = 4;
+  // Repartition stages (setRepartition): bound the block a telescope stage may hand a rank by the
+  // largest level-0 block, repartitioning the level onto a proportional ORB on fewer ranks where a
+  // sibling merge would exceed it. OFF by default (sibling merges only, byte-identical to S4); the
+  // Solver switches it on for a weighted level-0 decomposition.
+  bool repartition_ = false;
+  int gnxF_ = 0, gnyF_ = 0, gnzF_ = 0;  // GLOBAL fine dims (== local single-rank)
+  // Fine-level 1/h^2 per axis, as handed to setOpenness. Only the exact (matrix-free) level-0
+  // apply reads them; the bands carry gf already folded in.
+  double gfx_ = 1.0, gfy_ = 1.0, gfz_ = 1.0;
+  mutable std::shared_ptr<peclet::core::solver::GraphAMG>
+      amg_;  // built once from the bottom operator
+  mutable peclet::core::solver::HostCsrOp
+      amgA_;  // rank 0: the assembled global bottom operator (CG matvec)
+  mutable std::vector<int> amgOwnerCount_;  // rank 0: #bottom cells each rank owns (gather layout)
+  mutable std::vector<int>
+      amgGlobalOfLocal_;        // this rank's bottom inner cells -> global bottom index
+  mutable int amgGlobalN_ = 0;  // total bottom global cells (rank 0)
+  // PECLET_FLOW_AGMG_DEBUG instrumentation (see agmgDebug()): per-gid solid marker + call counter.
+  mutable std::vector<std::uint8_t> amgSolid_;
+  mutable std::vector<int> amgComp_;  // fluid component id per gid (-1 = solid identity row)
+  mutable int amgNComp_ = 0;          // number of fluid components (null-space dimension)
+  mutable long agmgCalls_ = 0;
+  static int agmgDebug() {
+    static const int v = [] {
+      const char* e = std::getenv("PECLET_FLOW_AGMG_DEBUG");
+      return e ? std::atoi(e) : 0;
+    }();
+    return v;
+  }
+#ifdef PECLET_FLOW_MPI
+  MPI_Comm comm_ = MPI_COMM_NULL;
+#endif
 };
 
 }  // namespace peclet::flow
