@@ -175,10 +175,7 @@ KOKKOS_INLINE_FUNCTION void cutcellResidualFaceCell(const RV& r, const XV& x, co
                                                     const OpV& AFZ, long i, long sx, long sy,
                                                     long sz, long xp, long xm, long yp, long ym,
                                                     long zp, long zm) {
-  const double Ax = (double)AC(i) * x(i) + (double)AFX(i + sx) * x(xp) + (double)AFX(i) * x(xm) +
-                    (double)AFY(i + sy) * x(yp) + (double)AFY(i) * x(ym) +
-                    (double)AFZ(i + sz) * x(zp) + (double)AFZ(i) * x(zm);
-  r(i) = b(i) - Ax;
+  r(i) = b(i) - cutcellApplyFaceCell(x, AC, AFX, AFY, AFZ, i, sx, sy, sz, xp, xm, yp, ym, zp, zm);
 }
 
 // Face-form build: AFX/AFY/AFZ over [0, ext), AC over the box [gb, ext-gb) (gb = the level's build
