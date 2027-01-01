@@ -43,7 +43,7 @@
 namespace peclet::flow {
 
 // pin-aware variable-coefficient residual (mg_residual_var_k): r = 0 at pinned (classified-solid)
-// cells, else b - A x with the seven-band (A x)_i of the pressure levels (cutcellApplyCell).
+// cells, else b - A x with the seven-band (A x)_i (cutcellApplyCell, the matvec's cell body).
 inline void residualVarPin(CCField r, CCConst x, CCConst b, FPC AC, FPC AW, FPC AE, FPC AS, FPC AN,
                            FPC AB, FPC AT, CCConst pin, C3 e, int g) {
   const bool hasPin = (pin.extent(0) != 0);

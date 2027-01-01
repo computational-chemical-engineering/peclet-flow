@@ -603,9 +603,9 @@ KOKKOS_INLINE_FUNCTION void ccMaskRow(int ly, int lz, int lx0, int x1, int step,
     scalar(lxLast);
 }
 
-// --- The launch of a stencil pass (ccBoxPass, ccInnerPass) -----------------------------------
-// One copy for every smoother and matvec of mac_pressure_operator.hpp and the box residual of
-// mac_cutcell_mg.hpp.
+// --- The launch of a stencil pass (ccBoxPass, ccInnerPass, ccInnerWrapPass) ------------------
+// One copy for every smoother and matvec of mac_pressure_operator.hpp and for the residuals (the
+// box residual among them) and the A3 wrap passes of mg_level_kernels.hpp.
 // A pass visits the box [rlo, rhi) minus the skip box [slo, shi) (slo == shi skips nothing), either
 // every cell (`BothColors`: a matvec) or one colour of the global red-black ordering (`OneColor`:
 // a Gauss-Seidel sweep; og = the level's global origin). The distributed overlap splits a pass
