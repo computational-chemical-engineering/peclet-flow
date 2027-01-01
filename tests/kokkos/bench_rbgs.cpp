@@ -125,7 +125,7 @@ void checkPeeled(pf::CCField xa, pf::CCField xb, pf::CCConst b, pf::FPC AC, pf::
                  pf::FPC AFY, pf::FPC AFZ, pf::C3 e, pf::C3 n, pf::C3 og, int g) {
   if constexpr (std::is_same_v<typename Exec::memory_space, Kokkos::HostSpace>) {
     for (int c = 0; c < 2; ++c) {
-      pf::cutcellSmoothColorFaceWrap(xa, b, AC, AFX, AFY, AFZ, e, n, og, g, c);
+      pf::cutcellSmoothColorFaceWrap(xa, b, AC, AFX, AFY, AFZ, e, og, g, c);
       smoothPeeledFp64(xb, b, AC, AFX, AFY, AFZ, e, n, og, g, c);
     }
     long ndiff = 0;
@@ -346,7 +346,7 @@ int runP0(int rounds, int passes) {
     switch (v) {
       case 0:
         pf::cutcellSmoothColorFaceWrap(xa, pf::CCConst(b), pf::FPC(AC), pf::FPC(AFX), pf::FPC(AFY),
-                                       pf::FPC(AFZ), e, n, og, g, c);
+                                       pf::FPC(AFZ), e, og, g, c);
         break;
       case 1:
         smoothPeeledFp64(xb, pf::CCConst(b), pf::FPC(AC), pf::FPC(AFX), pf::FPC(AFY), pf::FPC(AFZ),

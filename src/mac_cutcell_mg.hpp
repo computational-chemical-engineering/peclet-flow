@@ -3180,7 +3180,7 @@ class CutcellMG {
     {
       if (fusedWrapReads()) {  // A3: the residual reads the periodic wrap directly, no fill
         residualCutcellFaceWrap(lv.res, CCConst(lv.x), CCConst(lv.rhs), FPC(lv.AC), FPC(lv.AFX),
-                                FPC(lv.AFY), FPC(lv.AFZ), lv.ext, lv.inner, lv.g);
+                                FPC(lv.AFY), FPC(lv.AFZ), lv.ext, lv.g);
       } else {
         fill(lv, lv.x);  // single-rank: the periodic wrap copy
         applyOutflowGhost(lv, lv.x, lv.g);
@@ -4125,7 +4125,7 @@ class CutcellMG {
 #endif
         if (fusedWrapSmooth(lv)) {  // A3: no fill; the pass reads the periodic wrap directly
           cutcellSmoothColorFaceWrap(lv.x, CCConst(lv.rhs), FPC(lv.AC), FPC(lv.AFX), FPC(lv.AFY),
-                                     FPC(lv.AFZ), lv.ext, lv.inner, og, lv.g, color);
+                                     FPC(lv.AFZ), lv.ext, og, lv.g, color);
           continue;
         }
         fill(lv, lv.x);
@@ -5315,10 +5315,10 @@ class CutcellMG {
     if (fusedWrapReads()) {  // A3: the matvec reads the periodic wrap directly, no fill
       if (ex)
         applyCutcellOpExactWrap(y, CCConst(v), CCConst(l0.ox), CCConst(l0.oy), CCConst(l0.oz),
-                                l0.ext, l0.inner, G, gfx_, gfy_, gfz_);
+                                l0.ext, G, gfx_, gfy_, gfz_);
       else
         applyCutcellOpFaceWrap(y, CCConst(v), FPC(l0.AC), FPC(l0.AFX), FPC(l0.AFY), FPC(l0.AFZ),
-                               l0.ext, l0.inner, G);
+                               l0.ext, G);
       return;
     }
     fill(l0, v);
