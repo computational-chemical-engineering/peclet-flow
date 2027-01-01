@@ -434,6 +434,36 @@ class VelocityMG {
     int points, block;
   };
 
+  // The level table, shared by init and initMpi. The coarsening ratio of a level with coarsening
+  // factor cf, from the axes that may halve: the SHARED aspect-ratio rule
+  // (doc/anisotropic_metric.md §5.3), the same helper and the same hp as CutcellMG, so this
+  // hierarchy's level table is the pressure hierarchy's on the same grid.
+  C3 chooseRatio(const bool canA[3], C3 cf) const {
+    const double H[3] = {hp_[0] * (double)cf.x, hp_[1] * (double)cf.y, hp_[2] * (double)cf.z};
+    return CutcellMG::mgChooseRatio(H, canA, aniso_, aspectTheta_);
+  }
+  // The next level's dims: halved on the axes the ratio coarsens.
+  static C3 coarseDims(C3 d, C3 ratio) {
+    return C3{ratio.x == 2 ? d.x / 2 : d.x, ratio.y == 2 ? d.y / 2 : d.y,
+              ratio.z == 2 ? d.z / 2 : d.z};
+  }
+  // The fields of level L (v.n set): iterate, rhs, residual, theta, pin, the coarse advecting
+  // velocity of the upwind-convective coarse op (L >= 1) and the seven operator arrays.
+  static void allocLevelFields(Level& v, int L) {
+    v.x = CCField("vmg_x", v.n);
+    v.rhs = CCField("vmg_rhs", v.n);
+    v.res = CCField("vmg_res", v.n);
+    v.theta = CCField("vmg_th", v.n);
+    v.pin = CCField("vmg_pin", v.n);
+    if (L > 0) {
+      v.advU = CCField("vmg_au", v.n);
+      v.advV = CCField("vmg_av", v.n);
+      v.advW = CCField("vmg_aw", v.n);
+    }
+    for (FPV* p : {&v.AC, &v.AW, &v.AE, &v.AS, &v.AN, &v.AB, &v.AT})
+      *p = FPV("vmg_A", v.n);
+  }
+
   // periodic uniform hierarchy (halve each axis while even and `coarsest` allows it, capped at
   // nLevels).
   void init(int nx, int ny, int nz, int nLevels, CoarsestSize coarsest = {2, 1}) {
@@ -448,34 +478,14 @@ class VelocityMG {
       v.cfac = cf;
       v.n = (std::size_t)v.ext.x * v.ext.y * v.ext.z;
       auto can = [&](int d) { return (d % 2 == 0) && (d / 2 >= coarsest.points); };
-      C3 next = inner;
       C3 ratio{1, 1, 1};
       if (L + 1 < nLevels) {
-        // The SHARED aspect-ratio rule (doc/anisotropic_metric.md §5.3): the same helper, the same
-        // hp, so this hierarchy's level table is the pressure hierarchy's on the same grid.
         const bool canA[3] = {can(inner.x), can(inner.y), can(inner.z)};
-        const double H[3] = {hp_[0] * (double)cf.x, hp_[1] * (double)cf.y, hp_[2] * (double)cf.z};
-        ratio = CutcellMG::mgChooseRatio(H, canA, aniso_, aspectTheta_);
-        if (ratio.x == 2)
-          next.x = inner.x / 2;
-        if (ratio.y == 2)
-          next.y = inner.y / 2;
-        if (ratio.z == 2)
-          next.z = inner.z / 2;
+        ratio = chooseRatio(canA, cf);
       }
+      const C3 next = coarseDims(inner, ratio);
       v.ratio = ratio;
-      v.x = CCField("vmg_x", v.n);
-      v.rhs = CCField("vmg_rhs", v.n);
-      v.res = CCField("vmg_res", v.n);
-      v.theta = CCField("vmg_th", v.n);
-      v.pin = CCField("vmg_pin", v.n);
-      if (L > 0) {  // coarse advecting velocity for the upwind-convective coarse op
-        v.advU = CCField("vmg_au", v.n);
-        v.advV = CCField("vmg_av", v.n);
-        v.advW = CCField("vmg_aw", v.n);
-      }
-      for (FPV* p : {&v.AC, &v.AW, &v.AE, &v.AS, &v.AN, &v.AB, &v.AT})
-        *p = FPV("vmg_A", v.n);
+      allocLevelFields(v, L);
       lv_.push_back(v);
       if (next.x == inner.x && next.y == inner.y && next.z == inner.z)
         break;
@@ -548,35 +558,18 @@ class VelocityMG {
       v.gdim = gs;
       v.cfac = cf;
       v.n = idx.numCellsInclGhost();
-      C3 next = gs, ratio{1, 1, 1};
+      C3 ratio{1, 1, 1};
       if (L + 1 < nLevels) {
         // §5.3, distributed: today's candidate set (global can() + the even-block gate), then the
         // aspect rule.  A pure function of replicated data on every rank, like CutcellMG's.
         const bool canA[3] = {can(gs.x) && (!inPlace || evenOn(dec, 0)),
                               can(gs.y) && (!inPlace || evenOn(dec, 1)),
                               can(gs.z) && (!inPlace || evenOn(dec, 2))};
-        const double H[3] = {hp_[0] * (double)cf.x, hp_[1] * (double)cf.y, hp_[2] * (double)cf.z};
-        ratio = CutcellMG::mgChooseRatio(H, canA, aniso_, aspectTheta_);
-        if (ratio.x == 2)
-          next.x = gs.x / 2;
-        if (ratio.y == 2)
-          next.y = gs.y / 2;
-        if (ratio.z == 2)
-          next.z = gs.z / 2;
+        ratio = chooseRatio(canA, cf);
       }
+      const C3 next = coarseDims(gs, ratio);
       v.ratio = ratio;
-      v.x = CCField("vmg_x", v.n);
-      v.rhs = CCField("vmg_rhs", v.n);
-      v.res = CCField("vmg_res", v.n);
-      v.theta = CCField("vmg_th", v.n);
-      v.pin = CCField("vmg_pin", v.n);
-      if (L > 0) {
-        v.advU = CCField("vmg_au", v.n);
-        v.advV = CCField("vmg_av", v.n);
-        v.advW = CCField("vmg_aw", v.n);
-      }
-      for (FPV* p : {&v.AC, &v.AW, &v.AE, &v.AS, &v.AN, &v.AB, &v.AT})
-        *p = FPV("vmg_A", v.n);
+      allocLevelFields(v, L);
       lv_.push_back(v);
       if (next.x == gs.x && next.y == gs.y && next.z == gs.z)
         break;
