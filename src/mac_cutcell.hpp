@@ -595,7 +595,9 @@ KOKKOS_INLINE_FUNCTION void ccMaskRow(int ly, int lz, int lx0, int x1, int step,
   PECLET_FLOW_OMP_SIMD  // independent cells (ccFor3's contract)
       for (int lx = lo; lx <= hi; lx += step) {
     const long i = (long)lx + base;
-    cell(i, CcNbrs{i + 1, i - 1, i + dyp, i + dym, i + dzp, i + dzm});
+    const CcNbrs w{
+        .xp = i + 1, .xm = i - 1, .yp = i + dyp, .ym = i + dym, .zp = i + dzp, .zm = i + dzm};
+    cell(i, w);
   }
   if (peelLast)
     scalar(lxLast);
