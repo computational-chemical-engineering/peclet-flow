@@ -4,9 +4,12 @@
 /// Kokkos port of diverg_open_k / correct_k from distributed_ns.cuh: the open-weighted flux
 /// divergence, the staggered gradient correction, and the face coefficients of the pressure
 /// operator for variable density and for porous (volume-averaged) flow, each correction next to
-/// the coefficient it must match. gf = 1/h^2 per axis (1 in grid units). The operator itself
-/// (build, smoother, matvec) is in mac_pressure_operator.hpp, included here for the files that
-/// take it from this header. Runs on any Kokkos backend.
+/// the coefficient it must match. The harmonic face density is its own pair of kernels beside the
+/// arithmetic one, so that the validated default stays untouched; the high-side outflow plane
+/// both means share (buildRhoCoeffOutflowFace) takes the mean as a flag and follows the two pairs.
+/// gf = 1/h^2 per axis (1 in grid units). The operator itself (build, smoother, matvec) is in
+/// mac_pressure_operator.hpp, included here for the files that take it from this header. Runs on
+/// any Kokkos backend.
 #ifndef PECLET_FLOW_MAC_PRESSURE_HPP
 #define PECLET_FLOW_MAC_PRESSURE_HPP
 
@@ -151,6 +154,23 @@ inline void buildRhoCoeffHarm(CCField cx, CCField cy, CCField cz, CCConst ox, CC
       });
 }
 
+inline void projectCorrectVarHarm(CCField u, CCField v, CCField w, CCConst phi, CCConst rho,
+                                  double rho0, C3 e, int g, double wx = 1.0, double wy = 1.0,
+                                  double wz = 1.0) {
+  ccFor3(
+      "peclet::flow::correct_var_harm", C3{g, g, g}, C3{e.x - g, e.y - g, e.z - g},
+      KOKKOS_LAMBDA(int x, int y, int z) {
+        const long sx = 1, sy = e.x, sz = (long)e.x * e.y;
+        const long i = (long)x + (long)y * sy + (long)z * sz;
+        auto mobility = [&](long s) {
+          return rho0 * (rho(i) + rho(i - s)) / (2.0 * rho(i) * rho(i - s));
+        };
+        u(i) -= wx * (mobility(sx) * (phi(i) - phi(i - sx)));
+        v(i) -= wy * (mobility(sy) * (phi(i) - phi(i - sy)));
+        w(i) -= wz * (mobility(sz) * (phi(i) - phi(i - sz)));
+      });
+}
+
 // WO-R2 item 1 — the variable-density coefficient of the HIGH-side outflow domain face.
 //
 // `buildRhoCoeff` runs over the INNER cells, and the staggered face index of a cell is its LOW
@@ -188,23 +208,6 @@ inline void buildRhoCoeffOutflowFace(CCField ca, CCConst oa, CCConst rho, double
         // invisible while the outlet is clear of solid (aperture 1), an operator that disagrees
         // with the divergence constraint by (1 - aperture) once a solid cuts the outlet.
         ca(i) = oa(i) * rho0 / rf;
-      });
-}
-
-inline void projectCorrectVarHarm(CCField u, CCField v, CCField w, CCConst phi, CCConst rho,
-                                  double rho0, C3 e, int g, double wx = 1.0, double wy = 1.0,
-                                  double wz = 1.0) {
-  ccFor3(
-      "peclet::flow::correct_var_harm", C3{g, g, g}, C3{e.x - g, e.y - g, e.z - g},
-      KOKKOS_LAMBDA(int x, int y, int z) {
-        const long sx = 1, sy = e.x, sz = (long)e.x * e.y;
-        const long i = (long)x + (long)y * sy + (long)z * sz;
-        auto mobility = [&](long s) {
-          return rho0 * (rho(i) + rho(i - s)) / (2.0 * rho(i) * rho(i - s));
-        };
-        u(i) -= wx * (mobility(sx) * (phi(i) - phi(i - sx)));
-        v(i) -= wy * (mobility(sy) * (phi(i) - phi(i - sy)));
-        w(i) -= wz * (mobility(sz) * (phi(i) - phi(i - sz)));
       });
 }
 
@@ -277,6 +280,23 @@ inline void buildPorousCoeffDrag(CCField cx, CCField cy, CCField cz, CCConst ox,
       });
 }
 
+// Drag-relaxed velocity correction (sibling of projectCorrect): u_f -= w_f * grad(phi), w_f the
+// SAME face drag relaxation as buildPorousCoeffDrag. beta==0 -> w==1 -> projectCorrect exactly.
+inline void projectCorrectPorousDrag(CCField u, CCField v, CCField w, CCConst phi, CCConst beta,
+                                     double idt, C3 e, int g, double wx = 1.0, double wy = 1.0,
+                                     double wz = 1.0) {
+  ccFor3(
+      "peclet::flow::correct_porous_drag", C3{g, g, g}, C3{e.x - g, e.y - g, e.z - g},
+      KOKKOS_LAMBDA(int x, int y, int z) {
+        const long sx = 1, sy = e.x, sz = (long)e.x * e.y;
+        const long i = (long)x + (long)y * sy + (long)z * sz;
+        auto mobility = [&](long s) { return idt / (idt + 0.5 * (beta(i) + beta(i - s))); };
+        u(i) -= wx * (mobility(sx) * (phi(i) - phi(i - sx)));
+        v(i) -= wy * (mobility(sy) * (phi(i) - phi(i - sy)));
+        w(i) -= wz * (mobility(sz) * (phi(i) - phi(i - sz)));
+      });
+}
+
 // --- eps-CONSERVATIVE porous projection pair -------------------------------------------------
 // For the conservative volume-averaged momentum (time term (eps_f rho/dt) u, Model-B full -grad p)
 // the face momentum diagonal is D_f = eps_f*rho*idt + beta_f, the velocity correction is
@@ -318,23 +338,6 @@ inline void projectCorrectPorousCons(CCField u, CCField v, CCField w, CCConst ph
           const double bF = useBeta ? 0.5 * (beta(i) + beta(i - s)) : 0.0;
           return rhoidt / (epsF * rhoidt + bF);
         };
-        u(i) -= wx * (mobility(sx) * (phi(i) - phi(i - sx)));
-        v(i) -= wy * (mobility(sy) * (phi(i) - phi(i - sy)));
-        w(i) -= wz * (mobility(sz) * (phi(i) - phi(i - sz)));
-      });
-}
-
-// Drag-relaxed velocity correction (sibling of projectCorrect): u_f -= w_f * grad(phi), w_f the
-// SAME face drag relaxation as buildPorousCoeffDrag. beta==0 -> w==1 -> projectCorrect exactly.
-inline void projectCorrectPorousDrag(CCField u, CCField v, CCField w, CCConst phi, CCConst beta,
-                                     double idt, C3 e, int g, double wx = 1.0, double wy = 1.0,
-                                     double wz = 1.0) {
-  ccFor3(
-      "peclet::flow::correct_porous_drag", C3{g, g, g}, C3{e.x - g, e.y - g, e.z - g},
-      KOKKOS_LAMBDA(int x, int y, int z) {
-        const long sx = 1, sy = e.x, sz = (long)e.x * e.y;
-        const long i = (long)x + (long)y * sy + (long)z * sz;
-        auto mobility = [&](long s) { return idt / (idt + 0.5 * (beta(i) + beta(i - s))); };
         u(i) -= wx * (mobility(sx) * (phi(i) - phi(i - sx)));
         v(i) -= wy * (mobility(sy) * (phi(i) - phi(i - sy)));
         w(i) -= wz * (mobility(sz) * (phi(i) - phi(i - sz)));
