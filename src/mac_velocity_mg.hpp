@@ -999,7 +999,8 @@ class VelocityMG {
     recombination_.release();
   }
 
- public:  // (public for nvcc extended-lambda)
+  // The V-cycle, its smoothers and its ghost fills: internal to the solve, public only because
+  // nvcc's extended-lambda rule forbids a KOKKOS_LAMBDA in a private member function.
   void vcycle(int L) {
     Level& lv = lv_[L];
     const bool l0 = (L == 0);
