@@ -61,6 +61,36 @@ void Solver<Grid>::resetVofBcVolumes() {
 }
 
 template <class Grid>
+void Solver<Grid>::vofShareBackflowVelocity() {
+  if (!distributed_)
+    return;
+  for (int a = 0; a < 3; ++a) {
+    const bool low = bc_[2 * a] == 3 && vofBackflowSet_[2 * a];
+    const bool high = bc_[2 * a + 1] == 3 && vofBackflowSet_[2 * a + 1];
+    if (!low && !high)
+      continue;
+    vofExchangeOwned(vofAdv_.faceVel(a));
+    vofClearBeyondEnd(vofAdv_.faceVel(a), (a + 1) % 3);
+    vofClearBeyondEnd(vofAdv_.faceVel(a), (a + 2) % 3);
+  }
+}
+
+template <class Grid>
+void Solver<Grid>::vofClearBeyondEnd(CCField f, int t) {
+  const int ext[3] = {e3_.x, e3_.y, e3_.z}, b = (t + 1) % 3, c = (t + 2) % 3;
+  const long st[3] = {1, ext[0], (long)ext[0] * ext[1]}, sb = st[b], sc = st[c];
+  for (int sd = 0; sd < 2; ++sd) {
+    if (!touchesGlobalFace(2 * t + sd))
+      continue;
+    const long layer = st[t] * (sd == 0 ? 0 : ext[t] - 1);
+    Kokkos::parallel_for(
+        "peclet::flow::vof_clear_beyond_end", MDRange2<CCExec>(CCExec(), {0, 0}, {ext[b], ext[c]}),
+        KOKKOS_LAMBDA(int p0, int p1) { f(layer + p0 * sb + p1 * sc) = 0.0; });
+  }
+  CCExec().fence();
+}
+
+template <class Grid>
 void Solver<Grid>::vofApplyColourBc(CCField f) {
   if (!vofBcActive_ || !vofEnabled_)
     return;
@@ -82,6 +112,15 @@ void Solver<Grid>::vofApplyColourBc(CCField f) {
       vof::bcColourBackflow(f, e3, kVofG, a, sd, vofAdv_.faceVel(a), vofBackflowC_[face]);
     }
   }
+  vofShareThinBlocks(f);
+}
+
+template <class Grid>
+void Solver<Grid>::vofShareThinBlocks([[maybe_unused]] CCField f) {
+#ifdef PECLET_FLOW_MPI
+  if (distributed_ && vofDev_ && minBlockExtent_ < kVofG)
+    vofOutsideHalo_.exchange(f);
+#endif
 }
 
 template <class Grid>

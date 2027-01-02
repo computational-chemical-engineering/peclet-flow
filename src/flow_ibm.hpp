@@ -4100,6 +4100,25 @@ class Solver {
   void vofApplyColourBc(CCField f);
 
 
+  /// A block thinner than the ghost layer: the next rank sees past the domain face, which it does
+  /// not touch. Its ghost cells there take the colour of the rank at the face. Nothing to do else.
+  void vofShareThinBlocks(CCField f);
+
+
+  /// The backflow rule decides per ghost column from the velocity through the boundary face. Beyond
+  /// a rank edge the bridge fills two of the three ghost layers of it, and on a high face these two
+  /// hold what the velocity halo wrapped around the domain: take the neighbour's. One exchange per
+  /// axis with a backflow colour, on several ranks only.
+  /// On one rank nothing fills the third layer beyond the end of a periodic axis, so the rule sees no
+  /// backflow there and a run depends on where that end lies. Kept (`vofClearBeyondEnd`): filling it
+  /// changes the results of single-rank runs, which is a decision of its own.
+  void vofShareBackflowVelocity();
+
+
+  /// Sets the outermost ghost layer of `f` to zero where it lies beyond the domain on axis `t`.
+  void vofClearBeyondEnd(CCField f, int t);
+
+
 
   /// WO-R item 5 — the Neumann property policy at an inflow face.
   ///

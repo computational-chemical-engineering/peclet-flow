@@ -510,6 +510,7 @@ void Solver<Grid>::bridgeVelocityToVof() {
       vof::copyFaceVelocity(vofAdv_.faceVel(c), I3{e3_.x, e3_.y, e3_.z}, kVofG, fa[c],
                             I3{e_.x, e_.y, e_.z}, G, c);
     }
+    vofShareBackflowVelocity();
     return;
   }
   for (int c = 0; c < 3; ++c) {
@@ -530,6 +531,7 @@ void Solver<Grid>::bridgeVelocityToVof() {
     vof::copyFaceVelocity(vofAdv_.faceVel(c), I3{e3_.x, e3_.y, e3_.z}, kVofG, C[c].u,
                           I3{e_.x, e_.y, e_.z}, G, c);
   }
+  vofShareBackflowVelocity();
 }
 
 template <class Grid>

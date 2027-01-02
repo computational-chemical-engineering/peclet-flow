@@ -16,7 +16,8 @@
 ///   a ghost cell's `+d` face), and the solver's velocity block carries exactly those values in its
 ///   own ghost ring once `fillVelGhosts` has run. `copyFaceVelocity` places the whole `G = 2` block
 ///   (inner + both ghost layers) inside the `g = 3` block, so the advector's ghost layers hold real
-///   face velocities and only the outermost layer — which no kernel reads — is left alone.
+///   face velocities and only the outermost layer is left alone. No advection kernel reads that
+///   layer; the backflow rule (`bcColourBackflow`) does, see `Solver::vofShareBackflowVelocity`.
 ///
 /// **The two codes index a staggered face differently and the shift is load-bearing.** In `flow`,
 /// `u(i)` is the **low** (`-x`) face of cell `i`: `projectCorrect` writes

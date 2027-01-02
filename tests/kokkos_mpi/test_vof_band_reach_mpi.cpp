@@ -24,6 +24,11 @@
 // and in a corner, a wall that meets the bed, and a wall that meets an outflow face. On one rank
 // the run with `initMpi` must equal the run without it bitwise. Last, a cap of 60 degree on such a
 // wall must keep its angle over 300 steps.
+//
+// A backflow colour on an outflow face is decided per ghost column from the velocity through that
+// face, so it depends on what a rank knows beyond its edge. The colour that a given velocity
+// carries through the faces must be bitwise that of one rank; the colour and the velocity of full
+// steps agree at the tolerance of the pressure solve.
 #include <mpi.h>
 
 #include <algorithm>
@@ -57,7 +62,10 @@ static constexpr Faces ALL_PERIODIC{},
     OPEN{PERIODIC, PERIODIC, PERIODIC, PERIODIC, OUTFLOW, INFLOW},
     WALLS{PERIODIC, PERIODIC, PERIODIC, PERIODIC, WALL, WALL},
     EDGES{PERIODIC, PERIODIC, WALL, SLIP, SLIP, WALL}, BOX{WALL, WALL, SLIP, WALL, WALL, WALL},
-    CHANNEL{OUTFLOW, INFLOW, PERIODIC, PERIODIC, WALL, WALL};
+    CHANNEL{OUTFLOW, INFLOW, PERIODIC, PERIODIC, WALL, WALL},
+    OPEN_UP{PERIODIC, PERIODIC, PERIODIC, PERIODIC, INFLOW, OUTFLOW},
+    OUTLETS{PERIODIC, PERIODIC, PERIODIC, PERIODIC, OUTFLOW, OUTFLOW},
+    OPEN_WALLED{PERIODIC, PERIODIC, WALL, WALL, OUTFLOW, INFLOW};
 enum class Solid { none, bed };
 struct Scene {
   const char* name;
@@ -65,6 +73,9 @@ struct Scene {
   Solid solid;
   Colour colour;
   bool dynamic;
+  bool profile = false;  // colour and velocity of the inflow vary over the face (an open face of z)
+  bool angle = true;
+  bool backflow = true;  // a colour for the gas or liquid that enters through an outflow face
 };
 
 static std::size_t at(int x, int y, int z) {
@@ -134,6 +145,31 @@ static Field shifted(const Field& g, int sx, int sy, int sz) {
   return v;
 }
 
+// A velocity along z that changes sign over the plane and a colour, both per column.
+static double columnSpeed(int x, int y) {
+  const double w = 2.0 * std::acos(-1.0);
+  return SPEED * (0.2 + std::cos(w * (x + 0.5) / NX + 1.0) * std::sin(2 * w * (y + 0.5) / NY));
+}
+static double columnColour(int x, int y) {
+  const double w = 2.0 * std::acos(-1.0);
+  return std::clamp(0.5 + 1.2 * std::sin(w * x / NX + 0.4) * std::cos(w * y / NY), 0.0, 1.0);
+}
+
+static void setInflow(IbmSolver& s, const Box& b, const Scene& sc, int face) {
+  if (!sc.profile) {
+    s.setVofInflow(face, 1.0);
+    return;
+  }
+  Field colour, velocity;
+  for (int x = b.o[0]; x < b.o[0] + b.n[0]; ++x)
+    for (int y = b.o[1]; y < b.o[1] + b.n[1]; ++y) {
+      colour.push_back(columnColour(x, y));
+      velocity.insert(velocity.end(), {0.0, 0.0, columnSpeed(x, y)});
+    }
+  s.setDomainBcProfile(face, velocity, b.n[0], b.n[1]);
+  s.setVofInflowProfile(face, colour, b.n[0], b.n[1]);
+}
+
 static void setup(IbmSolver& s, const Box& b, const Scene& sc, const Field& sdf, const Field& c) {
   s.setAdvection(false);
   s.setRho(1.0);
@@ -151,18 +187,18 @@ static void setup(IbmSolver& s, const Box& b, const Scene& sc, const Field& sdf,
   else
     s.setPressureGeometry(Field((std::size_t)b.n[0] * b.n[1] * b.n[2], 10.0));
   s.enableVof();
-  // No backflow colour on the outflow face: `bcColourBackflow` reads the face velocity in the third
-  // ghost layer beyond a rank edge, which is not filled there, so runs with it depend on np at 1e-4
-  // with or without a contact angle.
-  for (int f = 0; f < 6; ++f)
+  for (int f = 0; f < 6; ++f) {
     if (sc.faces[f] == INFLOW)
-      s.setVofInflow(f, 1.0);
+      setInflow(s, b, sc, f);
+    if (sc.faces[f] == OUTFLOW && sc.backflow)
+      s.setVofBackflow(f, 0.0);
+  }
   s.setVof(cut(c, b));
   s.setSurfaceTension(1.0);
   if (sc.dynamic) {
     s.setVelocity(2, Field((std::size_t)b.n[0] * b.n[1] * b.n[2], SPEED));
     s.setContactAngleDynamic(THETA, 1e-2, 0.05, 1.0);
-  } else {
+  } else if (sc.angle) {
     s.setContactAngle(THETA);
   }
   s.setDt(0.15 * s.capillaryDt());
@@ -248,6 +284,51 @@ static void compareSteps(Reporter& r, const Scene& sc, IbmSolver& s, IbmSolver& 
   }
   if (r.rank == 0)
     std::printf("  [%s, np=%d] largest velocity %.3e\n", sc.name, r.size, umax);
+}
+
+// The colour that a given velocity carries through the open faces. The velocity is the same in
+// every plane z, so it has no divergence and no pressure solve enters.
+static void compareCarried(Reporter& r, const Scene& sc, IbmSolver& s, IbmSolver& ref,
+                           const Box& b) {
+  Field w((std::size_t)NX * NY * NZ);
+  for (int z = 0; z < NZ; ++z)
+    for (int y = 0; y < NY; ++y)
+      for (int x = 0; x < NX; ++x)
+        w[at(x, y, z)] = columnSpeed(x, y);
+  s.setVelocity(2, cut(w, b));
+  ref.setVelocity(2, w);
+  s.setDt(3.0);
+  ref.setDt(3.0);
+  for (int i = 0; i < 8; ++i) {
+    s.advectVof();
+    ref.advectVof();
+  }
+  r.check(sc, "carried colour", compare(s.getVof(), cut(ref.getVof(), b)), 0.0);
+  compareFill(r, sc, s, ref, b);
+}
+
+// Full steps, long enough for the flow to turn at the outflow face: colour, u, v, w.
+static std::array<Difference, 4> openSteps(IbmSolver& s, IbmSolver& ref, const Box& b) {
+  for (int i = 0; i < 30; ++i) {
+    s.step();
+    ref.step();
+  }
+  std::array<Difference, 4> d{compare(s.getVof(), cut(ref.getVof(), b))};
+  for (int c = 0; c < 3; ++c)
+    d[c + 1] = compare(s.getVelocity(c), cut(ref.getVelocity(c), b));
+  return d;
+}
+
+static void checkOpenSteps(Reporter& r, const Scene& sc, const std::array<Difference, 4>& d,
+                           double tol) {
+  const char* names[4] = {"colour, 30 steps", "u, 30 steps", "v, 30 steps", "w, 30 steps"};
+  for (int q = 0; q < 4; ++q)
+    r.check(sc, names[q], d[q], tol);
+}
+
+static void compareOpenSteps(Reporter& r, const Scene& sc, IbmSolver& s, IbmSolver& ref,
+                             const Box& b) {
+  checkOpenSteps(r, sc, openSteps(s, ref, b), r.size == 1 ? 0.0 : 1e-12);
 }
 
 static void shiftEdge(Reporter& r, const Scene& sc, const Field& sdf, const Field& colour) {
@@ -347,6 +428,55 @@ static void compareCap(Reporter& r) {
         r.size, cap::STEPS, angle, single, ok ? "ok" : "FAIL");
 }
 
+static void compareOpenFaces(Reporter& r, const peclet::core::decomp::BlockDecomposer<3>& dec) {
+  struct Case {
+    const char* name;
+    Faces faces;
+    bool profile;
+    decltype(&compareCarried) compareRun;
+  };
+  const Case cases[] = {{"two outflow faces", OUTLETS, false, compareCarried},
+                        {"backflow", OPEN, false, compareOpenSteps},
+                        {"backflow, side walls", OPEN_WALLED, false, compareOpenSteps}};
+  const Box b = blockOf(dec, r.rank);
+  const Field colour = colourField(Colour::smooth);
+  for (const Case& k : cases) {
+    const Scene sc{k.name, k.faces, Solid::none, Colour::smooth, false, k.profile, false};
+    IbmSolver s(b.n[0], b.n[1], b.n[2]), ref(NX, NY, NZ);
+    s.initMpi(dec, MPI_COMM_WORLD);
+    setup(s, b, sc, {}, colour);
+    setup(ref, WHOLE, sc, {}, colour);
+    k.compareRun(r, sc, s, ref, b);
+  }
+}
+
+// Outflow on the high face. The limit is measured: the backflow colour may leave a difference of at
+// most 10 times that of the same scene without it, and never more than 1e-11.
+static void compareOutflowUp(Reporter& r, const peclet::core::decomp::BlockDecomposer<3>& dec) {
+  const Box b = blockOf(dec, r.rank);
+  const Field colour = colourField(Colour::smooth);
+  Scene sc{"up, no backflow", OPEN_UP, Solid::none, Colour::smooth, false, false, false, false};
+  double tol = r.size == 1 ? 0.0 : 1e-11;
+  for (const bool backflow : {false, true}) {
+    sc.backflow = backflow;
+    if (backflow)
+      sc.name = "backflow, up";
+    IbmSolver s(b.n[0], b.n[1], b.n[2]), ref(NX, NY, NZ);
+    s.initMpi(dec, MPI_COMM_WORLD);
+    setup(s, b, sc, {}, colour);
+    setup(ref, WHOLE, sc, {}, colour);
+    const auto d = openSteps(s, ref, b);
+    checkOpenSteps(r, sc, d, tol);
+    double largest = 0.0;
+    for (const Difference& q : d)
+      largest = std::max(largest, overRanks(q).largest);
+    tol = std::min(tol, 10.0 * largest);
+    if (r.rank == 0 && !backflow)
+      std::printf("  [up, np=%d] largest difference without backflow %.3e, limit with it %.3e\n",
+                  r.size, largest, tol);
+  }
+}
+
 static bool run(unsigned seed) {
   Reporter r;
   MPI_Comm_rank(MPI_COMM_WORLD, &r.rank);
@@ -392,6 +522,8 @@ static bool run(unsigned seed) {
     if (r.size == 1 && sc.faces == ALL_PERIODIC && !sc.dynamic)
       shiftEdge(r, sc, sdf, colour);
   }
+  compareOpenFaces(r, dec);
+  compareOutflowUp(r, dec);
   compareCap(r);
   if (r.rank == 0)
     std::printf(r.failed ? "VOF BAND REACH MPI: FAILED\n"
