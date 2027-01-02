@@ -10,6 +10,16 @@
 
 namespace peclet::flow {
 
+/// The domain faces of a mask (bit f), for a message: "'-z', '+z'".
+inline std::string faceNames(int mask) {
+  static constexpr const char* kFace[6] = {"-x", "+x", "-y", "+y", "-z", "+z"};
+  std::string names;
+  for (int f = 0; f < 6; ++f)
+    if (mask & (1 << f))
+      names += std::string(names.empty() ? "'" : ", '") + kFace[f] + "'";
+  return names;
+}
+
 template <class Grid>
 void Solver<Grid>::setContactAngle(double thetaDeg) {
   if (!(thetaDeg >= 0.0 && thetaDeg <= 180.0))
@@ -31,6 +41,28 @@ void Solver<Grid>::requireWettingWall() const {
       "and no impermeable domain face (set_domain_bc(face, 'wall') no-slip or 'slip' "
       "free-slip). The angle would be imposed nowhere. (Inflow/outflow faces carry no contact "
       "line.)");
+}
+
+template <class Grid>
+void Solver<Grid>::refuseDynamicAngleOnDomainWall(const char* who, const char* setting) const {
+  const int walls = impermeableFaceMask();
+  if (!vofEnabled_ || walls == 0)
+    return;
+  throw std::invalid_argument(
+      std::string(who) + ": " + setting +
+      " acts only on an immersed solid (set_solid). On a domain face that is a wall or free-slip "
+      "(here " +
+      faceNames(walls) + ") the static angle would be imposed instead. " +
+      (Grid::collocated ? "Call "
+                        : "Make the wall an immersed solid and its face periodic, or call ") +
+      "set_contact_angle_dynamic(False), then set_contact_angle(theta) for a static angle");
+}
+
+template <class Grid>
+void Solver<Grid>::refuseDynamicAngleOnDomainWall(const char* who) const {
+  if (vofDyn_.active())
+    refuseDynamicAngleOnDomainWall(
+        who, vofDyn_.dynamic ? "set_contact_angle_dynamic" : "set_contact_angle_hysteresis");
 }
 
 template <class Grid>
@@ -78,6 +110,7 @@ void Solver<Grid>::setContactAngleDynamic(double thetaEDeg, double slipCells, do
         "set_contact_angle_dynamic: the slip length must lie in (0, 1) cell (lambda < Delta)");
   if (!(muLiquid > 0.0))
     throw std::runtime_error("set_contact_angle_dynamic: mu_liquid must be positive");
+  refuseDynamicAngleOnDomainWall("set_contact_angle_dynamic", "the dynamic angle");
   vofDyn_.dynamic = true;
   vofDyn_.slip = slipInt;
   contactMuPhys_ = muLiquid;
@@ -133,6 +166,7 @@ void Solver<Grid>::setContactAngleHysteresis(double thetaADeg, double thetaRDeg)
     throw std::runtime_error("set_contact_angle_hysteresis: theta_a must be >= theta_r");
   if (!(thetaRDeg >= 0.0 && thetaADeg <= 180.0))
     throw std::runtime_error("set_contact_angle_hysteresis: angles must lie in [0, 180]");
+  refuseDynamicAngleOnDomainWall("set_contact_angle_hysteresis", "the hysteresis");
   const double toRad = 3.14159265358979323846 / 180.0;
   vofDyn_.hysteresis = true;
   vofDyn_.thetaA = thetaADeg * toRad;
@@ -216,6 +250,7 @@ template <class Grid>
 typename Solver<Grid>::ContactAngleDiagnostics Solver<Grid>::contactAngleDiagnostics() {
   if (!vofEnabled_)
     throw std::runtime_error("contact_angle_diagnostics: VoF is not enabled");
+  refuseDynamicAngleOnDomainWall("contact_angle_diagnostics");
   ContactAngleDiagnostics d;
   d.setAngle = contactAngleDeg_;
   if (!vofAdv_.hasWetting())

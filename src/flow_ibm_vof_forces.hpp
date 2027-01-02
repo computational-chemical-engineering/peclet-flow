@@ -128,6 +128,7 @@ void Solver<Grid>::computeVofCurvature() {
   if (!vofEnabled_)
     throw std::runtime_error(
         "compute_vof_curvature: VoF is not enabled (call enable_vof / set_vof first)");
+  refuseDynamicAngleOnDomainWall("compute_vof_curvature");
   if (!kappaField_.extent(0)) {
     kappaField_ = addField("kappa");
     kappaBranch_ = addField("kappa_branch");

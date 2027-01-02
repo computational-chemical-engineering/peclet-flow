@@ -36,6 +36,7 @@ void Solver<Grid>::advectVofKinematic(double dtPhysArg) {
   requireFaceBlocks("advect_vof", false);
   refuseGhostFaceField("advect_vof");
   refuseGhostVof("advect_vof", faceMotion());
+  refuseDynamicAngleOnDomainWall("advect_vof");
   // ISSUES sweep item 5: on the collocated grid the advecting field is the MAC FACE field, and
   // a face field that was never built is all zeros — which the divergence guard below happily
   // certifies as solenoidal, so the whole advection became a silent no-op. `set_state` /
@@ -195,6 +196,7 @@ double Solver<Grid>::stepAdaptive(double cflTarget, double capillaryCflTarget, d
     throw std::runtime_error(
         "step_adaptive: needs enable_vof() (it picks dt from the two "
         "explicit two-phase limits vof_step_limits() reports)");
+  refuseDynamicAngleOnDomainWall("step_adaptive");  // before it sets dt
   if (!(cflTarget > 0.0) || !(capillaryCflTarget > 0.0) || !(dtMax > 0.0))
     throw std::runtime_error("step_adaptive: cfl_target, capillary_cfl and dt_max must be > 0");
   if (!(maxGrowth > 1.0))
@@ -225,6 +227,7 @@ template <class Grid>
 void Solver<Grid>::vofStepPrecheck() {
   const bool skip = vofPrecheckDone_;
   vofPrecheckDone_ = false;
+  refuseDynamicAngleOnDomainWall("step");
   if (!vofEnabled_ || skip)
     return;
   if (csfActive()) {

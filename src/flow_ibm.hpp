@@ -2031,9 +2031,11 @@ class Solver {
   // from the colour block's cut-cell GEOMETRY, and an all-fluid solver has none. So the repair is
   // not a new fill rule -- it is a SYNTHESISED geometry for those faces (`applyDomainWallGeometry`)
   // plus the matching wall SDF (`applyContactAngle`), after which WO-S's theta pass, WO-Q's
-  // passes 2-3, the branch census and the V6 dynamic angle all run unchanged, with `n_w` coming
-  // out of the same central difference and equalling the inward face normal by construction.
+  // passes 2-3 and the branch census run unchanged, with `n_w` coming out of the same central
+  // difference and equalling the inward face normal by construction. The V6 dynamic angle and the
+  // hysteresis do NOT act there and are refused (`refuseDynamicAngleOnDomainWall`).
   int vofWetWallMask() const;
+  int impermeableFaceMask() const;  // the same faces, whether or not a contact angle is set
 
 
   // Signed distance (cell units, POSITIVE inside the domain) from a cell centre at GLOBAL index
@@ -3610,6 +3612,12 @@ class Solver {
   // for it to bind to -- the theta field simply was never consulted, and
   // `contact_angle_diagnostics()['contact_cells']` reading 0 was the only tell. Say so instead.
   void requireWettingWall() const;
+  // The dynamic angle and the hysteresis have no effect on a DOMAIN wall: `clampFill` overwrites
+  // `valid()` in its ghost cells, so `impose()` keeps the static angle there. The setters throw
+  // std::invalid_argument before they change anything; step() and advect_vof() do so for a wall or
+  // a VoF field that came after them. The faces are the same on every rank.
+  void refuseDynamicAngleOnDomainWall(const char* who, const char* setting) const;
+  void refuseDynamicAngleOnDomainWall(const char* who) const;  // of the setting in force, if any
 
 
   // Per-cell contact angle in DEGREES on the inner region (flat x-fastest, nx*ny*nz). Only the

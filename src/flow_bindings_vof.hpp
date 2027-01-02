@@ -168,8 +168,8 @@ inline void bindSolverVof(C& cls) {
       "angle, so this call replaces set_contact_angle. U_cl is measured as -u.t_hat at the "
       "anchor fluid cell of each band cell, with t_hat the IN-WALL direction of the fluid-side "
       "PLIC normal (m points into the gas, so the liquid advances along -t_hat), then smoothed "
-      "with a 3-point mean along t_hat. Needs set_solid(..., cutcell_pressure=True) + "
-      "enable_vof; with no call every V5b number is byte-identical.");
+      "with a 3-point mean along t_hat. Acts only on an immersed solid (set_solid): a "
+      "'wall' or 'slip' domain face raises ValueError, here or in the next call that uses it.");
   cls.def(
       "set_contact_angle_hysteresis",
       [](S& s, double a, double r) { s.setContactAngleHysteresis(a, r); }, nb::arg("theta_a"),
@@ -180,8 +180,8 @@ inline void bindSolverVof(C& cls) {
       "because the V5b fill is idempotent (WO-S finding 1), so no Young force appears and the "
       "line does not move. Above theta_a the advancing angle is imposed and below theta_r the "
       "receding one, each with the Cox-Voinov correction of set_contact_angle_dynamic when "
-      "that is also configured. Sets the static base to (theta_a+theta_r)/2 if no angle was "
-      "set yet.");
+      "that is also set. Sets the static base to (theta_a+theta_r)/2 if no angle was set yet. Acts "
+      "only on an immersed solid: ValueError with a domain wall, as set_contact_angle_dynamic.");
   cls.def(
       "set_wall_slip_length", [](S& s, double lam) { s.setWallSlipLength(lam); },
       nb::arg("lambda_cells"),

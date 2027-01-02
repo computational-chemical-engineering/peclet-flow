@@ -165,8 +165,11 @@ void Solver<Grid>::buildVofBlock() {
 
 template <class Grid>
 int Solver<Grid>::vofWetWallMask() const {
-  if (!vofEnabled_ || !contactAngleSet_)
-    return 0;
+  return vofEnabled_ && contactAngleSet_ ? impermeableFaceMask() : 0;
+}
+
+template <class Grid>
+int Solver<Grid>::impermeableFaceMask() const {
   int m = 0;
   for (int f = 0; f < 6; ++f)
     if (bc_[f] == 1 || bc_[f] == 4)

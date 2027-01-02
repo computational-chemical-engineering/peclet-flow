@@ -97,6 +97,8 @@ runs its cut-cell flux path there. Design record: `doc/history/vof_workorders_v5
 - `set_contact_angle_dynamic(True, theta_e, slip_length_cells, mu_liquid, sigma)`: the Cox–Voinov
   apparent angle at the cell scale with an explicit slip length λ (`slip_length_cells` = λ/Δ in (0, 1),
   a ratio to the cell size); `set_contact_angle_hysteresis(theta_a, theta_r)` (degrees). Default off.
+  Both act only on an immersed solid: with a `'wall'` or `'slip'` domain face and VoF on, the setter or the next
+  `step()`, `advect_vof()`, `compute_vof_curvature()` or `contact_angle_diagnostics()` raises `ValueError`.
 - `set_wall_slip_length(lambda_cells)`: the Navier slip of the cut-cell wall closure, in the caller's
   length units despite the name; default **0** = the no-slip closure, bit for bit. One λ is shared
   with the dynamic angle (last call wins). Needs `set_solid(..., cutcell_pressure=True)`.

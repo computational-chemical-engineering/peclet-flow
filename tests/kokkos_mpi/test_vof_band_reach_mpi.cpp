@@ -20,11 +20,12 @@
 //
 // A contact angle on a wall of the DOMAIN is filled in the ghost cells outside the domain, by the
 // same passes. No rank owns those cells, so an exchange that wraps the domain puts the colour of
-// its far side there, and beyond a rank edge only the rank at the wall can fill them. Scenes 1, 3
-// and 4 therefore also run with walls of the domain: two opposite ones, walls that meet in an edge
-// and in a corner, a wall that meets the bed, and a wall that meets an outflow face. On one rank
-// the run with `initMpi` must equal the run without it bitwise. Last, a cap of 60 degree on such a
-// wall must keep its angle over 300 steps.
+// its far side there, and beyond a rank edge only the rank at the wall can fill them. Checks 1 and
+// 4 therefore also run with walls of the domain: two opposite ones, walls that meet in an edge
+// and in a corner, a wall that meets the bed, and a wall that meets an outflow face. Check 3 does
+// not: the dynamic angle does not act on such a wall and is refused there. On one rank the run with
+// `initMpi` must equal the run without it bitwise. Last, a cap of 60 degree on such a wall must
+// keep its angle over 300 steps.
 //
 // A backflow colour on an outflow face is decided per ghost column from the velocity through that
 // face, and an inflow profile is given per rank, so both depend on what a rank knows beyond its
@@ -662,7 +663,7 @@ static bool run(unsigned seed) {
                           {"domain walls and bed", WALLS, bed, smooth, false},
                           {"box and bed, trace", BOX, bed, trace, false},
                           {"domain walls, open ends", CHANNEL, none, smooth, false},
-                          {"domain walls and bed, dynamic", WALLS, bed, smooth, true}};
+                          {"domain walls and bed, trace", WALLS, bed, trace, false}};
   for (const Scene& sc : scenes) {
     const Field colour = colourField(sc.colour);
     IbmSolver s(b.n[0], b.n[1], b.n[2]), ref(NX, NY, NZ);
