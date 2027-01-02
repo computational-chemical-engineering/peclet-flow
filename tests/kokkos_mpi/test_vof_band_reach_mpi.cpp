@@ -15,7 +15,8 @@
 //   2. the same between an outflow and an inflow face, with the rank cuts perpendicular to them;
 //   3. the imposed and the measured angle of the dynamic contact angle: bitwise;
 //   4. the velocity after a few steps with surface tension: at the tolerance of the pressure solve;
-//   5. on one rank: the scene shifted over 8 positions, i.e. the periodic edge elsewhere.
+//   5. on one rank: the scene shifted over 8 positions, i.e. the periodic edge elsewhere; the
+//      same for a backflow colour and an inflow profile, shifted over 7 cells, after full steps.
 //
 // A contact angle on a wall of the DOMAIN is filled in the ghost cells outside the domain, by the
 // same passes. No rank owns those cells, so an exchange that wraps the domain puts the colour of
@@ -80,6 +81,7 @@ struct Scene {
   bool profile = false;  // colour and velocity of the inflow vary over the face (an open face of z)
   bool angle = true;
   bool backflow = true;  // a colour for the gas or liquid that enters through an outflow face
+  int shift = 0;         // moves the inflow profile along x and y (periodic)
 };
 
 static std::size_t at(int x, int y, int z) {
@@ -167,8 +169,8 @@ static void setInflow(IbmSolver& s, const Box& b, const Scene& sc, int face) {
   Field colour, velocity;
   for (int x = b.o[0]; x < b.o[0] + b.n[0]; ++x)
     for (int y = b.o[1]; y < b.o[1] + b.n[1]; ++y) {
-      colour.push_back(columnColour(x, y));
-      velocity.insert(velocity.end(), {0.0, 0.0, columnSpeed(x, y)});
+      colour.push_back(columnColour(x - sc.shift, y - sc.shift));
+      velocity.insert(velocity.end(), {0.0, 0.0, columnSpeed(x - sc.shift, y - sc.shift)});
     }
   s.setDomainBcProfile(face, velocity, b.n[0], b.n[1]);
   s.setVofInflowProfile(face, colour, b.n[0], b.n[1]);
@@ -344,6 +346,32 @@ static void shiftEdge(Reporter& r, const Scene& sc, const Field& sdf, const Fiel
     worst.largest = std::max(worst.largest, d.largest);
   }
   r.check(sc, "edge shifted", worst, 0.0);
+}
+
+// On one rank: the periodic edge elsewhere, for the ghost columns of an outflow and an inflow face.
+static void shiftOpenEdge(Reporter& r, bool profile) {
+  constexpr int SHIFT = 7;
+  const Field colour = colourField(Colour::smooth);
+  Scene sc{profile ? "edge shifted, profile" : "edge shifted",
+           OPEN,
+           Solid::none,
+           Colour::smooth,
+           false,
+           profile,
+           false};
+  IbmSolver ref(NX, NY, NZ), s(NX, NY, NZ);
+  setup(ref, WHOLE, sc, {}, colour);
+  sc.shift = SHIFT;
+  setup(s, WHOLE, sc, {}, shifted(colour, SHIFT, SHIFT, 0));
+  for (int i = 0; i < 30; ++i) {
+    s.step();
+    ref.step();
+  }
+  const auto back = [](const Field& f) { return shifted(f, NX - SHIFT, NY - SHIFT, 0); };
+  std::array<Difference, 4> d{compare(back(s.getVof()), ref.getVof())};
+  for (int c = 0; c < 3; ++c)
+    d[c + 1] = compare(back(s.getVelocity(c)), ref.getVelocity(c));
+  checkOpenSteps(r, sc, d, 1e-12);
 }
 
 // A spherical cap of THETA on the wall -z, its shape at rest. The angle follows from the volume and
@@ -594,7 +622,8 @@ static void compareAll(Reporter& r) {
       {"profile at the face, constant elsewhere", {8, 8, 16}, 5, 4, profileAtFace},
       {"profile at the face, empty elsewhere", {8, 8, 16}, 5, 4, emptyElsewhere},
       {"the same, low face", {8, 8, 16}, 4, 5, profileAtFace},
-      {"blocks of 2 cells, inflow +x", {6, 4, 4}, 1, 0, constant}};
+      {"blocks of 2 cells, inflow +x", {6, 4, 4}, 1, 0, constant},
+      {"blocks of 2 cells, inflow -x", {6, 4, 4}, 0, 1, constant}};
   for (const Case& k : cases)
     if (r.size <= 2 || k.n[2] == 16)  // on 4 ranks the small box would be cut along y too
       compare(r, k);
@@ -648,6 +677,9 @@ static bool run(unsigned seed) {
   }
   compareOpenFaces(r, dec);
   across::compareAll(r);
+  if (r.size == 1)
+    for (const bool profile : {false, true})
+      shiftOpenEdge(r, profile);
   compareCap(r);
   if (r.rank == 0)
     std::printf(r.failed ? "VOF BAND REACH MPI: FAILED\n"

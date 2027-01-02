@@ -4107,16 +4107,11 @@ class Solver {
 
   /// The backflow rule decides per ghost column from the velocity through the boundary face. Beyond
   /// a rank edge the bridge fills two of the three ghost layers of it, and on a high face these two
-  /// hold what the velocity halo wrapped around the domain: take the neighbour's. One exchange per
-  /// axis with a backflow colour, on several ranks only.
-  /// On one rank nothing fills the third layer beyond the end of a periodic axis, so the rule sees no
-  /// backflow there and a run depends on where that end lies. Kept (`vofClearBeyondEnd`): filling it
-  /// changes the results of single-rank runs, which is a decision of its own.
+  /// hold what the velocity halo wrapped around the domain: take the neighbour's. So does the third
+  /// layer beyond the end of a periodic axis, on one rank too. One exchange per axis with such a
+  /// colour.
   void vofShareBackflowVelocity();
 
-
-  /// Sets the outermost ghost layer of `f` to zero where it lies beyond the domain on axis `t`.
-  void vofClearBeyondEnd(CCField f, int t);
 
 
 
@@ -4152,7 +4147,8 @@ class Solver {
 
 
   /// The profile is given per rank. Its ghost columns beyond a rank edge take the neighbour's values,
-  /// not the clamped ones of this rank; beyond the end of the face the clamped value stands.
+  /// not the clamped ones of this rank. So do those beyond the end of a periodic axis, on one rank
+  /// too; beyond the end of any other axis the clamped value stands.
   void vofShareInflowProfile(int face);
 
 

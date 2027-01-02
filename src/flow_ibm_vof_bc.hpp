@@ -62,32 +62,13 @@ void Solver<Grid>::resetVofBcVolumes() {
 
 template <class Grid>
 void Solver<Grid>::vofShareBackflowVelocity() {
-  if (!distributed_)
-    return;
   for (int a = 0; a < 3; ++a) {
     const bool low = bc_[2 * a] == 3 && vofBackflowSet_[2 * a];
     const bool high = bc_[2 * a + 1] == 3 && vofBackflowSet_[2 * a + 1];
     if (!low && !high)
       continue;
     vofExchangeOwned(vofAdv_.faceVel(a));
-    vofClearBeyondEnd(vofAdv_.faceVel(a), (a + 1) % 3);
-    vofClearBeyondEnd(vofAdv_.faceVel(a), (a + 2) % 3);
   }
-}
-
-template <class Grid>
-void Solver<Grid>::vofClearBeyondEnd(CCField f, int t) {
-  const int ext[3] = {e3_.x, e3_.y, e3_.z}, b = (t + 1) % 3, c = (t + 2) % 3;
-  const long st[3] = {1, ext[0], (long)ext[0] * ext[1]}, sb = st[b], sc = st[c];
-  for (int sd = 0; sd < 2; ++sd) {
-    if (!touchesGlobalFace(2 * t + sd))
-      continue;
-    const long layer = st[t] * (sd == 0 ? 0 : ext[t] - 1);
-    Kokkos::parallel_for(
-        "peclet::flow::vof_clear_beyond_end", MDRange2<CCExec>(CCExec(), {0, 0}, {ext[b], ext[c]}),
-        KOKKOS_LAMBDA(int p0, int p1) { f(layer + p0 * sb + p1 * sc) = 0.0; });
-  }
-  CCExec().fence();
 }
 
 template <class Grid>
@@ -210,8 +191,6 @@ void Solver<Grid>::vofNarrowInflowProfile(int face) {
 
 template <class Grid>
 void Solver<Grid>::vofShareInflowProfile(int face) {
-  if (!distributed_)
-    return;
   const int a = face / 2, sd = face % 2, b = (a + 1) % 3, c = (a + 2) % 3;
   const I3 e3{e3_.x, e3_.y, e3_.z};
   CCField prof = vofInflowProf3_[face], t("vof::bcprofShared", vofAdv_.size());
@@ -225,13 +204,16 @@ void Solver<Grid>::vofShareInflowProfile(int face) {
   const int ext[3] = {e3_.x, e3_.y, e3_.z}, gs[3] = {global.x, global.y, global.z},
             o[3] = {og_.x, og_.y, og_.z};
   const long st[3] = {1, ext[0], (long)ext[0] * ext[1]};
-  // a column beyond the end of the face keeps the clamped value it has on one rank
+  // a column beyond the end of the face has a neighbour on a periodic axis only; elsewhere it keeps
+  // the clamped value
+  const bool pb = vofAxisPeriodic(b), pc = vofAxisPeriodic(c);
   const int lob = kVofG - o[b], hib = lob + gs[b] - 1, loc = kVofG - o[c], hic = loc + gs[c] - 1;
   const long sb = st[b], sc = st[c], plane = st[a] * (sd == 0 ? kVofG - 1 : ext[a] - kVofG);
   Kokkos::parallel_for(
       "peclet::flow::vof_share_profile", MDRange2<CCExec>(CCExec(), {0, 0}, {ext[b], ext[c]}),
       KOKKOS_LAMBDA(int p0, int p1) {
-        const long q0 = Kokkos::clamp(p0, lob, hib), q1 = Kokkos::clamp(p1, loc, hic);
+        const long q0 = pb ? p0 : Kokkos::clamp(p0, lob, hib);
+        const long q1 = pc ? p1 : Kokkos::clamp(p1, loc, hic);
         prof((long)p0 * nc + p1) = t(plane + q0 * sb + q1 * sc);
       });
   CCExec().fence();
