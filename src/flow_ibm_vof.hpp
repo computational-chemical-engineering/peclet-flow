@@ -386,7 +386,9 @@ void Solver<Grid>::vofFillGhosts(CCField f) {
   // columns of a near-wall cell reach into the solid, and leaving those cells at 0 makes every
   // wall perfectly non-wetting. Three passes with a shrinking depth budget (`vof/cutcell.hpp`),
   // then a SECOND exchange so the outermost ghost layer holds its owner's filled value (the
-  // passes only reach ghost depth 2, and the curvature cascade reads depth 3).
+  // passes only reach ghost depth 2, and the curvature cascade reads depth 3). With a contact angle
+  // there is one more exchange inside the fill, after pass 1: a ghost cell cannot always compute
+  // that pass itself.
   if (vofAdv_.hasGeometry() && f.data() == vofAdv_.colour().data()) {
     // Rung V5b (WO-S): the theta-consistent pass 1 reads the FLUID-ONLY Youngs normal of the
     // anchor fluid cell, which the pass may reach at ghost depth 3 — one deeper than a 3^3
@@ -420,7 +422,7 @@ void Solver<Grid>::vofFillGhosts(CCField f) {
         vofDyn_.impose(vofAdv_);
       }
     }
-    vofAdv_.solidBandFill();
+    vofAdv_.solidBandFill([this](CCField c) { vofExchangeOwned(c); });
     if (const int wet = vofWetWallMask())
       vofExtendWallBand(f, wet);  // ISSUES sweep item 3: the depth-3 layer no pass can write
     vofExchangeRaw(f);
@@ -428,14 +430,47 @@ void Solver<Grid>::vofFillGhosts(CCField f) {
 }
 
 template <class Grid>
+void Solver<Grid>::vofExchangeHalo(CCField f) {
+#ifdef PECLET_FLOW_MPI
+  if (distributed_ && vofDev_) {
+    vofDev_->exchange(f);
+    return;
+  }
+#endif
+  vof::periodicFill(f, I3{e3_.x, e3_.y, e3_.z}, kVofG, vofAxisPeriodic(0), vofAxisPeriodic(1),
+                    vofAxisPeriodic(2));
+}
+
+template <class Grid>
+void Solver<Grid>::vofExchangeOwned(CCField f) {
+  const bool px = vofAxisPeriodic(0), py = vofAxisPeriodic(1), pz = vofAxisPeriodic(2);
+  if (px && py && pz) {
+    vofExchangeHalo(f);
+    return;
+  }
+  if (vofOutsideKeep_.extent(0) != f.extent(0))
+    vofOutsideKeep_ = CCField("vofOutsideKeep", f.extent(0));
+  CCField keep = vofOutsideKeep_;
+  Kokkos::deep_copy(keep, f);
+  vofExchangeHalo(f);
+  const I3 e{e3_.x, e3_.y, e3_.z}, gs = vofGlobalSize(), org = vofOrigin();
+  Kokkos::parallel_for(
+      "peclet::flow::vof_keep_outside", MDRange3<CCExec>(CCExec(), {0, 0, 0}, {e.x, e.y, e.z}),
+      KOKKOS_LAMBDA(int x, int y, int z) {
+        const int gx = x - kVofG + org.x, gy = y - kVofG + org.y, gz = z - kVofG + org.z;
+        if ((!px && (gx < 0 || gx >= gs.x)) || (!py && (gy < 0 || gy >= gs.y)) ||
+            (!pz && (gz < 0 || gz >= gs.z))) {
+          const long i = (long)x + (long)y * e.x + (long)z * (long)e.x * e.y;
+          f(i) = keep(i);
+        }
+      });
+  CCExec().fence();
+}
+
+template <class Grid>
 void Solver<Grid>::vofExchangeRaw(CCField f) {
   const bool px = vofAxisPeriodic(0), py = vofAxisPeriodic(1), pz = vofAxisPeriodic(2);
-#ifdef PECLET_FLOW_MPI
-  if (distributed_ && vofDev_)
-    vofDev_->exchange(f);
-  else
-#endif
-    vof::periodicFill(f, I3{e3_.x, e3_.y, e3_.z}, kVofG, px, py, pz);
+  vofExchangeHalo(f);
   if (px && py && pz)
     return;
   const I3 gs = vofGlobalSize(), org = vofOrigin();
@@ -740,12 +775,7 @@ std::vector<double> Solver<Grid>::getVofGeometry(int which) {
 template <class Grid>
 void Solver<Grid>::vofExchangeScalar(CCField f) {
   const bool px = vofAxisPeriodic(0), py = vofAxisPeriodic(1), pz = vofAxisPeriodic(2);
-#ifdef PECLET_FLOW_MPI
-  if (distributed_ && vofDev_)
-    vofDev_->exchange(f);
-  else
-#endif
-    vof::periodicFill(f, I3{e3_.x, e3_.y, e3_.z}, kVofG, px, py, pz);
+  vofExchangeHalo(f);
   if (px && py && pz)
     return;
   const I3 gs = vofGlobalSize(), org = vofOrigin();

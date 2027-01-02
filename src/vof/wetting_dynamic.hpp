@@ -314,7 +314,7 @@ struct VofDynamicWetting {
             const int fx = x + static_cast<int>(Kokkos::round(step * wk[0]));
             const int fy = y + static_cast<int>(Kokkos::round(step * wk[1]));
             const int fz = z + static_cast<int>(Kokkos::round(step * wk[2]));
-            if (fx < 0 || fy < 0 || fz < 0 || fx >= e.x || fy >= e.y || fz >= e.z)
+            if (!vofBandMayRead({x, y, z}, {fx, fy, fz}, e))
               return;
             const long fi = L3(fx, fy, fz, e);
             if (kk(fi) != kVofFluid)
@@ -334,31 +334,31 @@ struct VofDynamicWetting {
             } else {
               // The anchor column carries no interface: average over its MIXED fluid neighbours,
               // the same set `solidBandFillPassWetting`'s neighbour branch averages over.
-              const bool inner =
-                  fx >= 1 && fy >= 1 && fz >= 1 && fx + 1 < e.x && fy + 1 < e.y && fz + 1 < e.z;
-              if (inner)
-                for (int kz = -1; kz <= 1; ++kz)
-                  for (int ky = -1; ky <= 1; ++ky)
-                    for (int kx = -1; kx <= 1; ++kx) {
-                      const long gi = L3(fx + kx, fy + ky, fz + kz, e);
-                      if (kk(gi) != kVofFluid)
-                        continue;
-                      const double cg = c(gi);
-                      if (cg <= pe || cg >= 1.0 - pe)
-                        continue;
-                      const double gm[3] = {mx(gi), my(gi), mz(gi)};
-                      const double gl =
-                          Kokkos::fabs(gm[0]) + Kokkos::fabs(gm[1]) + Kokkos::fabs(gm[2]);
-                      if (!(gl > 0.0))
-                        continue;
-                      const double g2 = Kokkos::sqrt(gm[0] * gm[0] + gm[1] * gm[1] + gm[2] * gm[2]);
-                      for (int d = 0; d < 3; ++d)
-                        mAcc[d] += gm[d] / g2;
-                      uAcc[0] += ux(gi);
-                      uAcc[1] += uy(gi);
-                      uAcc[2] += uz(gi);
-                      ++cnt;
-                    }
+              for (int kz = -1; kz <= 1; ++kz)
+                for (int ky = -1; ky <= 1; ++ky)
+                  for (int kx = -1; kx <= 1; ++kx) {
+                    const I3 q{fx + kx, fy + ky, fz + kz};
+                    if (!vofBandMayRead({x, y, z}, q, e))
+                      continue;
+                    const long gi = L3(q.x, q.y, q.z, e);
+                    if (kk(gi) != kVofFluid)
+                      continue;
+                    const double cg = c(gi);
+                    if (cg <= pe || cg >= 1.0 - pe)
+                      continue;
+                    const double gm[3] = {mx(gi), my(gi), mz(gi)};
+                    const double gl =
+                        Kokkos::fabs(gm[0]) + Kokkos::fabs(gm[1]) + Kokkos::fabs(gm[2]);
+                    if (!(gl > 0.0))
+                      continue;
+                    const double g2 = Kokkos::sqrt(gm[0] * gm[0] + gm[1] * gm[1] + gm[2] * gm[2]);
+                    for (int d = 0; d < 3; ++d)
+                      mAcc[d] += gm[d] / g2;
+                    uAcc[0] += ux(gi);
+                    uAcc[1] += uy(gi);
+                    uAcc[2] += uz(gi);
+                    ++cnt;
+                  }
             }
             if (cnt == 0)
               return;

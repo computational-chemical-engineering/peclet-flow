@@ -255,6 +255,23 @@ KOKKOS_INLINE_FUNCTION double wyFaceFluxBc(double a, long p, long sd, int dir, c
   return 0.0;
 }
 
+/// The contact-angle fill of a solid cell reads no cell further away than this, per axis. It equals
+/// the ghost width of the solver's colour block, so an inner cell finds all it may read inside the
+/// block and its value does not depend on where the block edge lies.
+inline constexpr int kVofBandReach = 3;
+
+/// May the band cell `s` read cell `j`? Within the reach; a ghost cell must also stay in the block.
+KOKKOS_INLINE_FUNCTION bool vofBandMayRead(const I3& s, const I3& j, const I3& e) {
+  const auto ok = [](int from, int to, int len) {
+    return to >= 0 && to < len && to - from <= kVofBandReach && from - to <= kVofBandReach;
+  };
+  return ok(s.x, j.x, e.x) && ok(s.y, j.y, e.y) && ok(s.z, j.z, e.z);
+}
+
+/// The colour of a solid cell that pass 1 left unfilled, only while the result of that pass is
+/// exchanged. Outside [0, 1], so the receiving block reads the owner's state from the colour.
+inline constexpr double kVofBandUnfilled = -1.0;
+
 /// Weymouth-Yue split advection of a colour field on an extended (inner + ghost) block.
 class WyAdvector {
  public:
@@ -438,8 +455,11 @@ class WyAdvector {
   //   ... per fill:  a.buildWettingNormals();  <exchange wettingNormal(0..2)>;  a.solidBandFill();
   //
   // Every read the theta pass makes is owner-correct out to ghost depth 3 (the exchanged sdf, the
-  // exchanged colour, the exchanged fluid-only normals), which is what keeps the INNER result
-  // decomposition-independent — the same argument WO-Q finding 5 makes for the classification.
+  // exchanged colour, the exchanged fluid-only normals), and an INNER cell reads nothing deeper
+  // (`kVofBandReach`). A ghost cell may need more than this block holds, so with more than one
+  // block or a periodic axis the caller passes `solidBandFill` an exchange that puts the owner's
+  // pass-1 result there before pass 2 reads it. Both together keep the fill independent of where
+  // the block edge lies.
   bool hasWetting() const { return hasWet_; }
   void enableWetting() {
     if (!hasGeom_)
@@ -451,6 +471,7 @@ class WyAdvector {
         mfl_[d] = SField("vof::fluidNormal", len_);
       appB_ = SField("vof::apparentAngle", len_);
       wetB_ = UCField("vof::wetBranch", len_);
+      cKeep_ = SField("vof::colourBeforeFill", len_);
       hasWet_ = true;
     }
   }
@@ -572,7 +593,9 @@ class WyAdvector {
   /// The three-pass neutral (90 deg) solid-band fill of `cutcell.hpp`. Call from the block's ghost
   /// policy AFTER the exchange + non-periodic clamp, and exchange once more afterwards so the
   /// outermost ghost layer holds its owner's filled value.
-  void solidBandFill() {
+  /// `exchangeOwned` is used after the contact-angle pass 1 only: it must put the owner's value in
+  /// every ghost cell that has an owner and leave the ghost cells outside the domain as they are.
+  void solidBandFill(const std::function<void(SField)>& exchangeOwned = nullptr) {
     if (!hasGeom_)
       return;
     {
@@ -591,10 +614,14 @@ class WyAdvector {
           KOKKOS_LAMBDA(long i) { wb(i) = static_cast<unsigned char>(kVofWetNone); });
     }
     for (int k = 1; k <= 3; ++k) {
-      if (hasWet_ && k == 1)
+      if (hasWet_ && k == 1) {
+        Kokkos::deep_copy(cKeep_, c_);
         solidBandFillPassWetting();
-      else
+        if (exchangeOwned)
+          shareFirstFillPass(exchangeOwned);
+      } else {
         solidBandFillPass(k);
+      }
     }
     Kokkos::fence();
   }
@@ -1439,7 +1466,7 @@ class WyAdvector {
               const int fx = x + static_cast<int>(Kokkos::round(step * wk[0]));
               const int fy = y + static_cast<int>(Kokkos::round(step * wk[1]));
               const int fz = z + static_cast<int>(Kokkos::round(step * wk[2]));
-              if (fx < 0 || fy < 0 || fz < 0 || fx >= e.x || fy >= e.y || fz >= e.z)
+              if (!vofBandMayRead({x, y, z}, {fx, fy, fz}, e))
                 break;
               const long fi = L3(fx, fy, fz, e);
               if (kk(fi) != kVofFluid)
@@ -1452,29 +1479,29 @@ class WyAdvector {
                 // anchor's MIXED fluid neighbours; with none, the pure continuation stands.
                 double acc2 = 0.0;
                 int cnt2 = 0;
-                const bool inner =
-                    fx >= 1 && fy >= 1 && fz >= 1 && fx + 1 < e.x && fy + 1 < e.y && fz + 1 < e.z;
-                if (inner)
-                  for (int kz = -1; kz <= 1; ++kz)
-                    for (int ky = -1; ky <= 1; ++ky)
-                      for (int kx = -1; kx <= 1; ++kx) {
-                        const long gi = L3(fx + kx, fy + ky, fz + kz, e);
-                        if (kk(gi) != kVofFluid)
-                          continue;
-                        const double cg = c(gi);
-                        if (cg <= pureEps || cg >= 1.0 - pureEps)
-                          continue;
-                        const double mg[3] = {mx(gi), my(gi), mz(gi)};
-                        if (Kokkos::fabs(mg[0]) + Kokkos::fabs(mg[1]) + Kokkos::fabs(mg[2]) <= 0.0)
-                          continue;
-                        double mt2[3], al2, ca2;
-                        const double t2 = th(i);
-                        vofWettingPlane(mg, cg, nw, Kokkos::cos(t2), Kokkos::sin(t2), sdf(gi),
-                                        pivot, tEps, mt2, al2, ca2, gme);
-                        const int ds2[3] = {x - (fx + kx), y - (fy + ky), z - (fz + kz)};
-                        acc2 += vofWettingFraction(mt2, al2, ds2);
-                        ++cnt2;
-                      }
+                for (int kz = -1; kz <= 1; ++kz)
+                  for (int ky = -1; ky <= 1; ++ky)
+                    for (int kx = -1; kx <= 1; ++kx) {
+                      const I3 q{fx + kx, fy + ky, fz + kz};
+                      if (!vofBandMayRead({x, y, z}, q, e))
+                        continue;
+                      const long gi = L3(q.x, q.y, q.z, e);
+                      if (kk(gi) != kVofFluid)
+                        continue;
+                      const double cg = c(gi);
+                      if (cg <= pureEps || cg >= 1.0 - pureEps)
+                        continue;
+                      const double mg[3] = {mx(gi), my(gi), mz(gi)};
+                      if (Kokkos::fabs(mg[0]) + Kokkos::fabs(mg[1]) + Kokkos::fabs(mg[2]) <= 0.0)
+                        continue;
+                      double mt2[3], al2, ca2;
+                      const double t2 = th(i);
+                      vofWettingPlane(mg, cg, nw, Kokkos::cos(t2), Kokkos::sin(t2), sdf(gi), pivot,
+                                      tEps, mt2, al2, ca2, gme);
+                      const int ds2[3] = {x - q.x, y - q.y, z - q.z};
+                      acc2 += vofWettingFraction(mt2, al2, ds2);
+                      ++cnt2;
+                    }
                 c(i) = cnt2 ? acc2 / cnt2 : cf;
                 mk(i) = 1u;
                 wb(i) = static_cast<unsigned char>(cnt2 ? kVofWetNeighbour : kVofWetPure);
@@ -1518,6 +1545,33 @@ class WyAdvector {
             fs(i) = static_cast<unsigned char>(kVofFillPass0 + 1);
             mk(i) = 0u;
           }
+        });
+    Kokkos::fence();
+  }
+
+  /// Give every ghost cell the owner's result of pass 1: the filled value, or the fact that the
+  /// cell was not filled. Unfilled cells carry `kVofBandUnfilled` through the exchange and get
+  /// their colour from before the fill back, so passes 2 and 3 see what a single block shows them.
+  void shareFirstFillPass(const std::function<void(SField)>& exchangeOwned) {
+    SField c = c_, keep = cKeep_;
+    UCField fs = fill_, kk = kind_;
+    Kokkos::parallel_for(
+        "vof::wy::band_fill_mark", Kokkos::RangePolicy<SExec>(SExec(), 0, len_),
+        KOKKOS_LAMBDA(long i) {
+          if (fs(i) == kVofFillNone)
+            c(i) = kVofBandUnfilled;
+        });
+    Kokkos::fence();
+    exchangeOwned(c_);
+    Kokkos::parallel_for(
+        "vof::wy::band_fill_unmark", Kokkos::RangePolicy<SExec>(SExec(), 0, len_),
+        KOKKOS_LAMBDA(long i) {
+          if (kk(i) != kVofSolid)
+            return;
+          const bool unfilled = c(i) == kVofBandUnfilled;
+          fs(i) = static_cast<unsigned char>(unfilled ? kVofFillNone : kVofFillPass0 + 1);
+          if (unfilled)
+            c(i) = keep(i);
         });
     Kokkos::fence();
   }
@@ -1608,6 +1662,7 @@ class WyAdvector {
   // rung V5b (WO-S) wetting; `hasWet_` false => pass 1 is WO-Q's neutral rule, byte-identically.
   bool hasWet_ = false;
   SField sdfB_, thetaB_, mfl_[3], appB_;
+  SField cKeep_;  // the colour before the contact-angle fill
   UCField wetB_;
   double clippedVolume_ = 0.0, clippedSigned_ = 0.0;
   long clampedFaces_ = 0;

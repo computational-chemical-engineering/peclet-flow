@@ -2090,6 +2090,16 @@ class Solver {
   void vofExchangeRaw(CCField f);
 
 
+  // The exchange alone: every ghost cell that has an owner (another rank, or this block across a
+  // periodic axis) gets the owner's value; no domain-face rule is applied.
+  void vofExchangeHalo(CCField f);
+
+
+  // `vofExchangeHalo`, but ghost cells outside the domain keep the value they have. The halo wraps
+  // all three axes and would put the colour of the far side of the domain there.
+  void vofExchangeOwned(CCField f);
+
+
   I3 vofGlobalSize() const;
 
 
@@ -6038,6 +6048,7 @@ class Solver {
   CCField vofInflowProf3_[6], vofInflowProfG2_[6];  // resampled onto the g=3 / G=2 face planes
   int vofProf3Nc_[6] = {0, 0, 0, 0, 0, 0}, vofProfG2Nc_[6] = {0, 0, 0, 0, 0, 0};
   vof::UCField vofOutside_;              // the out-of-domain mask on the g=3 block
+  CCField vofOutsideKeep_;               // scratch of vofExchangeOwned (open or walled domains)
   // SCALING_ISSUES #3/#8: scratch for fillVelGhostsTo's save/restore of the high-side outflow face
   // plane across the distributed halo exchange, one per axis, allocated on first use. Shared
   // with fillFaceGhostsKeepBoundary (the two never overlap: each restores before returning).
