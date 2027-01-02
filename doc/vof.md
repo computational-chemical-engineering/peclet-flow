@@ -118,7 +118,9 @@ runs its cut-cell flux path there. Design record: `doc/history/vof_workorders_v5
 
 On a face that is already `set_domain_bc(face, "inflow", velocity)`, `set_vof_inflow(face, value)`
 sets the color of the entering fluid (a flux statement: a fractional value is the liquid fraction
-of the incoming flux); `set_vof_inflow_profile(face, profile)` gives it per boundary cell. On an
+of the incoming flux); `set_vof_inflow_profile(face, profile)` gives it per boundary cell
+(with MPI the array is this rank's part of the face, and a rank away from the face may pass anything or call
+`set_vof_inflow` instead, but every rank makes the call). On an
 `"outflow"` face, `set_vof_backflow(face, value=0.0)` is the color that re-enters where the flow
 reverses (inletOutlet); where fluid leaves, the color is zero-gradient. The variable-density outflow
 correction `s.diagnostics.set_outflow_rho_correction` defaults to True. Ledgers: `vof_bc_volumes()`,

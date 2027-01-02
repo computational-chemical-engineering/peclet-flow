@@ -26,9 +26,13 @@
 // wall must keep its angle over 300 steps.
 //
 // A backflow colour on an outflow face is decided per ghost column from the velocity through that
-// face, so it depends on what a rank knows beyond its edge. The colour that a given velocity
-// carries through the faces must be bitwise that of one rank; the colour and the velocity of full
-// steps agree at the tolerance of the pressure solve.
+// face, and an inflow profile is given per rank, so both depend on what a rank knows beyond its
+// edge. The colour that a given velocity carries through the faces must be bitwise that of one
+// rank; the colour and the velocity of full steps agree at the tolerance of the pressure solve.
+//
+// The scenes above keep a rank edge perpendicular to the open faces. Two small ones have the cut
+// parallel to them: an inflow profile that only the rank at the face gives, and blocks of 2 cells
+// at an open face, where the next rank's third ghost layer lies beyond a face it does not touch.
 #include <mpi.h>
 
 #include <algorithm>
@@ -273,7 +277,7 @@ static void compareSteps(Reporter& r, const Scene& sc, IbmSolver& s, IbmSolver& 
     s.step();
     ref.step();
   }
-  const double tol = r.size == 1 ? 0.0 : 1e-8;
+  const double tol = r.size == 1 ? 0.0 : 1e-11;
   double umax = 0.0;
   const char* names[3] = {"u after 5 steps", "v after 5 steps", "w after 5 steps"};
   for (int c = 0; c < 3; ++c) {
@@ -324,11 +328,6 @@ static void checkOpenSteps(Reporter& r, const Scene& sc, const std::array<Differ
   const char* names[4] = {"colour, 30 steps", "u, 30 steps", "v, 30 steps", "w, 30 steps"};
   for (int q = 0; q < 4; ++q)
     r.check(sc, names[q], d[q], tol);
-}
-
-static void compareOpenSteps(Reporter& r, const Scene& sc, IbmSolver& s, IbmSolver& ref,
-                             const Box& b) {
-  checkOpenSteps(r, sc, openSteps(s, ref, b), r.size == 1 ? 0.0 : 1e-12);
 }
 
 static void shiftEdge(Reporter& r, const Scene& sc, const Field& sdf, const Field& colour) {
@@ -428,16 +427,15 @@ static void compareCap(Reporter& r) {
         r.size, cap::STEPS, angle, single, ok ? "ok" : "FAIL");
 }
 
-static void compareOpenFaces(Reporter& r, const peclet::core::decomp::BlockDecomposer<3>& dec) {
+static void compareCarriedFaces(Reporter& r, const peclet::core::decomp::BlockDecomposer<3>& dec) {
   struct Case {
     const char* name;
     Faces faces;
     bool profile;
-    decltype(&compareCarried) compareRun;
   };
-  const Case cases[] = {{"two outflow faces", OUTLETS, false, compareCarried},
-                        {"backflow", OPEN, false, compareOpenSteps},
-                        {"backflow, side walls", OPEN_WALLED, false, compareOpenSteps}};
+  const Case cases[] = {{"two outflow faces", OUTLETS, false},
+                        {"inflow profile", OPEN, true},
+                        {"inflow profile, up", OPEN_UP, true}};
   const Box b = blockOf(dec, r.rank);
   const Field colour = colourField(Colour::smooth);
   for (const Case& k : cases) {
@@ -446,21 +444,27 @@ static void compareOpenFaces(Reporter& r, const peclet::core::decomp::BlockDecom
     s.initMpi(dec, MPI_COMM_WORLD);
     setup(s, b, sc, {}, colour);
     setup(ref, WHOLE, sc, {}, colour);
-    k.compareRun(r, sc, s, ref, b);
+    compareCarried(r, sc, s, ref, b);
   }
 }
 
-// Outflow on the high face. The limit is measured: the backflow colour may leave a difference of at
+// Full steps with a backflow colour. The limit is measured: the colour may leave a difference of at
 // most 10 times that of the same scene without it, and never more than 1e-11.
-static void compareOutflowUp(Reporter& r, const peclet::core::decomp::BlockDecomposer<3>& dec) {
+// `measured` false: the scene without the colour is left out, the limit is 1e-11. With side walls a
+// cell in the corner of wall and outflow has a tie in `mycNormal`: the centred and the Youngs
+// normal have the same largest component, 0.72542011. Round-off decides, on one rank as well, and
+// moves the colour of that cell by 1e-5.
+static void compareBackflow(Reporter& r, const peclet::core::decomp::BlockDecomposer<3>& dec,
+                            Scene sc, bool measured = true) {
   const Box b = blockOf(dec, r.rank);
   const Field colour = colourField(Colour::smooth);
-  Scene sc{"up, no backflow", OPEN_UP, Solid::none, Colour::smooth, false, false, false, false};
   double tol = r.size == 1 ? 0.0 : 1e-11;
   for (const bool backflow : {false, true}) {
+    if (!backflow && !measured)
+      continue;
     sc.backflow = backflow;
-    if (backflow)
-      sc.name = "backflow, up";
+    if (r.rank == 0)
+      std::printf("  [%s, np=%d] backflow colour: %s\n", sc.name, r.size, backflow ? "yes" : "no");
     IbmSolver s(b.n[0], b.n[1], b.n[2]), ref(NX, NY, NZ);
     s.initMpi(dec, MPI_COMM_WORLD);
     setup(s, b, sc, {}, colour);
@@ -472,10 +476,130 @@ static void compareOutflowUp(Reporter& r, const peclet::core::decomp::BlockDecom
       largest = std::max(largest, overRanks(q).largest);
     tol = std::min(tol, 10.0 * largest);
     if (r.rank == 0 && !backflow)
-      std::printf("  [up, np=%d] largest difference without backflow %.3e, limit with it %.3e\n",
-                  r.size, largest, tol);
+      std::printf("  [%s, np=%d] largest difference without backflow %.3e, limit with it %.3e\n",
+                  sc.name, r.size, largest, tol);
   }
 }
+
+static void compareOpenFaces(Reporter& r, const peclet::core::decomp::BlockDecomposer<3>& dec) {
+  compareCarriedFaces(r, dec);
+  const auto scene = [](const char* name, const Faces& faces, bool profile) {
+    return Scene{name, faces, Solid::none, Colour::smooth, false, profile, false};
+  };
+  compareBackflow(r, dec, scene("backflow", OPEN, false));
+  compareBackflow(r, dec, scene("backflow, side walls", OPEN_WALLED, false), false);
+  compareBackflow(r, dec, scene("backflow, profile", OPEN, true));
+  compareBackflow(r, dec, scene("backflow, up", OPEN_UP, false));
+}
+
+// Small boxes whose longest axis is that of the open faces, so that the cut is parallel to them.
+namespace across {
+enum class Inflow { constant, profile, profileAtFace, emptyElsewhere };
+struct Case {
+  const char* name;
+  int n[3];
+  int in, out;  // the inflow and the outflow face
+  Inflow inflow;
+};
+
+static double colourAt(const int* n, int x, int y, int z) {
+  const double w = 2.0 * std::acos(-1.0);
+  return std::clamp(0.5 + 1.5 * (std::sin(2 * w * x / n[0] + 0.3) * std::cos(w * y / n[1]) +
+                                 std::sin(w * y / n[1] + 1.1) * std::cos(w * z / n[2])),
+                    0.0, 1.0);
+}
+
+static void setColour(IbmSolver& s, const Box& b, const Case& k) {
+  const int a = k.in / 2, p = (a + 1) % 3, q = (a + 2) % 3;
+  const double w = 2.0 * std::acos(-1.0);
+  Field profile;
+  for (int i = b.o[p]; i < b.o[p] + b.n[p]; ++i)
+    for (int j = b.o[q]; j < b.o[q] + b.n[q]; ++j)
+      profile.push_back(0.5 + 0.5 * std::sin(w * i / k.n[p] + 0.4) * std::cos(w * j / k.n[q]));
+  const bool atFace = k.in % 2 ? b.o[a] + b.n[a] == k.n[a] : b.o[a] == 0;
+  if (k.inflow == Inflow::constant)
+    s.setVofInflow(k.in, 1.0);
+  else if (atFace || k.inflow == Inflow::profile)
+    s.setVofInflowProfile(k.in, profile, b.n[p], b.n[q]);
+  else if (k.inflow == Inflow::emptyElsewhere)
+    s.setVofInflowProfile(k.in, {}, 0, 0);
+  else
+    s.setVofInflow(k.in, 0.0);
+}
+
+static void setup(IbmSolver& s, const Box& b, const Case& k) {
+  s.setAdvection(false);
+  s.setRho(1.0);
+  s.setMu(0.05);
+  double v[3] = {0.0, 0.0, 0.0};
+  v[k.in / 2] = k.in % 2 ? -SPEED : SPEED;
+  s.setDomainBc(k.in, INFLOW, v[0], v[1], v[2]);
+  s.setDomainBc(k.out, OUTFLOW, 0, 0, 0);
+  s.setPressurePcg(true, 400, 1e-12);
+  s.setPressureGeometry(Field((std::size_t)b.n[0] * b.n[1] * b.n[2], 10.0));
+  s.enableVof();
+  setColour(s, b, k);
+  s.setVofBackflow(k.out, 0.0);
+  Field c;
+  for (int z = b.o[2]; z < b.o[2] + b.n[2]; ++z)
+    for (int y = b.o[1]; y < b.o[1] + b.n[1]; ++y)
+      for (int x = b.o[0]; x < b.o[0] + b.n[0]; ++x)
+        c.push_back(colourAt(k.n, x, y, z));
+  s.setVof(c);
+  s.setSurfaceTension(1.0);
+  s.setDt(0.15 * s.capillaryDt());
+}
+
+// The part of a field of the whole box that lies in block b.
+static Field part(const Field& g, const int* n, const Box& b) {
+  Field v;
+  for (int z = b.o[2]; z < b.o[2] + b.n[2]; ++z)
+    for (int y = b.o[1]; y < b.o[1] + b.n[1]; ++y)
+      for (int x = b.o[0]; x < b.o[0] + b.n[0]; ++x)
+        v.push_back(g[(std::size_t)x + n[0] * ((std::size_t)y + n[1] * (std::size_t)z)]);
+  return v;
+}
+
+static void compare(Reporter& r, const Case& k) {
+  const auto dec =
+      peclet::flow::CutcellMG::decomposition((std::size_t)r.size, k.n[0], k.n[1], k.n[2]);
+  const Box b = blockOf(dec, r.rank);
+  const Scene sc{k.name, ALL_PERIODIC, Solid::none, Colour::smooth, false};
+  if (r.rank == 0)
+    std::printf("  [%s, np=%d] first block %dx%dx%d of %dx%dx%d\n", k.name, r.size, b.n[0], b.n[1],
+                b.n[2], k.n[0], k.n[1], k.n[2]);
+  IbmSolver s(b.n[0], b.n[1], b.n[2]), ref(k.n[0], k.n[1], k.n[2]);
+  s.initMpi(dec, MPI_COMM_WORLD);
+  setup(s, b, k);
+  setup(ref, Box{{0, 0, 0}, {k.n[0], k.n[1], k.n[2]}}, k);
+  s.computeVofCurvature();
+  ref.computeVofCurvature();
+  r.check(sc, "curvature", ::compare(s.getVofCurvature(), part(ref.getVofCurvature(), k.n, b)),
+          0.0);
+  for (int i = 0; i < 3; ++i) {
+    s.step();
+    ref.step();
+  }
+  const double tol = r.size == 1 ? 0.0 : 1e-11;
+  r.check(sc, "colour, 3 steps", ::compare(s.getVof(), part(ref.getVof(), k.n, b)), tol);
+  const char* names[3] = {"u, 3 steps", "v, 3 steps", "w, 3 steps"};
+  for (int c = 0; c < 3; ++c)
+    r.check(sc, names[c], ::compare(s.getVelocity(c), part(ref.getVelocity(c), k.n, b)), tol);
+}
+
+static void compareAll(Reporter& r) {
+  using enum Inflow;
+  const Case cases[] = {
+      {"cut along the inflow, profile", {8, 8, 16}, 5, 4, profile},
+      {"profile at the face, constant elsewhere", {8, 8, 16}, 5, 4, profileAtFace},
+      {"profile at the face, empty elsewhere", {8, 8, 16}, 5, 4, emptyElsewhere},
+      {"the same, low face", {8, 8, 16}, 4, 5, profileAtFace},
+      {"blocks of 2 cells, inflow +x", {6, 4, 4}, 1, 0, constant}};
+  for (const Case& k : cases)
+    if (r.size <= 2 || k.n[2] == 16)  // on 4 ranks the small box would be cut along y too
+      compare(r, k);
+}
+}  // namespace across
 
 static bool run(unsigned seed) {
   Reporter r;
@@ -490,7 +614,7 @@ static bool run(unsigned seed) {
                 b.n[0], b.n[1], b.n[2]);
   if (depth != NZ) {
     if (r.rank == 0)
-      std::printf("  FAIL: a rank edge must be perpendicular to the open faces\n");
+      std::printf("  FAIL: the large scenes need a rank edge perpendicular to the open faces\n");
     r.failed = true;
   }
   const Field sdf = bedSdf(seed);
@@ -523,7 +647,7 @@ static bool run(unsigned seed) {
       shiftEdge(r, sc, sdf, colour);
   }
   compareOpenFaces(r, dec);
-  compareOutflowUp(r, dec);
+  across::compareAll(r);
   compareCap(r);
   if (r.rank == 0)
     std::printf(r.failed ? "VOF BAND REACH MPI: FAILED\n"

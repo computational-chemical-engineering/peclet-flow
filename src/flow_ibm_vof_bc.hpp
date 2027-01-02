@@ -147,6 +147,18 @@ void Solver<Grid>::vofBcPropGhosts(CCField f) {
 }
 
 template <class Grid>
+int Solver<Grid>::vofProfiledFaces() const {
+  int faces = 0;
+  for (int f = 0; f < 6; ++f)
+    faces |= vofInflowProfRaw_[f].empty() ? 0 : 1 << f;
+#ifdef PECLET_FLOW_MPI
+  if (distributed_)
+    MPI_Allreduce(MPI_IN_PLACE, &faces, 1, MPI_INT, MPI_BOR, comm_);
+#endif
+  return faces;
+}
+
+template <class Grid>
 void Solver<Grid>::vofRebuildBcBlock() {
   if (!vofEnabled_)
     return;
@@ -162,18 +174,67 @@ void Solver<Grid>::vofRebuildBcBlock() {
   // the boundary-flux ledger counts only the GLOBAL domain faces this rank owns
   for (int face = 0; face < 6; ++face)
     vofAdv_.setBcFaceOwned(face, vofBcActive_ && bc_[face] != 0 && touchesGlobalFace(face));
+  const int profiled = vofProfiledFaces();
   for (int face = 0; face < 6; ++face) {
     vofInflowProf3_[face] = CCField();
     vofInflowProfG2_[face] = CCField();
-    if (vofInflowProfRaw_[face].empty())
+    if (!(profiled & (1 << face)))
       continue;
+    // the exchange below needs every rank; one without a profile enters its constant colour
+    const auto& raw = vofInflowProfRaw_[face];
     vofInflowProf3_[face] =
-        resampleFaceScalar(vofInflowProfRaw_[face], vofInflowProfNb_[face], vofInflowProfNc_[face],
-                           face, e3_, kVofG, vofProf3Nc_[face]);
-    vofInflowProfG2_[face] =
-        resampleFaceScalar(vofInflowProfRaw_[face], vofInflowProfNb_[face], vofInflowProfNc_[face],
-                           face, e_, G, vofProfG2Nc_[face]);
+        raw.empty()
+            ? resampleFaceScalar({vofInflowC_[face]}, 1, 1, face, e3_, kVofG, vofProf3Nc_[face])
+            : resampleFaceScalar(raw, vofInflowProfNb_[face], vofInflowProfNc_[face], face, e3_,
+                                 kVofG, vofProf3Nc_[face]);
+    vofShareInflowProfile(face);
+    vofNarrowInflowProfile(face);
   }
+}
+
+template <class Grid>
+void Solver<Grid>::vofNarrowInflowProfile(int face) {
+  const int ext[3] = {e_.x, e_.y, e_.z}, a = face / 2;
+  const int nb = ext[(a + 1) % 3], nc = ext[(a + 2) % 3], wide = vofProf3Nc_[face];
+  constexpr int s = kVofG - G;
+  CCField from = vofInflowProf3_[face], to("vof::bcprofG2", (std::size_t)nb * nc);
+  Kokkos::parallel_for(
+      "peclet::flow::vof_narrow_profile", MDRange2<CCExec>(CCExec(), {0, 0}, {nb, nc}),
+      KOKKOS_LAMBDA(int p0, int p1) {
+        to((long)p0 * nc + p1) = from((long)(p0 + s) * wide + p1 + s);
+      });
+  CCExec().fence();
+  vofInflowProfG2_[face] = to;
+  vofProfG2Nc_[face] = nc;
+}
+
+template <class Grid>
+void Solver<Grid>::vofShareInflowProfile(int face) {
+  if (!distributed_)
+    return;
+  const int a = face / 2, sd = face % 2, b = (a + 1) % 3, c = (a + 2) % 3;
+  const I3 e3{e3_.x, e3_.y, e3_.z};
+  CCField prof = vofInflowProf3_[face], t("vof::bcprofShared", vofAdv_.size());
+  const int nc = vofProf3Nc_[face];
+  if (touchesGlobalFace(face))
+    vof::bcColourProfile(t, e3, kVofG, a, sd, prof, nc);
+  vofExchangeOwned(t);
+  if (!touchesGlobalFace(face))
+    return;
+  const I3 global = vofGlobalSize();
+  const int ext[3] = {e3_.x, e3_.y, e3_.z}, gs[3] = {global.x, global.y, global.z},
+            o[3] = {og_.x, og_.y, og_.z};
+  const long st[3] = {1, ext[0], (long)ext[0] * ext[1]};
+  // a column beyond the end of the face keeps the clamped value it has on one rank
+  const int lob = kVofG - o[b], hib = lob + gs[b] - 1, loc = kVofG - o[c], hic = loc + gs[c] - 1;
+  const long sb = st[b], sc = st[c], plane = st[a] * (sd == 0 ? kVofG - 1 : ext[a] - kVofG);
+  Kokkos::parallel_for(
+      "peclet::flow::vof_share_profile", MDRange2<CCExec>(CCExec(), {0, 0}, {ext[b], ext[c]}),
+      KOKKOS_LAMBDA(int p0, int p1) {
+        const long q0 = Kokkos::clamp(p0, lob, hib), q1 = Kokkos::clamp(p1, loc, hic);
+        prof((long)p0 * nc + p1) = t(plane + q0 * sb + q1 * sc);
+      });
+  CCExec().fence();
 }
 
 template <class Grid>

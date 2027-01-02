@@ -214,10 +214,10 @@ inline void bindSolverVofBlocks(C& cls) {
                               nb_, nc);
       },
       nb::arg("face"), nb::arg("profile"),
-      "Per-position inflow colour (Nb,Nc) on the INNER grid of the face's two perpendicular "
-      "axes, resampled with the same clamp rule set_domain_bc_profile uses for the velocity. "
-      "This is how a liquid distributor over part of an inlet is expressed: the colour "
-      "profile says WHERE liquid enters, the velocity profile says how fast.");
+      "Inflow colour (Nb,Nc) on the INNER grid of the face's two perpendicular axes, clamped as by "
+      "set_domain_bc_profile: WHERE liquid enters, e.g. a distributor over part of an inlet. With "
+      "MPI the array is THIS RANK'S part of the face; every rank makes the call, and a rank away "
+      "from the face may pass an empty array or call set_vof_inflow.");
   cls.def(
       "set_vof_backflow",
       [](S& s, const std::string& face, double value) {

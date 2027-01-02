@@ -1621,7 +1621,7 @@ class Solver:
 
     def set_vof_inflow_profile(self, face: str, profile: Annotated[NDArray[numpy.float64], dict(order='C')]) -> None:
         """
-        Per-position inflow colour (Nb,Nc) on the INNER grid of the face's two perpendicular axes, resampled with the same clamp rule set_domain_bc_profile uses for the velocity. This is how a liquid distributor over part of an inlet is expressed: the colour profile says WHERE liquid enters, the velocity profile says how fast.
+        Inflow colour (Nb,Nc) on the INNER grid of the face's two perpendicular axes, clamped as by set_domain_bc_profile: WHERE liquid enters, e.g. a distributor over part of an inlet. With MPI the array is THIS RANK'S part of the face; every rank makes the call, and a rank away from the face may pass an empty array or call set_vof_inflow.
         """
 
     def set_vof_backflow(self, face: str, value: float = 0.0) -> None:
@@ -3464,7 +3464,7 @@ class SolverColocated:
 
     def set_vof_inflow_profile(self, face: str, profile: Annotated[NDArray[numpy.float64], dict(order='C')]) -> None:
         """
-        Per-position inflow colour (Nb,Nc) on the INNER grid of the face's two perpendicular axes, resampled with the same clamp rule set_domain_bc_profile uses for the velocity. This is how a liquid distributor over part of an inlet is expressed: the colour profile says WHERE liquid enters, the velocity profile says how fast.
+        Inflow colour (Nb,Nc) on the INNER grid of the face's two perpendicular axes, clamped as by set_domain_bc_profile: WHERE liquid enters, e.g. a distributor over part of an inlet. With MPI the array is THIS RANK'S part of the face; every rank makes the call, and a rank away from the face may pass an empty array or call set_vof_inflow.
         """
 
     def set_vof_backflow(self, face: str, value: float = 0.0) -> None:

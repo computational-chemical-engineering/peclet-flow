@@ -4146,6 +4146,20 @@ class Solver {
   void vofRebuildBcBlock();
 
 
+  /// The faces (bit f) for which some rank holds an inflow profile; the same on every rank.
+  /// Collective.
+  int vofProfiledFaces() const;
+
+
+  /// The profile is given per rank. Its ghost columns beyond a rank edge take the neighbour's values,
+  /// not the clamped ones of this rank; beyond the end of the face the clamped value stands.
+  void vofShareInflowProfile(int face);
+
+
+  /// The G=2 copy of the profile, cut out of the one on the g=3 block.
+  void vofNarrowInflowProfile(int face);
+
+
 
   /// Clamp-resample a per-position face scalar from the user's (nb, nc) INNER grid onto the
   /// ghost-inclusive (b, c) plane of an extended block, so the fill kernel indexes it directly by
