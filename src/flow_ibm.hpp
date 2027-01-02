@@ -64,6 +64,9 @@
 #include "vof/block_exchange.hpp"   // VoF Part III rung W0: the block gather / scatter
 #include "vof/colour_field.hpp"  // VoF rung V2a: the G=2 <-> g=3 bridge + the colour ghost policy
 #include "vof/colour_bc.hpp"  // VoF rung V-BC: inflow/outflow/backflow colour + the outside mask
+#ifdef PECLET_FLOW_MPI
+#include "vof/outside_halo.hpp"  // the ghost cells outside the domain that another rank holds
+#endif
 #include "vof/curvature_field.hpp"  // VoF rung V3: the HF curvature cascade + PV fallback
 #include "vof/sharp_rows.hpp"
 #include "vof/sharp_viscous.hpp"  // the sharp viscous stress at the interface (doc/vof_sharp_viscous_stress.md)
@@ -2090,13 +2093,19 @@ class Solver {
   void vofExchangeRaw(CCField f);
 
 
-  // The exchange alone: every ghost cell that has an owner (another rank, or this block across a
-  // periodic axis) gets the owner's value; no domain-face rule is applied.
+  // The halos of the colour block for the present partition and the present periodic axes.
+  void vofBuildHalo();
+
+
+  // The exchange alone: every ghost cell inside the domain (another rank's, or this block's across
+  // a periodic axis) gets the owner's value; no domain-face rule is applied. Ghost cells outside
+  // the domain are not promised anything.
   void vofExchangeHalo(CCField f);
 
 
-  // `vofExchangeHalo`, but ghost cells outside the domain keep the value they have. The halo wraps
-  // all three axes and would put the colour of the far side of the domain there.
+  // `vofExchangeHalo`, and every ghost cell outside the domain takes the value of the rank whose
+  // block touches the domain face there. For values outside the domain that are computed and not
+  // copied from inside: the contact-angle fill.
   void vofExchangeOwned(CCField f);
 
 
@@ -6048,7 +6057,6 @@ class Solver {
   CCField vofInflowProf3_[6], vofInflowProfG2_[6];  // resampled onto the g=3 / G=2 face planes
   int vofProf3Nc_[6] = {0, 0, 0, 0, 0, 0}, vofProfG2Nc_[6] = {0, 0, 0, 0, 0, 0};
   vof::UCField vofOutside_;              // the out-of-domain mask on the g=3 block
-  CCField vofOutsideKeep_;               // scratch of vofExchangeOwned (open or walled domains)
   // SCALING_ISSUES #3/#8: scratch for fillVelGhostsTo's save/restore of the high-side outflow face
   // plane across the distributed halo exchange, one per axis, allocated on first use. Shared
   // with fillFaceGhostsKeepBoundary (the two never overlap: each restores before returning).
@@ -6068,6 +6076,8 @@ class Solver {
 #ifdef PECLET_FLOW_MPI
   std::shared_ptr<GridHaloTopology<3>> vofHalo_;  // the colour field's OWN g=3 topology
   std::shared_ptr<GridHalo<double>> vofDev_;
+  vof::OutsideHalo vofOutsideHalo_;        // the same block's ghost cells outside the domain
+  std::array<bool, 3> vofHaloPeriodic_{};  // the periodic axes the two were built for
 #endif
   CCField rho1_, cx1_, cy1_, cz1_;  // g=1 MG-block density bridge + projection face coefficients
   bool porous_ = false;             // volume-averaged continuity d(eps)/dt+div(eps u)=0 (CFD-DEM)

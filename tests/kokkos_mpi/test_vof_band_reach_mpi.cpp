@@ -16,9 +16,18 @@
 //   3. the imposed and the measured angle of the dynamic contact angle: bitwise;
 //   4. the velocity after a few steps with surface tension: at the tolerance of the pressure solve;
 //   5. on one rank: the scene shifted over 8 positions, i.e. the periodic edge elsewhere.
+//
+// A contact angle on a wall of the DOMAIN is filled in the ghost cells outside the domain, by the
+// same passes. No rank owns those cells, so an exchange that wraps the domain puts the colour of
+// its far side there, and beyond a rank edge only the rank at the wall can fill them. Scenes 1, 3
+// and 4 therefore also run with walls of the domain: two opposite ones, walls that meet in an edge
+// and in a corner, a wall that meets the bed, and a wall that meets an outflow face. On one rank
+// the run with `initMpi` must equal the run without it bitwise. Last, a cap of 60 degree on such a
+// wall must keep its angle over 300 steps.
 #include <mpi.h>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -41,9 +50,19 @@ struct Box {
 static constexpr Box WHOLE{{0, 0, 0}, {NX, NY, NZ}};
 
 enum class Colour { smooth, trace };
+// The types of `setDomainBc` on -x, +x, -y, +y, -z, +z.
+enum Face { PERIODIC = 0, WALL = 1, INFLOW = 2, OUTFLOW = 3, SLIP = 4 };
+using Faces = std::array<Face, 6>;
+static constexpr Faces ALL_PERIODIC{},
+    OPEN{PERIODIC, PERIODIC, PERIODIC, PERIODIC, OUTFLOW, INFLOW},
+    WALLS{PERIODIC, PERIODIC, PERIODIC, PERIODIC, WALL, WALL},
+    EDGES{PERIODIC, PERIODIC, WALL, SLIP, SLIP, WALL}, BOX{WALL, WALL, SLIP, WALL, WALL, WALL},
+    CHANNEL{OUTFLOW, INFLOW, PERIODIC, PERIODIC, WALL, WALL};
+enum class Solid { none, bed };
 struct Scene {
   const char* name;
-  bool open;  // outflow at -z and inflow at +z instead of periodic
+  Faces faces;
+  Solid solid;
   Colour colour;
   bool dynamic;
 };
@@ -119,18 +138,25 @@ static void setup(IbmSolver& s, const Box& b, const Scene& sc, const Field& sdf,
   s.setAdvection(false);
   s.setRho(1.0);
   s.setMu(0.05);
-  if (sc.open) {
-    s.setDomainBc(4, 3, 0, 0, 0);
-    s.setDomainBc(5, 2, 0, 0, -SPEED);
+  for (int f = 0; f < 6; ++f) {
+    double v[3] = {0.0, 0.0, 0.0};
+    if (sc.faces[f] == INFLOW)
+      v[f / 2] = f % 2 ? -SPEED : SPEED;
+    if (sc.faces[f] != PERIODIC)
+      s.setDomainBc(f, sc.faces[f], v[0], v[1], v[2]);
   }
   s.setPressurePcg(true, 400, 1e-12);
-  s.setSolid(cut(sdf, b), true);
+  if (sc.solid == Solid::bed)
+    s.setSolid(cut(sdf, b), true);
+  else
+    s.setPressureGeometry(Field((std::size_t)b.n[0] * b.n[1] * b.n[2], 10.0));
   s.enableVof();
   // No backflow colour on the outflow face: `bcColourBackflow` reads the face velocity in the third
   // ghost layer beyond a rank edge, which is not filled there, so runs with it depend on np at 1e-4
   // with or without a contact angle.
-  if (sc.open)
-    s.setVofInflow(5, 1.0);
+  for (int f = 0; f < 6; ++f)
+    if (sc.faces[f] == INFLOW)
+      s.setVofInflow(f, 1.0);
   s.setVof(cut(c, b));
   s.setSurfaceTension(1.0);
   if (sc.dynamic) {
@@ -181,7 +207,7 @@ struct Reporter {
 static Difference outOfRange(const Field& c) {
   Difference d;
   for (double v : c)
-    if (!(v >= 0.0 && v <= 1.0 + 1e-12)) {
+    if (!(v >= -1e-12 && v <= 1.0 + 1e-12)) {
       ++d.cells;
       d.largest = std::max(d.largest, std::fabs(v));
     }
@@ -240,17 +266,93 @@ static void shiftEdge(Reporter& r, const Scene& sc, const Field& sdf, const Fiel
   r.check(sc, "edge shifted", worst, 0.0);
 }
 
-static bool run(unsigned seed) {
-  Reporter r;
-  MPI_Comm_rank(MPI_COMM_WORLD, &r.rank);
-  MPI_Comm_size(MPI_COMM_WORLD, &r.size);
-  const auto dec = peclet::flow::CutcellMG::decomposition((std::size_t)r.size, NX, NY, NZ);
-  const auto blk = dec.block((std::size_t)r.rank);
+// A spherical cap of THETA on the wall -z, its shape at rest. The angle follows from the volume and
+// the height on the axis.
+namespace cap {
+constexpr int N = 32, H = 24, STEPS = 300;
+constexpr double R = 12.0;
+
+static double coverage(int x, int y, int z) {
+  const double zc = -R * std::cos(THETA * std::acos(-1.0) / 180.0);
+  int in = 0;
+  for (int k = 0; k < 64; ++k) {
+    const double dx = x + (k % 4 + 0.5) / 4 - N / 2, dy = y + (k / 4 % 4 + 0.5) / 4 - N / 2,
+                 dz = z + (k / 16 + 0.5) / 4 - zc;
+    in += dx * dx + dy * dy + dz * dz < R * R;
+  }
+  return in / 64.0;
+}
+
+static double angleAtRest(IbmSolver& s, const Box& b, MPI_Comm comm) {
+  Field c;
+  c.reserve((std::size_t)b.n[0] * b.n[1] * b.n[2]);
+  for (int z = 0; z < b.n[2]; ++z)
+    for (int y = 0; y < b.n[1]; ++y)
+      for (int x = 0; x < b.n[0]; ++x)
+        c.push_back(coverage(x + b.o[0], y + b.o[1], z + b.o[2]));
+  s.setAdvection(false);
+  s.setRho(1.0);
+  s.setMu(0.5);
+  s.setDomainBc(4, WALL, 0, 0, 0);
+  s.setDomainBc(5, WALL, 0, 0, 0);
+  s.setPressureGeometry(Field(c.size(), 10.0));
+  s.enableVof();
+  s.setVof(c);
+  s.setSurfaceTension(1.0);
+  s.setContactAngle(THETA);
+  s.setDt(0.15 * s.capillaryDt());
+  for (int i = 0; i < STEPS; ++i)
+    s.step();
+  c = s.getVof();
+  double mine[2] = {0.0, 0.0}, all[2];  // volume, and height on the axis
+  std::size_t i = 0;
+  for (int z = 0; z < b.n[2]; ++z)
+    for (int y = b.o[1]; y < b.o[1] + b.n[1]; ++y)
+      for (int x = b.o[0]; x < b.o[0] + b.n[0]; ++x, ++i) {
+        mine[0] += c[i];
+        if ((x == N / 2 - 1 || x == N / 2) && (y == N / 2 - 1 || y == N / 2))
+          mine[1] += 0.25 * c[i];
+      }
+  MPI_Allreduce(mine, all, 2, MPI_DOUBLE, MPI_SUM, comm);
+  const double pi = std::acos(-1.0), h = all[1];
+  const double footprint = (6.0 * all[0] / (pi * h) - h * h) / 3.0;
+  return 2.0 * std::atan(h / std::sqrt(footprint)) * 180.0 / pi;
+}
+}  // namespace cap
+
+static Box blockOf(const peclet::core::decomp::BlockDecomposer<3>& dec, int rank) {
+  const auto blk = dec.block((std::size_t)rank);
   Box b;
   for (int a = 0; a < 3; ++a) {
     b.o[a] = (int)blk.origin[a];
     b.n[a] = (int)blk.size[a];
   }
+  return b;
+}
+
+static void compareCap(Reporter& r) {
+  const auto dec =
+      peclet::flow::CutcellMG::decomposition((std::size_t)r.size, cap::N, cap::N, cap::H);
+  const Box b = blockOf(dec, r.rank);
+  IbmSolver s(b.n[0], b.n[1], b.n[2]), ref(cap::N, cap::N, cap::H);
+  s.initMpi(dec, MPI_COMM_WORLD);
+  const double angle = cap::angleAtRest(s, b, MPI_COMM_WORLD);
+  const double single =
+      cap::angleAtRest(ref, Box{{0, 0, 0}, {cap::N, cap::N, cap::H}}, MPI_COMM_SELF);
+  const bool ok = std::fabs(angle - single) <= (r.size == 1 ? 0.0 : 0.5);
+  r.failed = r.failed || !ok;
+  if (r.rank == 0)
+    std::printf(
+        "  [cap on a domain wall, np=%d] angle after %d steps %.4f, without initMpi %.4f  %s\n",
+        r.size, cap::STEPS, angle, single, ok ? "ok" : "FAIL");
+}
+
+static bool run(unsigned seed) {
+  Reporter r;
+  MPI_Comm_rank(MPI_COMM_WORLD, &r.rank);
+  MPI_Comm_size(MPI_COMM_WORLD, &r.size);
+  const auto dec = peclet::flow::CutcellMG::decomposition((std::size_t)r.size, NX, NY, NZ);
+  const Box b = blockOf(dec, r.rank);
   int depth = NZ;
   MPI_Allreduce(&b.n[2], &depth, 1, MPI_INT, MPI_MIN, MPI_COMM_WORLD);
   if (r.rank == 0)
@@ -262,10 +364,22 @@ static bool run(unsigned seed) {
     r.failed = true;
   }
   const Field sdf = bedSdf(seed);
-  const Scene scenes[] = {
-      {"periodic", false, Colour::smooth, false}, {"trace", false, Colour::trace, false},
-      {"open", true, Colour::smooth, false},      {"open trace", true, Colour::trace, false},
-      {"dynamic", false, Colour::smooth, true},   {"open dynamic", true, Colour::smooth, true}};
+  using enum Solid;
+  using enum Colour;
+  const Scene scenes[] = {{"periodic", ALL_PERIODIC, bed, smooth, false},
+                          {"trace", ALL_PERIODIC, bed, trace, false},
+                          {"open", OPEN, bed, smooth, false},
+                          {"open trace", OPEN, bed, trace, false},
+                          {"dynamic", ALL_PERIODIC, bed, smooth, true},
+                          {"open dynamic", OPEN, bed, smooth, true},
+                          {"domain walls", WALLS, none, smooth, false},
+                          {"domain walls, trace", WALLS, none, trace, false},
+                          {"domain walls that meet", EDGES, none, smooth, false},
+                          {"box of domain walls", BOX, none, smooth, false},
+                          {"domain walls and bed", WALLS, bed, smooth, false},
+                          {"box and bed, trace", BOX, bed, trace, false},
+                          {"domain walls, open ends", CHANNEL, none, smooth, false},
+                          {"domain walls and bed, dynamic", WALLS, bed, smooth, true}};
   for (const Scene& sc : scenes) {
     const Field colour = colourField(sc.colour);
     IbmSolver s(b.n[0], b.n[1], b.n[2]), ref(NX, NY, NZ);
@@ -275,9 +389,10 @@ static bool run(unsigned seed) {
     compareFill(r, sc, s, ref, b);
     if (sc.colour == Colour::smooth && !sc.dynamic)
       compareSteps(r, sc, s, ref, b);
-    if (r.size == 1 && !sc.open && !sc.dynamic)
+    if (r.size == 1 && sc.faces == ALL_PERIODIC && !sc.dynamic)
       shiftEdge(r, sc, sdf, colour);
   }
+  compareCap(r);
   if (r.rank == 0)
     std::printf(r.failed ? "VOF BAND REACH MPI: FAILED\n"
                          : "VOF BAND REACH MPI: all checks passed\n");

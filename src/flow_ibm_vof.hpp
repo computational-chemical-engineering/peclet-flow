@@ -125,17 +125,7 @@ void Solver<Grid>::buildVofBlock() {
   vofAdv_.globalMax = nullptr;
 #ifdef PECLET_FLOW_MPI
   if (distributed_ && dec_) {
-    int rank = 0;
-    MPI_Comm_rank(comm_, &rank);
-    // Periodic on all three axes, exactly like the velocity halo: the halo owns every interior
-    // ghost and wraps the global boundary, and vofFillGhosts then overwrites the out-of-domain
-    // ghosts of any non-periodic axis with the globally-clamped value.
-    std::array<bool, 3> per{true, true, true};
-    vofHalo_ = std::make_shared<GridHaloTopology<3>>();
-    vofHalo_->buildTopology(*dec_, rank, kVofG, per, comm_);
-    vofDev_ = std::make_shared<GridHalo<double>>();
-    vofDev_->setLabel("vof g3");
-    vofDev_->init(*vofHalo_);
+    vofBuildHalo();
     MPI_Comm cm = comm_;
     vofAdv_.globalMax = [cm](vof::WyCourant loc) {
       const double v[2] = {loc.face, loc.sum};
@@ -430,55 +420,61 @@ void Solver<Grid>::vofFillGhosts(CCField f) {
 }
 
 template <class Grid>
+void Solver<Grid>::vofBuildHalo() {
+#ifdef PECLET_FLOW_MPI
+  // Only the periodic axes wrap. A halo that wraps a walled axis would put the colour of the far
+  // side of the domain into the ghost cells that the contact-angle fill has written.
+  int rank = 0;
+  MPI_Comm_rank(comm_, &rank);
+  vofHaloPeriodic_ = {vofAxisPeriodic(0), vofAxisPeriodic(1), vofAxisPeriodic(2)};
+  vofHalo_ = std::make_shared<GridHaloTopology<3>>();
+  vofHalo_->buildTopology(*dec_, rank, kVofG, vofHaloPeriodic_, comm_);
+  vofDev_ = std::make_shared<GridHalo<double>>();
+  vofDev_->setLabel("vof g3");
+  vofDev_->init(*vofHalo_);
+  vofOutsideHalo_.build(*dec_, rank, kVofG, vofHaloPeriodic_, comm_);
+#endif
+}
+
+template <class Grid>
 void Solver<Grid>::vofExchangeHalo(CCField f) {
+  const bool px = vofAxisPeriodic(0), py = vofAxisPeriodic(1), pz = vofAxisPeriodic(2);
 #ifdef PECLET_FLOW_MPI
   if (distributed_ && vofDev_) {
+    // a domain face may be set after enable_vof(); every rank sets it, so all rebuild here
+    if (vofHaloPeriodic_ != std::array<bool, 3>{px, py, pz})
+      vofBuildHalo();
     vofDev_->exchange(f);
     return;
   }
 #endif
-  vof::periodicFill(f, I3{e3_.x, e3_.y, e3_.z}, kVofG, vofAxisPeriodic(0), vofAxisPeriodic(1),
-                    vofAxisPeriodic(2));
+  vof::periodicFill(f, I3{e3_.x, e3_.y, e3_.z}, kVofG, px, py, pz);
 }
 
 template <class Grid>
 void Solver<Grid>::vofExchangeOwned(CCField f) {
-  const bool px = vofAxisPeriodic(0), py = vofAxisPeriodic(1), pz = vofAxisPeriodic(2);
-  if (px && py && pz) {
-    vofExchangeHalo(f);
-    return;
-  }
-  if (vofOutsideKeep_.extent(0) != f.extent(0))
-    vofOutsideKeep_ = CCField("vofOutsideKeep", f.extent(0));
-  CCField keep = vofOutsideKeep_;
-  Kokkos::deep_copy(keep, f);
   vofExchangeHalo(f);
-  const I3 e{e3_.x, e3_.y, e3_.z}, gs = vofGlobalSize(), org = vofOrigin();
-  Kokkos::parallel_for(
-      "peclet::flow::vof_keep_outside", MDRange3<CCExec>(CCExec(), {0, 0, 0}, {e.x, e.y, e.z}),
-      KOKKOS_LAMBDA(int x, int y, int z) {
-        const int gx = x - kVofG + org.x, gy = y - kVofG + org.y, gz = z - kVofG + org.z;
-        if ((!px && (gx < 0 || gx >= gs.x)) || (!py && (gy < 0 || gy >= gs.y)) ||
-            (!pz && (gz < 0 || gz >= gs.z))) {
-          const long i = (long)x + (long)y * e.x + (long)z * (long)e.x * e.y;
-          f(i) = keep(i);
-        }
-      });
-  CCExec().fence();
+#ifdef PECLET_FLOW_MPI
+  if (distributed_ && vofDev_)
+    vofOutsideHalo_.exchange(f);
+#endif
 }
 
 template <class Grid>
 void Solver<Grid>::vofExchangeRaw(CCField f) {
   const bool px = vofAxisPeriodic(0), py = vofAxisPeriodic(1), pz = vofAxisPeriodic(2);
-  vofExchangeHalo(f);
-  if (px && py && pz)
-    return;
-  const I3 gs = vofGlobalSize(), org = vofOrigin();
   // ISSUES sweep item 3: the theta band of a wetting DOMAIN wall lives in exactly the ghost
   // cells `clampFill` would overwrite with the zero-gradient copy, so the colour field skips
   // the clamp there and `vofFillGhosts` owns that band instead. 0 for every other field and
   // for every configuration without a domain-wall contact angle -> byte-identical.
   const int skip = (f.data() == vofAdv_.colour().data()) ? vofWetWallMask() : 0;
+  if (skip)
+    vofExchangeOwned(f);  // beyond a rank edge the band is the other rank's
+  else
+    vofExchangeHalo(f);
+  if (px && py && pz)
+    return;
+  const I3 gs = vofGlobalSize(), org = vofOrigin();
   vof::clampFill(f, I3{e3_.x, e3_.y, e3_.z}, kVofG, org, gs, px, py, pz, skip);
   vofApplyColourBc(f);  // WO-R: inflow / inletOutlet backflow; a no-op unless one is set
 }
