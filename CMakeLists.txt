@@ -720,6 +720,20 @@ if(PECLET_FLOW_BUILD_TESTS)
     set_tests_properties(dynamic_angle_domain_wall_np2 PROPERTIES ENVIRONMENT "${_flow_py_env}"
                          LABELS verify PROCESSORS 2 SKIP_RETURN_CODE 77)
   endif()
+  # A contact angle on a wall of the domain has no effect on VoF blocks: refused in every order of the calls.
+  add_test(NAME blocks_wetting_wall
+           COMMAND ${Python_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/python/test_blocks_wetting_wall.py
+           WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
+  set_tests_properties(blocks_wetting_wall PROPERTIES ENVIRONMENT "${_flow_py_env}"
+                       LABELS verify SKIP_RETURN_CODE 77)
+  if(PECLET_FLOW_MPI)
+    add_test(NAME blocks_wetting_wall_np2
+             COMMAND ${MPIEXEC_EXECUTABLE} -np 2 ${MPIEXEC_PREFLAGS} ${Python_EXECUTABLE}
+                     ${CMAKE_CURRENT_SOURCE_DIR}/tests/python/test_blocks_wetting_wall.py
+             WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
+    set_tests_properties(blocks_wetting_wall_np2 PROPERTIES ENVIRONMENT "${_flow_py_env}"
+                         LABELS verify PROCESSORS 2 SKIP_RETURN_CODE 77)
+  endif()
   # Collocated momentum advection: mirrored flows give mirrored results, past a solid and with variable density.
   add_test(NAME colocated_advection_symmetry
            COMMAND ${Python_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/python/test_colocated_advection_symmetry.py

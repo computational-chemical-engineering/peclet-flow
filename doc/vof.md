@@ -138,7 +138,8 @@ coalesce numerically; `C` is then the union max over markers. Seeds are `(cx, cy
 only); with it, debris removal is ON (`s.diagnostics.set_vof_block_debris`) and the phantom-aware
 capillary limit is ON while markers overlap. Masters: `set_vof_block_assign('round-robin' | 'lpt' |
 'orb', every=0)`, default round robin. Census: `s.diagnostics.vof_block_stats()`. Design:
-`doc/vof_overlap_design.md`.
+`doc/vof_overlap_design.md`. A contact angle has no effect with blocks: on a `'wall'` or `'slip'` domain face it
+raises `ValueError`; without an angle such a face is allowed.
 
 ## 9. Phase change
 
@@ -183,7 +184,7 @@ Kokkos ctest on the CUDA build. "—" = not applicable.
 | color advection (`enable_vof`) | yes: `vof_advect`, `vof_plic` | yes: `vof_collocated` | yes: `vof_cutcell` | yes: `vof_blocks` | yes: `vof_phase_change` | yes: `vof_advect_mpi_np*`, `vof_cutcell_mpi_np*` | yes: `vof_advect` (CUDA) |
 | VoF momentum (`enable_vof_momentum`) | yes: `vof_momentum`, `vof_momentum_slab` | refused [R1] | yes (cut-cell flux path): `vof_cutcell` | refused [R2], either order | refused [R3], either order: `vof_phase_change` | yes: `vof_momentum_mpi_np*` | yes: `vof_momentum` (CUDA) |
 | surface tension (`set_surface_tension`) | yes: `vof_surface_tension`, `vof_curvature` | yes: `vof_collocated` | yes: `vof_cutcell`, `vof_wetting` | yes, per marker (`enable_vof_block_csf`): `vof_blocks`, `vof_blocks_overlap` | accepted, untested | yes: `vof_surface_tension_mpi_np*`, `vof_curvature_mpi_np*` | yes: `vof_surface_tension` (CUDA) |
-| static contact angle (`set_contact_angle`) | yes: `vof_wetting` | immersed solid refused [R4]; on a domain wall accepted, untested | yes: `vof_wetting` | immersed solid refused [R5]; on a domain wall accepted, untested | immersed solid refused [R6]; on a domain wall accepted, untested | yes: `vof_wetting_mpi_np*` | yes: `vof_wetting` (CUDA) |
+| static contact angle (`set_contact_angle`) | yes: `vof_wetting` | immersed solid refused [R4]; on a domain wall accepted, untested | yes: `vof_wetting` | immersed solid refused [R5]; on a domain wall refused [R10], either order: `blocks_wetting_wall` | immersed solid refused [R6]; on a domain wall accepted, untested | yes: `vof_wetting_mpi_np*` | yes: `vof_wetting` (CUDA) |
 | dynamic angle + wall slip (`set_contact_angle_dynamic`, `set_wall_slip_length`) | yes: `vof_wetting_dynamic`, `wall_slip_mpi_np1` | immersed solid refused [R4] | yes: `vof_wetting_dynamic`, `wall_slip_mpi_np1` | immersed solid refused [R5] | immersed solid refused [R6] | yes: `vof_wetting_dynamic_mpi_np*`, `wall_slip_mpi_np*` | yes: `vof_wetting_dynamic` (CUDA) |
 | open-boundary color (`set_vof_inflow`, `set_vof_backflow`) | yes: `vof_bc` | accepted, untested | yes: `vof_bc` | accepted, untested | accepted, untested | yes: `vof_bc_mpi_np*` | yes: `vof_bc` (CUDA) |
 | block markers (`enable_vof_blocks*`) | yes: `vof_blocks`, `vof_blocks_overlap`, `vof_blocks_physical_units` | kinematic container accepted, untested; block CSF refused [R7] | refused [R5] | — | accepted, untested (either order) | yes: `vof_blocks_mpi_np*`, `vof_blocks_ns_mpi_np*`, `vof_blocks_debris_mpi_np*` | yes: `vof_blocks` (CUDA) |
@@ -201,6 +202,7 @@ Refusal texts, verbatim prefixes (grep `src/`):
 - [R7] `enable_vof_block_csf: the block CSF is STAGGERED-only at rung W2`
 - [R8] `enable_phase_change: rungs P0/P1 are STAGGERED-ONLY`
 - [R9] `staggered-only (doc/vof_sharp_viscous_stress.md §8; 'auto' resolves to 'averaged'`
+- [R10] `a contact angle has no effect with enable_vof_blocks`
 
 Note on blocks × phase change: both are accepted in either order, but no ctest combines them; treat
 the combination as unvalidated. (VoF momentum × phase change was accepted in one order until 2026-12;

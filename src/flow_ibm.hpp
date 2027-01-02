@@ -3618,6 +3618,9 @@ class Solver {
   // a VoF field that came after them. The faces are the same on every rank.
   void refuseDynamicAngleOnDomainWall(const char* who, const char* setting) const;
   void refuseDynamicAngleOnDomainWall(const char* who) const;  // of the setting in force, if any
+  // The block container computes its curvature per marker and never fills the wall, so a contact
+  // angle on a DOMAIN wall has no effect with it. `angle`, `blocks`: is the one, the other in use?
+  void refuseBlocksOnWettingWall(const char* who, bool angle, bool blocks) const;
 
 
   // Per-cell contact angle in DEGREES on the inner region (flat x-fastest, nx*ny*nz). Only the

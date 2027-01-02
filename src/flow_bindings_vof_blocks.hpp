@@ -83,8 +83,8 @@ inline void bindSolverVofBlocks(C& cls) {
       "colour is the same exact sphere fraction set_vof would take.\n\n"
       "SCOPE at W0: ALL-FLUID (an immersed solid raises — the cut-cell block is rung W12) and "
       "KINEMATIC (advect_vof_blocks(dt); NS coupling is W12). Masters are assigned round robin "
-      "by block id, deliberately independent of where the bubble's cells live — the weighted-"
-      "ORB assignment is rung W1; diagnostics.vof_block_imbalance() is the number to beat.");
+      "by block id (set_vof_block_assign). A contact angle has no effect on a block: together "
+      "with a 'wall' or 'slip' domain face it raises ValueError, here or in set_contact_angle.");
   cls.def(
       "vof_blocks_enabled", [](S& s) { return s.vofBlocksEnabled(); },
       "True while the block container exists (enable_vof_blocks with seeds; None drops it).");

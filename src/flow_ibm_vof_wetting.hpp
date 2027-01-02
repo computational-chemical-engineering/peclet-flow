@@ -24,6 +24,7 @@ template <class Grid>
 void Solver<Grid>::setContactAngle(double thetaDeg) {
   if (!(thetaDeg >= 0.0 && thetaDeg <= 180.0))
     throw std::runtime_error("set_contact_angle: theta must be in [0, 180] degrees");
+  refuseBlocksOnWettingWall("set_contact_angle", true, vofBlocksEnabled());
   contactAngleDeg_ = thetaDeg;
   contactAngleField_.clear();
   contactAngleSet_ = true;
@@ -66,9 +67,24 @@ void Solver<Grid>::refuseDynamicAngleOnDomainWall(const char* who) const {
 }
 
 template <class Grid>
+void Solver<Grid>::refuseBlocksOnWettingWall(const char* who, bool angle, bool blocks) const {
+  const int walls = impermeableFaceMask();
+  if (!angle || !blocks || walls == 0)
+    return;
+  throw std::invalid_argument(
+      std::string(who) +
+      ": a contact angle has no effect with enable_vof_blocks. On a domain face that is a wall or "
+      "free-slip (here " +
+      faceNames(walls) +
+      ") the interface of a block would meet the wall as if no angle were set. Leave the contact "
+      "angle out, or call enable_vof_blocks(None) and use the color field of set_vof");
+}
+
+template <class Grid>
 void Solver<Grid>::setContactAngleField(const std::vector<double>& thetaDeg) {
   if (thetaDeg.size() != (std::size_t)nx_ * ny_ * nz_)
     throw std::runtime_error("set_contact_angle_field: expected nx*ny*nz values");
+  refuseBlocksOnWettingWall("set_contact_angle_field", true, vofBlocksEnabled());
   contactAngleField_ = thetaDeg;
   contactAngleSet_ = true;
   requireWettingWall();

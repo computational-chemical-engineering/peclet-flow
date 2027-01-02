@@ -1555,7 +1555,7 @@ class Solver:
 
         `seeds=None` DROPS the container (the structured colour field 'C' and advect_vof are unaffected). Otherwise 'seeds' is a list of (cx, cy, cz, radius) spheres in CELL units, global indices -- these are GRID coordinates and a physical domain does not convert them. The colour is the same exact sphere fraction set_vof would take.
 
-        SCOPE at W0: ALL-FLUID (an immersed solid raises — the cut-cell block is rung W12) and KINEMATIC (advect_vof_blocks(dt); NS coupling is W12). Masters are assigned round robin by block id, deliberately independent of where the bubble's cells live — the weighted-ORB assignment is rung W1; diagnostics.vof_block_imbalance() is the number to beat.
+        SCOPE at W0: ALL-FLUID (an immersed solid raises — the cut-cell block is rung W12) and KINEMATIC (advect_vof_blocks(dt); NS coupling is W12). Masters are assigned round robin by block id (set_vof_block_assign). A contact angle has no effect on a block: together with a 'wall' or 'slip' domain face it raises ValueError, here or in set_contact_angle.
         """
 
     def vof_blocks_enabled(self) -> bool:
@@ -3398,7 +3398,7 @@ class SolverColocated:
 
         `seeds=None` DROPS the container (the structured colour field 'C' and advect_vof are unaffected). Otherwise 'seeds' is a list of (cx, cy, cz, radius) spheres in CELL units, global indices -- these are GRID coordinates and a physical domain does not convert them. The colour is the same exact sphere fraction set_vof would take.
 
-        SCOPE at W0: ALL-FLUID (an immersed solid raises — the cut-cell block is rung W12) and KINEMATIC (advect_vof_blocks(dt); NS coupling is W12). Masters are assigned round robin by block id, deliberately independent of where the bubble's cells live — the weighted-ORB assignment is rung W1; diagnostics.vof_block_imbalance() is the number to beat.
+        SCOPE at W0: ALL-FLUID (an immersed solid raises — the cut-cell block is rung W12) and KINEMATIC (advect_vof_blocks(dt); NS coupling is W12). Masters are assigned round robin by block id (set_vof_block_assign). A contact angle has no effect on a block: together with a 'wall' or 'slip' domain face it raises ValueError, here or in set_contact_angle.
         """
 
     def vof_blocks_enabled(self) -> bool:

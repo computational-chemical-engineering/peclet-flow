@@ -172,6 +172,7 @@ void Solver<Grid>::prepareVofBlocks() {
     throw std::runtime_error(
         "enable_vof_blocks: the block container is ALL-FLUID at rung W0 (the cut-cell block is "
         "rung W12). Drop set_solid, or use the structured colour field (advect_vof).");
+  refuseBlocksOnWettingWall("enable_vof_blocks", contactAngleSet_, true);
   int rank = 0, size = 1;
 #ifdef PECLET_FLOW_MPI
   if (distributed_) {
